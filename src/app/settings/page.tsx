@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { SettingsPlaceholder } from "./_components/SettingsPlaceholder";
+import { StorageStatus } from "./_components/StorageStatus";
 import { ThemeModeSelect } from "./_components/ThemeModeSelect";
 
 export default function Page() {
@@ -7,6 +8,7 @@ export default function Page() {
     <>
       <PageHeader title="設定" />
       <ThemeModeSelect />
+      <StorageStatus />
       <SettingsPlaceholder />
     </>
   );

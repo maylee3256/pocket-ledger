@@ -42,11 +42,13 @@ src/
 │  ├─ dataTransfer/      # 純函式領域規則 + *.test.ts
 │  ├─ enum/              # 常數、localStorage key
 │  ├─ fetcher/           # LedgerSource 資料來源介面（之後 Dexie 實作）
-│  └─ interface/         # 型別（ledger.ts 資料模型）
+│  ├─ interface/         # 型別（ledger.ts 資料模型）
+│  └─ pwa/               # Service Worker 註冊、持久儲存、預先快取清單
 ├─ libs/
 │  ├─ shared-library/    # 跨專案共用邏輯（cn 等）
 │  └─ design-system/     # 元件庫：tokens.css + shadcn 元件，見其 README
 └─ styles/globals.css    # Tailwind 進入點
+scripts/                 # build 後產生 out/sw.js（generate-sw.mjs + sw-template.js）
 ```
 
 ### 相依方向
