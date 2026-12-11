@@ -1,0 +1,93 @@
+/**
+ * 帳務資料模型（對應 docs/plan.md「資料模型」）。
+ * 金額一律存「整數的最小單位」：TWD 存元、USD 存分，避免浮點誤差。
+ */
+
+export type ID = string;
+/** ISO 日期 YYYY-MM-DD；不存時區，記帳以當地日期為準 */
+export type ISODate = string;
+export type CurrencyCode = "TWD" | "USD" | "JPY" | (string & {});
+
+export type AccountType = "cash" | "bank" | "credit" | "e-wallet" | "investment" | "other";
+
+export interface Account {
+  id: ID;
+  name: string;
+  type: AccountType;
+  currency: CurrencyCode;
+  /** 初始餘額；目前餘額由交易加總得出，不另外存 */
+  initialBalance: number;
+  /** 信用卡結帳日、繳款日（每月第幾天） */
+  statementDay?: number;
+  dueDay?: number;
+  archived: boolean;
+  sortOrder: number;
+}
+
+export type CategoryKind = "expense" | "income";
+
+export interface Category {
+  id: ID;
+  name: string;
+  kind: CategoryKind;
+  /** 兩層分類：有值代表子分類 */
+  parentId?: ID;
+  icon?: string;
+  archived: boolean;
+  sortOrder: number;
+}
+
+export type TransactionType = "expense" | "income" | "transfer";
+
+export interface Transaction {
+  id: ID;
+  type: TransactionType;
+  /** 正整數；方向由 type 決定 */
+  amount: number;
+  accountId: ID;
+  /** 僅 transfer 使用；轉帳不計入收支 */
+  toAccountId?: ID;
+  categoryId?: ID;
+  projectId?: ID;
+  date: ISODate;
+  note?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Project {
+  id: ID;
+  name: string;
+  startDate?: ISODate;
+  endDate?: ISODate;
+  archived: boolean;
+}
+
+export interface Budget {
+  id: ID;
+  name: string;
+  period: "monthly" | "yearly" | "custom";
+  limit: number;
+  categoryIds?: ID[];
+  projectId?: ID;
+}
+
+export interface RecurringRule {
+  id: ID;
+  frequency: "daily" | "weekly" | "monthly" | "yearly";
+  interval: number;
+  nextDate: ISODate;
+  template: Omit<Transaction, "id" | "date" | "createdAt" | "updatedAt">;
+}
+
+/** 備份檔格式；formatVersion 給之後的資料升級（migrate）使用 */
+export interface LedgerBackup {
+  formatVersion: number;
+  exportedAt: number;
+  accounts: Account[];
+  categories: Category[];
+  transactions: Transaction[];
+  projects: Project[];
+  budgets: Budget[];
+  recurring: RecurringRule[];
+}

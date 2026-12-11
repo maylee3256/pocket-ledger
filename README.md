@@ -1,36 +1,70 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 口袋帳本（pocket-ledger）
 
-## Getting Started
+本機優先的個人記帳 PWA。用 iPhone Safari「加入主畫面」安裝，不需要 Apple 開發者帳號；帳目只存在手機上（IndexedDB），不經過伺服器。
 
-First, run the development server:
+需求與里程碑見 [docs/plan.md](docs/plan.md)，建置與部署見 [docs/build-guide.md](docs/build-guide.md)。
+
+## Quick Start
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+nvm use            # Node 24（.nvmrc）
+npm install
+npm run dev        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| 指令                | 用途                               |
+| ------------------- | ---------------------------------- |
+| `npm run dev`       | 開發伺服器（Turbopack）            |
+| `npm run build`     | 靜態輸出到 `out/`                  |
+| `npm start`         | 本機預覽 `out/`                    |
+| `npm run lint`      | ESLint（含分層 import 規則）       |
+| `npm run typecheck` | 產生路由型別後跑 `tsc`             |
+| `npm test`          | Vitest                             |
+| `npm run format`    | Prettier（含 Tailwind class 排序） |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 技術棧
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Next.js 16（App Router、`output: 'export'`、typedRoutes、React Compiler）、React 19、TypeScript（strict）、Tailwind CSS v4、shadcn/ui（Radix）+ lucide-react、zustand、dayjs、zod、Vitest。
 
-## Learn More
+## 架構地圖
 
-To learn more about Next.js, take a look at the following resources:
+```text
+src/
+├─ app/                  # 路由層：只組裝頁面。頁面專屬元件放各頁的 _components/
+│  ├─ page.tsx           # 明細（首頁）
+│  ├─ reports/ accounts/ settings/
+│  ├─ layout.tsx         # viewport、iOS meta、AppProvider、AppShell
+│  └─ manifest.ts        # Web App Manifest
+├─ components/           # 本專案跨頁共用的業務元件（Layout/…）
+├─ project-library/      # 領域核心，不放 UI
+│  ├─ config/            # env.ts（zod 驗證）、appConfig.ts、navigation.ts（底部分頁列）
+│  ├─ contexts/          # AppProvider、ThemeProvider、zustand/ store
+│  ├─ dataTransfer/      # 純函式領域規則 + *.test.ts
+│  ├─ enum/              # 常數、localStorage key
+│  ├─ fetcher/           # LedgerSource 資料來源介面（之後 Dexie 實作）
+│  └─ interface/         # 型別（ledger.ts 資料模型）
+├─ libs/
+│  ├─ shared-library/    # 跨專案共用邏輯（cn 等）
+│  └─ design-system/     # 元件庫：tokens.css + shadcn 元件，見其 README
+└─ styles/globals.css    # Tailwind 進入點
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 相依方向
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```text
+app ──► components ──► libs/design-system
+ │          │
+ └──────────┴──► project-library ──► libs/shared-library
+```
 
-## Deploy on Vercel
+- 下層不可 import 上層：`project-library` 不 import `app`、`components`；`libs` 不 import 任何專案程式。`eslint.config.mjs` 會擋。
+- 放哪裡：只有一頁用 → 該頁 `_components/`；兩頁以上 → `components/<領域>/`；純視覺元件 → `libs/design-system`；跨專案邏輯 → `libs/shared-library`。
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## 慣例
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- 金額一律存整數最小單位，顯示才換算（`dataTransfer/money.ts`）。
+- 新增選單：改 `project-library/config/navigation.ts`，href 打錯會在型別檢查時報錯。
+- 新增環境變數：在 `config/env.ts` 的 schema 與 parse 物件各加一行，並補到 `.env.example`。
+- 新增 UI 元件：`npx shadcn@latest add <name>`，會輸出到 `libs/design-system/components/`。
+- 測試與被測檔同層：`xxx.test.ts`。
+- 註解用繁體中文，說明「為什麼」。

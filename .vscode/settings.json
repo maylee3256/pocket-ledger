@@ -1,0 +1,16 @@
+{
+  "terminal.integrated.profiles.osx": {
+    "zsh (nvm)": {
+      "path": "zsh",
+      "args": ["-c", "source ~/.nvm/nvm.sh && nvm use && exec zsh"]
+    }
+  },
+  "terminal.integrated.defaultProfile.osx": "zsh (nvm)",
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "workbench.colorCustomizations": {
+    "statusBar.background": "#0f766e",
+    "statusBar.foreground": "#ffffff"
+  }
+}

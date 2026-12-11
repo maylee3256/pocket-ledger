@@ -1,0 +1,49 @@
+# push 到 main 時 build 靜態檔並部署到 GitHub Pages。
+# 第一次使用：repo Settings → Pages → Source 選「GitHub Actions」。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+        env:
+          # 專案頁網址是 https://<user>.github.io/<repo>/，所以 basePath = /<repo>
+          NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
+      # 沒有這個檔，Pages 會用 Jekyll 處理並略過 _next/ 資料夾
+      - run: touch out/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
