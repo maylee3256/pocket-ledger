@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { AppShell } from "@/components/Layout/AppShell";
 import { appConfig, withBasePath } from "@/project-library/config/appConfig";
 import { AppProvider } from "@/project-library/contexts";
+import { accentInitScript } from "@/project-library/contexts/AccentColorProvider";
 import { themeInitScript } from "@/project-library/contexts/ThemeProvider";
 import "@/styles/globals.css";
 
@@ -43,11 +44,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="zh-Hant-TW"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-      // themeInitScript 會在 hydrate 前改 <html> 的 class
+      // themeInitScript / accentInitScript 會在 hydrate 前改 <html> 的 class 與 data-accent
       suppressHydrationWarning
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: accentInitScript }} />
       </head>
       <body className="min-h-full">
         <AppProvider>
