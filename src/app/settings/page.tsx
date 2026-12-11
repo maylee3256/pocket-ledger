@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { AccentColorSelect } from "./_components/AccentColorSelect";
+import { CategoriesLink } from "./_components/CategoriesLink";
 import { SettingsPlaceholder } from "./_components/SettingsPlaceholder";
 import { ThemeModeSelect } from "./_components/ThemeModeSelect";
 
@@ -9,6 +10,7 @@ export default function Page() {
       <PageHeader title="設定" />
       <ThemeModeSelect />
       <AccentColorSelect />
+      <CategoriesLink />
       <SettingsPlaceholder />
     </>
   );

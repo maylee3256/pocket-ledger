@@ -4,6 +4,7 @@ import {
   assertValidBackup,
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
+import { assertCanDeleteCategory } from "../dataTransfer/categories";
 import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
 import type {
   Account,
@@ -72,6 +73,19 @@ export function createDexieSource(
     },
     async saveCategory(category) {
       await db.categories.put(category);
+    },
+    async countCategoryTransactions(categoryId) {
+      return db.transactions.where("categoryId").equals(categoryId).count();
+    },
+    async deleteCategory(id) {
+      // 檢查與刪除放同一個讀寫交易，避免檢查完、刪除前剛好有交易寫入這個分類
+      await db.transaction("rw", [db.categories, db.transactions], async () => {
+        assertCanDeleteCategory(id, {
+          transactionCount: await db.transactions.where("categoryId").equals(id).count(),
+          childCount: await db.categories.where("parentId").equals(id).count(),
+        });
+        await db.categories.delete(id);
+      });
     },
 
     async listTransactions(query?: TransactionQuery) {
