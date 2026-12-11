@@ -1,0 +1,96 @@
+import {
+  assertValidAccount,
+  assertValidBackup,
+  assertValidTransaction,
+} from "../dataTransfer/ledgerIntegrity";
+import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
+import type {
+  Account,
+  Budget,
+  Category,
+  ID,
+  LedgerBackup,
+  Project,
+  RecurringRule,
+  Transaction,
+} from "../interface/ledger";
+import type { LedgerSource, TransactionQuery } from "./LedgerSource";
+import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
+
+/**
+ * 記憶體版 LedgerSource，給單元測試與 store 測試用。
+ * 讀寫都用 structuredClone，模擬 IndexedDB 存的是複本：
+ * 呼叫端改到回傳物件不會影響已存的資料，行為才跟 Dexie 版一致。
+ */
+export function createMemorySource(initial?: LedgerBackup): LedgerSource {
+  let accounts = new Map<ID, Account>();
+  let categories = new Map<ID, Category>();
+  let transactions = new Map<ID, Transaction>();
+  let projects = new Map<ID, Project>();
+  let budgets = new Map<ID, Budget>();
+  let recurring = new Map<ID, RecurringRule>();
+
+  const toMap = <T extends { id: ID }>(items: T[]) =>
+    new Map(items.map((item) => [item.id, structuredClone(item)]));
+  const values = <T>(map: Map<ID, T>) => [...map.values()].map((v) => structuredClone(v));
+
+  function load(backup: LedgerBackup) {
+    accounts = toMap(backup.accounts);
+    categories = toMap(backup.categories);
+    transactions = toMap(backup.transactions);
+    projects = toMap(backup.projects);
+    budgets = toMap(backup.budgets);
+    recurring = toMap(backup.recurring);
+  }
+
+  const source: LedgerSource = {
+    async listAccounts() {
+      return values(accounts).sort(compareBySortOrder);
+    },
+    async saveAccount(account) {
+      assertValidAccount(account);
+      accounts.set(account.id, structuredClone(account));
+    },
+
+    async listCategories() {
+      return values(categories).sort(compareBySortOrder);
+    },
+    async saveCategory(category) {
+      categories.set(category.id, structuredClone(category));
+    },
+
+    async listTransactions(query?: TransactionQuery) {
+      return filterAndSortTransactions(values(transactions), query);
+    },
+    async saveTransaction(tx) {
+      assertValidTransaction(tx);
+      transactions.set(tx.id, structuredClone(tx));
+    },
+    async deleteTransaction(id) {
+      transactions.delete(id);
+    },
+
+    async exportAll() {
+      return {
+        formatVersion: LEDGER_BACKUP_FORMAT_VERSION,
+        exportedAt: Date.now(),
+        accounts: values(accounts).sort(compareBySortOrder),
+        categories: values(categories).sort(compareBySortOrder),
+        transactions: filterAndSortTransactions(values(transactions)),
+        projects: values(projects),
+        budgets: values(budgets),
+        recurring: values(recurring),
+      };
+    },
+    async importAll(backup) {
+      assertValidBackup(backup);
+      load(backup);
+    },
+  };
+
+  if (initial) {
+    assertValidBackup(initial);
+    load(initial);
+  }
+  return source;
+}

@@ -1,0 +1,375 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { LedgerIntegrityError } from "../dataTransfer/ledgerIntegrity";
+import type { Account, Category, LedgerBackup, Transaction } from "../interface/ledger";
+import type { LedgerSource } from "./LedgerSource";
+import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
+
+/**
+ * LedgerSource 的共用介面測試。每種實作在自己的 *.test.ts 呼叫一次，
+ * 保證記憶體版（測試替身）與 Dexie 版（正式）行為一致。
+ * factory 每次都要回傳全新、空的資料來源。
+ */
+export function runLedgerSourceContract(
+  name: string,
+  factory: () => LedgerSource | Promise<LedgerSource>,
+): void {
+  describe(`LedgerSource 介面：${name}`, () => {
+    let source: LedgerSource;
+
+    beforeEach(async () => {
+      source = await factory();
+    });
+
+    describe("帳戶", () => {
+      it("新資料來源是空的", async () => {
+        expect(await source.listAccounts()).toEqual([]);
+      });
+
+      it("存入後可讀回，依 sortOrder 排序", async () => {
+        await source.saveAccount(account({ id: "b", sortOrder: 2 }));
+        await source.saveAccount(account({ id: "a", sortOrder: 1 }));
+        expect((await source.listAccounts()).map((a) => a.id)).toEqual(["a", "b"]);
+      });
+
+      it("同 id 再存一次是更新，不會多一筆", async () => {
+        await source.saveAccount(account({ id: "a", name: "現金" }));
+        await source.saveAccount(account({ id: "a", name: "錢包" }));
+        const list = await source.listAccounts();
+        expect(list).toHaveLength(1);
+        expect(list[0].name).toBe("錢包");
+      });
+
+      it("可選欄位原樣保存", async () => {
+        const card = account({ id: "card", type: "credit", statementDay: 5, dueDay: 20 });
+        await source.saveAccount(card);
+        expect(await source.listAccounts()).toEqual([card]);
+      });
+
+      it("初始餘額不是整數時拒絕", async () => {
+        await expect(source.saveAccount(account({ initialBalance: 10.5 }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+        expect(await source.listAccounts()).toEqual([]);
+      });
+
+      it("改到回傳物件不影響已存資料", async () => {
+        await source.saveAccount(account({ id: "a", name: "現金" }));
+        (await source.listAccounts())[0].name = "被改掉";
+        expect((await source.listAccounts())[0].name).toBe("現金");
+      });
+    });
+
+    describe("分類", () => {
+      it("存入後可讀回，依 sortOrder 排序，子分類保留 parentId", async () => {
+        await source.saveCategory(category({ id: "lunch", parentId: "food", sortOrder: 2 }));
+        await source.saveCategory(category({ id: "food", sortOrder: 1 }));
+        const list = await source.listCategories();
+        expect(list.map((c) => c.id)).toEqual(["food", "lunch"]);
+        expect(list[1].parentId).toBe("food");
+      });
+
+      it("同 id 再存一次是更新", async () => {
+        await source.saveCategory(category({ id: "food", archived: false }));
+        await source.saveCategory(category({ id: "food", archived: true }));
+        expect(await source.listCategories()).toEqual([category({ id: "food", archived: true })]);
+      });
+    });
+
+    describe("交易", () => {
+      it("存入後可讀回完整欄位", async () => {
+        const t = tx({ id: "t1", note: "午餐", categoryId: "food", projectId: "trip" });
+        await source.saveTransaction(t);
+        expect(await source.listTransactions()).toEqual([t]);
+      });
+
+      it("新的在前：日期遞減，同日依建立時間遞減", async () => {
+        await source.saveTransaction(tx({ id: "old", date: "2026-11-30", createdAt: 3 }));
+        await source.saveTransaction(tx({ id: "a", date: "2026-12-01", createdAt: 1 }));
+        await source.saveTransaction(tx({ id: "b", date: "2026-12-01", createdAt: 2 }));
+        expect((await source.listTransactions()).map((t) => t.id)).toEqual(["b", "a", "old"]);
+      });
+
+      it("同 id 再存一次是更新", async () => {
+        await source.saveTransaction(tx({ id: "t1", amount: 100 }));
+        await source.saveTransaction(tx({ id: "t1", amount: 250 }));
+        const list = await source.listTransactions();
+        expect(list).toHaveLength(1);
+        expect(list[0].amount).toBe(250);
+      });
+
+      it("刪除後不再出現；刪除不存在的 id 不報錯", async () => {
+        await source.saveTransaction(tx({ id: "t1" }));
+        await source.saveTransaction(tx({ id: "t2" }));
+        await source.deleteTransaction("t1");
+        await source.deleteTransaction("missing");
+        expect((await source.listTransactions()).map((t) => t.id)).toEqual(["t2"]);
+      });
+
+      it("金額是小數、零或負數時拒絕，且不寫入", async () => {
+        for (const amount of [12.5, 0, -100, Number.NaN]) {
+          await expect(source.saveTransaction(tx({ amount }))).rejects.toThrow(
+            LedgerIntegrityError,
+          );
+        }
+        expect(await source.listTransactions()).toEqual([]);
+      });
+
+      describe("查詢", () => {
+        beforeEach(async () => {
+          await source.saveTransaction(tx({ id: "nov30", date: "2026-11-30", accountId: "cash" }));
+          await source.saveTransaction(
+            tx({ id: "dec01", date: "2026-12-01", accountId: "bank", note: "Lunch 便當" }),
+          );
+          await source.saveTransaction(
+            tx({
+              id: "move",
+              type: "transfer",
+              date: "2026-12-15",
+              accountId: "bank",
+              toAccountId: "cash",
+              categoryId: undefined,
+            }),
+          );
+          await source.saveTransaction(
+            tx({ id: "dec31", date: "2026-12-31", accountId: "card", note: "晚餐" }),
+          );
+          await source.saveTransaction(tx({ id: "jan01", date: "2027-01-01", accountId: "cash" }));
+        });
+
+        const ids = async (q: Parameters<LedgerSource["listTransactions"]>[0]) =>
+          (await source.listTransactions(q)).map((t) => t.id);
+
+        it("期間含頭含尾", async () => {
+          expect(await ids({ from: "2026-12-01", to: "2026-12-31" })).toEqual([
+            "dec31",
+            "move",
+            "dec01",
+          ]);
+        });
+
+        it("只給 from 或只給 to", async () => {
+          expect(await ids({ from: "2026-12-31" })).toEqual(["jan01", "dec31"]);
+          expect(await ids({ to: "2026-11-30" })).toEqual(["nov30"]);
+        });
+
+        it("帳戶篩選包含轉入該帳戶的轉帳", async () => {
+          expect(await ids({ accountId: "cash" })).toEqual(["jan01", "move", "nov30"]);
+        });
+
+        it("關鍵字比對備註，不分大小寫，前後空白忽略", async () => {
+          expect(await ids({ keyword: " lunch " })).toEqual(["dec01"]);
+          expect(await ids({ keyword: "餐" })).toEqual(["dec31"]);
+        });
+
+        it("條件可組合", async () => {
+          expect(await ids({ from: "2026-12-01", to: "2026-12-31", accountId: "bank" })).toEqual([
+            "move",
+            "dec01",
+          ]);
+          expect(await ids({ accountId: "cash", keyword: "便當" })).toEqual([]);
+        });
+
+        it("空查詢等同全部", async () => {
+          expect(await ids({})).toHaveLength(5);
+          expect(await ids({ keyword: "" })).toHaveLength(5);
+        });
+      });
+    });
+
+    describe("匯出與還原", () => {
+      it("空資料來源匯出空備份，帶目前格式版本", async () => {
+        const backup = await source.exportAll();
+        expect(backup.formatVersion).toBe(LEDGER_BACKUP_FORMAT_VERSION);
+        expect(typeof backup.exportedAt).toBe("number");
+        expect(backup).toMatchObject({
+          accounts: [],
+          categories: [],
+          transactions: [],
+          projects: [],
+          budgets: [],
+          recurring: [],
+        });
+      });
+
+      it("匯出包含所有資料", async () => {
+        await source.saveAccount(account({ id: "cash" }));
+        await source.saveCategory(category({ id: "food" }));
+        await source.saveTransaction(tx({ id: "t1" }));
+        const backup = await source.exportAll();
+        expect(backup.accounts.map((a) => a.id)).toEqual(["cash"]);
+        expect(backup.categories.map((c) => c.id)).toEqual(["food"]);
+        expect(backup.transactions.map((t) => t.id)).toEqual(["t1"]);
+      });
+
+      it("還原會覆蓋現有資料，所有 table 都完整還原", async () => {
+        await source.saveAccount(account({ id: "old-account" }));
+        await source.saveTransaction(tx({ id: "old-tx" }));
+
+        const backup = sampleBackup();
+        await source.importAll(backup);
+
+        const exported = await source.exportAll();
+        expect({ ...exported, exportedAt: 0 }).toEqual({ ...backup, exportedAt: 0 });
+      });
+
+      it("匯出再還原到另一個資料來源，資料一致（含金額總和）", async () => {
+        await source.importAll(sampleBackup());
+        const target = await factory();
+        await target.importAll(await source.exportAll());
+
+        const sum = (txs: Transaction[]) => txs.reduce((s, t) => s + t.amount, 0);
+        const [a, b] = [await source.listTransactions(), await target.listTransactions()];
+        expect(b).toEqual(a);
+        expect(sum(b)).toBe(sum(a));
+        expect(await target.listAccounts()).toEqual(await source.listAccounts());
+        expect(await target.listCategories()).toEqual(await source.listCategories());
+      });
+
+      it("備份內有非整數金額時整份拒絕，現有資料不變", async () => {
+        await source.saveTransaction(tx({ id: "keep" }));
+        const bad = sampleBackup();
+        bad.transactions.push(tx({ id: "bad", amount: 0.1 }));
+        await expect(source.importAll(bad)).rejects.toThrow(LedgerIntegrityError);
+        expect((await source.listTransactions()).map((t) => t.id)).toEqual(["keep"]);
+      });
+
+      it("還原空備份等於清空", async () => {
+        await source.saveAccount(account({ id: "cash" }));
+        await source.saveTransaction(tx({ id: "t1" }));
+        await source.importAll(emptyBackup());
+        expect(await source.listAccounts()).toEqual([]);
+        expect(await source.listTransactions()).toEqual([]);
+      });
+    });
+  });
+}
+
+// ---- 測試資料 ----
+
+function account(overrides: Partial<Account> = {}): Account {
+  return {
+    id: "cash",
+    name: "現金",
+    type: "cash",
+    currency: "TWD",
+    initialBalance: 1000,
+    archived: false,
+    sortOrder: 0,
+    ...overrides,
+  };
+}
+
+function category(overrides: Partial<Category> = {}): Category {
+  return { id: "food", name: "飲食", kind: "expense", archived: false, sortOrder: 0, ...overrides };
+}
+
+function tx(overrides: Partial<Transaction> = {}): Transaction {
+  const base: Transaction = {
+    id: "t",
+    type: "expense",
+    amount: 120,
+    accountId: "cash",
+    categoryId: "food",
+    date: "2026-12-12",
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const merged = { ...base, ...overrides };
+  // 允許用 undefined 表示「沒有這個欄位」，存取後才會跟 IndexedDB 讀回的物件相等
+  for (const key of Object.keys(merged) as (keyof Transaction)[]) {
+    if (merged[key] === undefined) delete merged[key];
+  }
+  return merged;
+}
+
+function emptyBackup(): LedgerBackup {
+  return {
+    formatVersion: LEDGER_BACKUP_FORMAT_VERSION,
+    exportedAt: 0,
+    accounts: [],
+    categories: [],
+    transactions: [],
+    projects: [],
+    budgets: [],
+    recurring: [],
+  };
+}
+
+function sampleBackup(): LedgerBackup {
+  return {
+    ...emptyBackup(),
+    exportedAt: 1765500000000,
+    accounts: [
+      account({ id: "cash", sortOrder: 0 }),
+      account({
+        id: "usd",
+        name: "美元帳戶",
+        type: "bank",
+        currency: "USD",
+        initialBalance: 12345,
+        sortOrder: 1,
+      }),
+      account({
+        id: "card",
+        type: "credit",
+        initialBalance: -5000,
+        statementDay: 5,
+        dueDay: 20,
+        sortOrder: 2,
+      }),
+    ],
+    categories: [
+      category({ id: "food", sortOrder: 0 }),
+      category({ id: "lunch", name: "午餐", parentId: "food", icon: "utensils", sortOrder: 1 }),
+      category({ id: "salary", name: "薪水", kind: "income", sortOrder: 2 }),
+    ],
+    transactions: [
+      tx({
+        id: "t3",
+        date: "2026-12-10",
+        type: "transfer",
+        accountId: "cash",
+        toAccountId: "card",
+        categoryId: undefined,
+        amount: 3000,
+        createdAt: 3,
+      }),
+      tx({
+        id: "t2",
+        date: "2026-12-05",
+        type: "income",
+        categoryId: "salary",
+        amount: 50000,
+        createdAt: 2,
+      }),
+      tx({
+        id: "t1",
+        date: "2026-12-01",
+        categoryId: "lunch",
+        amount: 120,
+        note: "便當",
+        projectId: "trip",
+        createdAt: 1,
+      }),
+    ],
+    projects: [
+      {
+        id: "trip",
+        name: "東京旅行",
+        startDate: "2026-12-01",
+        endDate: "2026-12-07",
+        archived: false,
+      },
+    ],
+    budgets: [{ id: "b1", name: "餐費", period: "monthly", limit: 8000, categoryIds: ["food"] }],
+    recurring: [
+      {
+        id: "r1",
+        frequency: "monthly",
+        interval: 1,
+        nextDate: "2027-01-05",
+        template: { type: "income", amount: 50000, accountId: "cash", categoryId: "salary" },
+      },
+    ],
+  };
+}

@@ -2,8 +2,8 @@ import type { Account, Category, ID, LedgerBackup, Transaction } from "../interf
 
 /**
  * 帳務資料來源介面。畫面與 store 只依賴這個介面，不直接碰 IndexedDB。
- * 1.3 會用 Dexie 實作（dexieSource.ts）；測試可用記憶體版實作；
- * 之後若要雲端同步，再實作同一介面即可。
+ * 正式用 Dexie 實作（dexieSource.ts），測試用記憶體版（memorySource.ts），
+ * 兩者都要通過 ledgerSource.contract.ts；之後若要雲端同步，再實作同一介面即可。
  */
 export interface LedgerSource {
   listAccounts(): Promise<Account[]>;

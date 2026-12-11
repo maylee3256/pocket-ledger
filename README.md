@@ -41,7 +41,7 @@ src/
 │  ├─ contexts/          # AppProvider、ThemeProvider、zustand/ store
 │  ├─ dataTransfer/      # 純函式領域規則 + *.test.ts
 │  ├─ enum/              # 常數、localStorage key
-│  ├─ fetcher/           # LedgerSource 資料來源介面（之後 Dexie 實作）
+│  ├─ fetcher/           # LedgerSource 介面、Dexie 與記憶體實作、schema 版本（ledgerSchema.ts）
 │  └─ interface/         # 型別（ledger.ts 資料模型）
 ├─ libs/
 │  ├─ shared-library/    # 跨專案共用邏輯（cn 等）
