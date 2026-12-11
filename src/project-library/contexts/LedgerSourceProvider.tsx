@@ -1,0 +1,68 @@
+"use client";
+
+import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createDexieSource } from "../fetcher/dexieSource";
+import type { LedgerSource } from "../fetcher/LedgerSource";
+
+/**
+ * 全 App 共用的帳務資料來源。畫面一律透過 useLedgerSource() 取得，不直接 import dexieSource，
+ * 測試或 Storybook 可用 <LedgerSourceProvider source={createMemorySource()}> 換成記憶體版。
+ *
+ * 寫入後呼叫 notifyChanged()，用 useLedgerRevision() 的元件會重新查詢；
+ * 這樣不同頁面（帳戶、分類、明細）不必共用一個大型資料 store 也能保持一致。
+ */
+interface LedgerSourceContextValue {
+  source: LedgerSource;
+  notifyChanged: () => void;
+  subscribe: (listener: () => void) => () => void;
+  getRevision: () => number;
+}
+
+const LedgerSourceContext = createContext<LedgerSourceContextValue | null>(null);
+
+function createContextValue(source: LedgerSource): LedgerSourceContextValue {
+  let revision = 0;
+  const listeners = new Set<() => void>();
+  return {
+    source,
+    notifyChanged: () => {
+      revision += 1;
+      listeners.forEach((l) => l());
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getRevision: () => revision,
+  };
+}
+
+export function LedgerSourceProvider({
+  children,
+  source,
+}: {
+  children: ReactNode;
+  /** 省略時用 Dexie；Dexie 第一次查詢才開資料庫，靜態輸出階段建立物件不會碰到 IndexedDB */
+  source?: LedgerSource;
+}) {
+  const [value] = useState(() => createContextValue(source ?? createDexieSource()));
+  return <LedgerSourceContext.Provider value={value}>{children}</LedgerSourceContext.Provider>;
+}
+
+function useLedgerSourceContext(): LedgerSourceContextValue {
+  const ctx = useContext(LedgerSourceContext);
+  if (!ctx) throw new Error("useLedgerSource 必須在 LedgerSourceProvider 內使用");
+  return ctx;
+}
+
+/** 取得資料來源與「資料已變更」通知函式 */
+export function useLedgerSource(): Pick<LedgerSourceContextValue, "source" | "notifyChanged"> {
+  const { source, notifyChanged } = useLedgerSourceContext();
+  return { source, notifyChanged };
+}
+
+/** 資料變更計數；放進 effect 的依賴陣列，別處寫入後就會重新查詢 */
+export function useLedgerRevision(): number {
+  const { subscribe, getRevision } = useLedgerSourceContext();
+  return useSyncExternalStore(subscribe, getRevision, () => 0);
+}
