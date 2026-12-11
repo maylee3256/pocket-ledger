@@ -1,0 +1,299 @@
+"use client";
+
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { Button } from "@/libs/design-system/components/button";
+import { Input } from "@/libs/design-system/components/input";
+import { Label } from "@/libs/design-system/components/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/libs/design-system/components/sheet";
+import {
+  ACCOUNT_CURRENCY_OPTIONS,
+  ACCOUNT_TYPE_OPTIONS,
+  accountFromDraft,
+  draftFromAccount,
+  type AccountDraft,
+  type AccountDraftErrors,
+} from "@/project-library/dataTransfer/accounts";
+import { minorDigits } from "@/project-library/dataTransfer/money";
+import type { Account } from "@/project-library/interface/ledger";
+
+/**
+ * 新增／修改帳戶的底部表單。T01 之後會有共用的底部表單元件，這裡先自含、保持簡單。
+ * 開關由父層控制。
+ */
+export function AccountFormSheet({
+  open,
+  onOpenChange,
+  account,
+  newBase,
+  onSave,
+  onToggleArchive,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 有值是修改，沒值是新增 */
+  account?: Account;
+  /** 新增時的 id 與排序 */
+  newBase: Pick<Account, "id" | "sortOrder">;
+  onSave: (account: Account) => Promise<void>;
+  onToggleArchive: (account: Account) => Promise<void>;
+}) {
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="bottom"
+        className="mx-auto max-h-[90dvh] max-w-md overflow-y-auto rounded-t-2xl pb-safe"
+      >
+        <SheetHeader>
+          <SheetTitle>{account ? "修改帳戶" : "新增帳戶"}</SheetTitle>
+          <SheetDescription className="sr-only">
+            設定帳戶名稱、類型、幣別與初始餘額
+          </SheetDescription>
+        </SheetHeader>
+        {/* Radix 關閉後會卸載內容，下次開啟草稿自然重設；key 讓切換帳戶時也重設 */}
+        <AccountForm
+          key={account?.id ?? newBase.id}
+          account={account}
+          newBase={newBase}
+          onSave={onSave}
+          onToggleArchive={onToggleArchive}
+        />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function AccountForm({
+  account,
+  newBase,
+  onSave,
+  onToggleArchive,
+}: {
+  account?: Account;
+  newBase: Pick<Account, "id" | "sortOrder">;
+  onSave: (account: Account) => Promise<void>;
+  onToggleArchive: (account: Account) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<AccountDraft>(() => draftFromAccount(account));
+  const [errors, setErrors] = useState<AccountDraftErrors>({});
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
+
+  const update = <K extends keyof AccountDraft>(key: K, value: AccountDraft[K]) =>
+    setDraft((d) => ({ ...d, [key]: value }));
+
+  async function run(action: () => Promise<void>) {
+    setSaving(true);
+    setSaveError(undefined);
+    try {
+      await action();
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "儲存失敗");
+      setSaving(false);
+    }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    const result = accountFromDraft(draft, account ?? newBase);
+    if (result.errors) {
+      setErrors(result.errors);
+      return;
+    }
+    setErrors({});
+    void run(() => onSave(result.account));
+  }
+
+  const isCredit = draft.type === "credit";
+  const allowsDecimal = minorDigits(draft.currency) > 0;
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4 px-4">
+      <Field label="名稱" error={errors.name}>
+        {(id, describedBy) => (
+          <Input
+            id={id}
+            value={draft.name}
+            onChange={(e) => update("name", e.target.value)}
+            placeholder="例如：錢包、薪轉戶"
+            autoComplete="off"
+            enterKeyHint="next"
+            maxLength={30}
+            aria-invalid={!!errors.name}
+            aria-describedby={describedBy}
+            className="h-10"
+          />
+        )}
+      </Field>
+
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">類型</legend>
+        <div className="grid grid-cols-3 gap-2">
+          {ACCOUNT_TYPE_OPTIONS.map((o) => (
+            <Button
+              key={o.value}
+              type="button"
+              variant="outline"
+              aria-pressed={draft.type === o.value}
+              onClick={() => update("type", o.value)}
+              className="h-10 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-foreground dark:aria-pressed:border-primary"
+            >
+              {o.label}
+            </Button>
+          ))}
+        </div>
+      </fieldset>
+
+      <div className="grid grid-cols-[7rem_1fr] gap-3">
+        <Field label="幣別">
+          {(id) => (
+            // 原生 select 在 iOS 會跳出系統滾輪，比自製下拉穩定好按
+            <select
+              id={id}
+              value={draft.currency}
+              onChange={(e) => update("currency", e.target.value)}
+              className="h-10 w-full rounded-lg border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+            >
+              {ACCOUNT_CURRENCY_OPTIONS.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label="初始餘額" error={errors.initialBalance}>
+          {(id, describedBy) => (
+            <div className="flex gap-2">
+              {/* iOS 的數字鍵盤沒有負號，另給一顆按鈕切換正負，信用卡欠款才輸入得了 */}
+              <Button
+                type="button"
+                variant="outline"
+                className="h-10 w-10 shrink-0 text-base"
+                aria-label="切換正負號"
+                onClick={() => update("initialBalance", toggleSign(draft.initialBalance))}
+              >
+                ±
+              </Button>
+              <Input
+                id={id}
+                value={draft.initialBalance}
+                onChange={(e) => update("initialBalance", e.target.value)}
+                placeholder="0"
+                inputMode={allowsDecimal ? "decimal" : "numeric"}
+                autoComplete="off"
+                aria-invalid={!!errors.initialBalance}
+                aria-describedby={describedBy}
+                className="h-10 text-right tabular-nums"
+              />
+            </div>
+          )}
+        </Field>
+      </div>
+      <p className="-mt-2 text-xs text-muted-foreground">
+        {isCredit ? "信用卡欠款請輸入負數（按 ± 切換），例如 -5000。" : "按 ± 可輸入負數。"}
+        {allowsDecimal ? ` ${draft.currency} 最多 ${minorDigits(draft.currency)} 位小數。` : ""}
+        {account && account.currency !== draft.currency ? " 變更幣別不會換算既有交易金額。" : ""}
+      </p>
+
+      {isCredit && (
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="結帳日（每月）" error={errors.statementDay}>
+            {(id, describedBy) => (
+              <Input
+                id={id}
+                value={draft.statementDay}
+                onChange={(e) => update("statementDay", e.target.value)}
+                placeholder="1–31"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-invalid={!!errors.statementDay}
+                aria-describedby={describedBy}
+                className="h-10"
+              />
+            )}
+          </Field>
+          <Field label="繳款日（每月）" error={errors.dueDay}>
+            {(id, describedBy) => (
+              <Input
+                id={id}
+                value={draft.dueDay}
+                onChange={(e) => update("dueDay", e.target.value)}
+                placeholder="1–31"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-invalid={!!errors.dueDay}
+                aria-describedby={describedBy}
+                className="h-10"
+              />
+            )}
+          </Field>
+        </div>
+      )}
+
+      {saveError && (
+        <p role="alert" className="text-sm text-destructive">
+          {saveError}
+        </p>
+      )}
+
+      <SheetFooter className="px-0">
+        <Button type="submit" size="lg" className="h-11" disabled={saving}>
+          儲存
+        </Button>
+        {account && (
+          <Button
+            type="button"
+            variant={account.archived ? "outline" : "destructive"}
+            size="lg"
+            className="h-11"
+            disabled={saving}
+            onClick={() => void run(() => onToggleArchive(account))}
+          >
+            {account.archived ? "取消封存" : "封存帳戶"}
+          </Button>
+        )}
+        {account && !account.archived && (
+          <p className="text-center text-xs text-muted-foreground">
+            封存後不會出現在記帳選單，既有交易與餘額都會保留。
+          </p>
+        )}
+      </SheetFooter>
+    </form>
+  );
+}
+
+function toggleSign(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.startsWith("-") ? trimmed.slice(1) : `-${trimmed}`;
+}
+
+function Field({
+  label,
+  error,
+  children,
+}: {
+  label: string;
+  error?: string;
+  children: (id: string, describedBy: string | undefined) => ReactNode;
+}) {
+  const id = useId();
+  const errorId = `${id}-error`;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      {children(id, error ? errorId : undefined)}
+      {error && (
+        <p id={errorId} className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

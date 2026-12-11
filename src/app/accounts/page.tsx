@@ -1,11 +1,5 @@
-import { PageHeader } from "@/components/Layout/PageHeader";
-import { AccountsPlaceholder } from "./_components/AccountsPlaceholder";
+import { AccountsManager } from "./_components/AccountsManager";
 
 export default function Page() {
-  return (
-    <>
-      <PageHeader title="帳戶" />
-      <AccountsPlaceholder />
-    </>
-  );
+  return <AccountsManager />;
 }
