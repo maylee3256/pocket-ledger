@@ -42,3 +42,6 @@ next-env.d.ts
 
 # 例外：範例檔要進 repo
 !.env.example
+
+# Claude Code 的 Agent worktree
+/.claude/worktrees/
