@@ -2,6 +2,9 @@
  * 設計 tokens 的單一來源：色彩、圓角、字型、明暗模式。
  * 由 shadcn init 產生後搬到這裡，讓 design-system 自己擁有 tokens，
  * 專案只 import，不在別處另訂顏色。改主色時只改這份。
+ *
+ * 強調色（--primary、--primary-foreground、--ring）可由使用者切換，
+ * 數值與 accentColors.ts 保持一致（accentColors.test.ts 會檢查）。
  */
 @custom-variant dark (&:is(.dark *));
 
@@ -56,8 +59,9 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.511 0.086 186.4); /* 品牌青綠 #0f766e */
-  --primary-foreground: oklch(0.985 0 0);
+  /* 預設強調色「湖水青」；有 data-accent 時由下方區塊覆蓋 */
+  --primary: #0f766e;
+  --primary-foreground: #ffffff;
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
@@ -67,7 +71,7 @@
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.704 0.14 182.5);
+  --ring: #14b8a6;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -91,8 +95,8 @@
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.704 0.14 182.5); /* 深色模式用較亮的青綠 */
-  --primary-foreground: oklch(0.145 0 0);
+  --primary: #2dd4bf; /* 深色模式用較亮的色階 */
+  --primary-foreground: #0a0a0a;
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -102,7 +106,7 @@
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: #14b8a6;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -116,4 +120,81 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+}
+
+/*
+ * 強調色：<html data-accent="…">，由 AccentColorProvider 與 layout 的 accentInitScript 設定。
+ * 深色區塊的選擇器多一個 .dark，權重才會高於淺色區塊。
+ */
+
+/* 湖水青 */
+:root[data-accent="lagoon"] {
+  --primary: #0f766e;
+  --primary-foreground: #ffffff;
+  --ring: #14b8a6;
+}
+:root.dark[data-accent="lagoon"] {
+  --primary: #2dd4bf;
+  --primary-foreground: #0a0a0a;
+  --ring: #14b8a6;
+}
+
+/* 港灣藍 */
+:root[data-accent="harbor"] {
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --ring: #3b82f6;
+}
+:root.dark[data-accent="harbor"] {
+  --primary: #60a5fa;
+  --primary-foreground: #0a0a0a;
+  --ring: #3b82f6;
+}
+
+/* 葡萄紫 */
+:root[data-accent="grape"] {
+  --primary: #6d28d9;
+  --primary-foreground: #ffffff;
+  --ring: #8b5cf6;
+}
+:root.dark[data-accent="grape"] {
+  --primary: #a78bfa;
+  --primary-foreground: #0a0a0a;
+  --ring: #8b5cf6;
+}
+
+/* 莓果紅 */
+:root[data-accent="berry"] {
+  --primary: #be123c;
+  --primary-foreground: #ffffff;
+  --ring: #f43f5e;
+}
+:root.dark[data-accent="berry"] {
+  --primary: #fb7185;
+  --primary-foreground: #0a0a0a;
+  --ring: #f43f5e;
+}
+
+/* 琥珀橘 */
+:root[data-accent="amber"] {
+  --primary: #b45309;
+  --primary-foreground: #ffffff;
+  --ring: #f59e0b;
+}
+:root.dark[data-accent="amber"] {
+  --primary: #fbbf24;
+  --primary-foreground: #0a0a0a;
+  --ring: #f59e0b;
+}
+
+/* 苔蘚綠 */
+:root[data-accent="moss"] {
+  --primary: #15803d;
+  --primary-foreground: #ffffff;
+  --ring: #22c55e;
+}
+:root.dark[data-accent="moss"] {
+  --primary: #4ade80;
+  --primary-foreground: #0a0a0a;
+  --ring: #22c55e;
 }

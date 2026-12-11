@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { AccentColorProvider } from "./AccentColorProvider";
 import { ThemeProvider } from "./ThemeProvider";
 import { LedgerUIStoreProvider } from "./zustand/LedgerUIStoreContext";
 
@@ -11,7 +12,9 @@ import { LedgerUIStoreProvider } from "./zustand/LedgerUIStoreContext";
 export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider>
-      <LedgerUIStoreProvider>{children}</LedgerUIStoreProvider>
+      <AccentColorProvider>
+        <LedgerUIStoreProvider>{children}</LedgerUIStoreProvider>
+      </AccentColorProvider>
     </ThemeProvider>
   );
 }
