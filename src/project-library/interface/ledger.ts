@@ -120,6 +120,11 @@ export interface Transaction {
    * 匯入後修改交易不會改指紋，所以改過的那筆也不會被重新匯入。不查詢、不建索引（匯入時整批比對）。
    */
   importKey?: string;
+  /**
+   * A05：帳戶對帳時勾選「已核對」。只有 true 才存（取消就刪掉欄位）；不查詢、不建索引，沒有升 Dexie 版本。
+   * 轉帳只有這一個旗標，轉出、轉入兩邊的帳戶明細頁看到同一個狀態。
+   */
+  reconciled?: boolean;
   createdAt: number;
   updatedAt: number;
 }
