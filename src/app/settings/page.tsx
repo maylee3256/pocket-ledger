@@ -1,7 +1,9 @@
+import { PiggyBank, Repeat } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { AccentColorSelect } from "./_components/AccentColorSelect";
 import { BackupSection } from "./_components/BackupSection";
 import { CategoriesLink } from "./_components/CategoriesLink";
+import { FeatureLink } from "./_components/FeatureLink";
 import { ProjectsLink } from "./_components/ProjectsLink";
 import { SettingsPlaceholder } from "./_components/SettingsPlaceholder";
 import { StorageStatus } from "./_components/StorageStatus";
@@ -17,6 +19,18 @@ export default function Page() {
       <BackupSection />
       <CategoriesLink />
       <ProjectsLink description="旅行、裝修等跨分類的收支" />
+      <FeatureLink
+        href="/recurring"
+        icon={Repeat}
+        label="週期交易"
+        description="房租、訂閱等，開啟 App 時自動記到今天"
+      />
+      <FeatureLink
+        href="/budgets"
+        icon={PiggyBank}
+        label="預算"
+        description="每月總預算或分類、專案預算，接近上限時提示"
+      />
       <SettingsPlaceholder />
     </>
   );

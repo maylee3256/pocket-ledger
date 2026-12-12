@@ -40,6 +40,10 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   所以不會有缺 toAmount 的跨幣別轉帳。
  * - Transaction.projectId、projects 表（X04）：v1 就已建好 projectId 索引與 projects 表，備份也一直包含 projects，
  *   所以加上專案的讀寫方法不必升 Dexie 版本或備份格式；舊交易沒有 projectId 就是「不屬於專案」。
+ * - RecurringRule.anchorDate／endDate（X01）：recurring 表與 nextDate 索引 v1 就有，新欄位不查詢、不建索引。
+ *   備份格式也不升：沒有 anchorDate 的規則以 nextDate 起算、第一次補產生時寫入；沒有 endDate 就是不結束。
+ * - Budget.alertPercent（X05）與預算的讀寫方法：budgets 表 v1 就有、備份也一直包含 budgets；
+ *   預算在記憶體裡計算，不建索引。舊資料沒有 alertPercent 就用 80%。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

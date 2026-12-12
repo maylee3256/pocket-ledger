@@ -5,8 +5,18 @@ import {
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
-import { assertCanDeleteCategory } from "../dataTransfer/categories";
-import { assertCanDeleteProject, compareProjects } from "../dataTransfer/projects";
+import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
+import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
+import {
+  assertCanDeleteProject,
+  compareProjects,
+  countProjectReferences,
+} from "../dataTransfer/projects";
+import {
+  compareRecurringRules,
+  planRecurringRun,
+  validateRecurringRule,
+} from "../dataTransfer/recurring";
 import {
   planCategoryMerge,
   remapBudgetCategory,
@@ -96,13 +106,22 @@ export function createDexieSource(
     },
     async deleteCategory(id) {
       // 檢查與刪除放同一個讀寫交易，避免檢查完、刪除前剛好有交易寫入這個分類
-      await db.transaction("rw", [db.categories, db.transactions], async () => {
-        assertCanDeleteCategory(id, {
-          transactionCount: await db.transactions.where("categoryId").equals(id).count(),
-          childCount: await db.categories.where("parentId").equals(id).count(),
-        });
-        await db.categories.delete(id);
-      });
+      await db.transaction(
+        "rw",
+        [db.categories, db.transactions, db.recurring, db.budgets],
+        async () => {
+          assertCanDeleteCategory(id, {
+            transactionCount: await db.transactions.where("categoryId").equals(id).count(),
+            childCount: await db.categories.where("parentId").equals(id).count(),
+            // 規則與預算通常只有幾筆，不建索引，整表讀出來數
+            ...countCategoryReferences(id, {
+              recurring: await db.recurring.toArray(),
+              budgets: await db.budgets.toArray(),
+            }),
+          });
+          await db.categories.delete(id);
+        },
+      );
     },
     async mergeCategory(fromId, toId) {
       // 檢查、改交易、搬子分類、改週期規則與預算、封存 A 都在同一個讀寫交易：
@@ -142,10 +161,21 @@ export function createDexieSource(
     },
     async deleteProject(id) {
       // 檢查與刪除放同一個讀寫交易，避免檢查完、刪除前剛好有交易標上這個專案
-      await db.transaction("rw", [db.projects, db.transactions], async () => {
-        assertCanDeleteProject(id, await db.transactions.where("projectId").equals(id).count());
-        await db.projects.delete(id);
-      });
+      await db.transaction(
+        "rw",
+        [db.projects, db.transactions, db.recurring, db.budgets],
+        async () => {
+          assertCanDeleteProject(
+            id,
+            await db.transactions.where("projectId").equals(id).count(),
+            countProjectReferences(id, {
+              recurring: await db.recurring.toArray(),
+              budgets: await db.budgets.toArray(),
+            }),
+          );
+          await db.projects.delete(id);
+        },
+      );
     },
 
     async listTransactions(query?: TransactionQuery) {
@@ -183,6 +213,52 @@ export function createDexieSource(
     },
     async deleteTransaction(id) {
       await db.transactions.delete(id);
+    },
+
+    async listRecurringRules() {
+      return (await db.recurring.toArray()).sort(compareRecurringRules);
+    },
+    async saveRecurringRule(rule) {
+      validateRecurringRule(rule);
+      await db.recurring.put(rule);
+    },
+    async deleteRecurringRule(id) {
+      await db.recurring.delete(id);
+    },
+    async runRecurringRules({ today, primaryCurrency, now = Date.now() }) {
+      // 讀到期規則、檢查已有的交易、寫交易、推進 nextDate 全在同一個讀寫交易：
+      // 中途失敗整個回滾；兩個分頁同時跑時 IndexedDB 會讓讀寫交易排隊，後跑的讀到推進後的 nextDate
+      return db.transaction("rw", [db.recurring, db.transactions, db.accounts], async () => {
+        const due = await db.recurring.where("nextDate").belowOrEqual(today).toArray();
+        if (due.length === 0) return { created: 0, ruleIds: [] };
+        const accountsById = new Map((await db.accounts.toArray()).map((a) => [a.id, a]));
+        const plans = planRecurringRun(due, { today, now, accountsById, primaryCurrency });
+        const candidates = plans.flatMap((p) => p.transactions);
+        candidates.forEach(assertValidTransaction);
+        // 同一期的 id 固定：已存在（之前產生過、可能被使用者改過）就略過，不覆蓋
+        const existing = await db.transactions.bulkGet(candidates.map((t) => t.id));
+        const fresh = candidates.filter((_, i) => existing[i] === undefined);
+        await db.transactions.bulkAdd(fresh);
+        await db.recurring.bulkPut(plans.map((p) => p.rule));
+        const freshIds = new Set(fresh.map((t) => t.id));
+        return {
+          created: fresh.length,
+          ruleIds: plans
+            .filter((p) => p.transactions.some((t) => freshIds.has(t.id)))
+            .map((p) => p.rule.id),
+        };
+      });
+    },
+
+    async listBudgets() {
+      return (await db.budgets.toArray()).sort(compareBudgets);
+    },
+    async saveBudget(budget) {
+      validateBudget(budget);
+      await db.budgets.put(budget);
+    },
+    async deleteBudget(id) {
+      await db.budgets.delete(id);
     },
 
     async exportAll(): Promise<LedgerBackup> {

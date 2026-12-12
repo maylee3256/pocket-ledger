@@ -40,6 +40,7 @@ import type {
   Category,
   CurrencyCode,
   ID,
+  ISODate,
   Transaction,
   TransactionType,
 } from "@/project-library/interface/ledger";
@@ -76,6 +77,7 @@ export function TransactionForm({
   initialType,
   preferredAccountId,
   rateDefaults = NO_RATES,
+  recurring,
   onSubmit,
 }: {
   accounts: readonly Account[];
@@ -87,6 +89,11 @@ export function TransactionForm({
   preferredAccountId?: ID;
   /** T13 外幣 → 預設匯率（同幣別上一次用的，見 currency.ts 的 defaultRateFor） */
   rateDefaults?: ReadonlyMap<CurrencyCode, string>;
+  /**
+   * X01 週期規則的範本也用這張表單（app/recurring）：日期欄改名（下一次的日期）、隱藏時間（存範本時不帶），
+   * 並在專案欄後面加上頻率等欄位。省略就是一般記帳。
+   */
+  recurring?: { dateLabel: string; extraFields: (date: ISODate) => ReactNode };
   onSubmit: (submission: TransactionFormSubmission) => Promise<void>;
 }) {
   const rateFor = (c: CurrencyCode) => rateDefaults.get(c) ?? "";
@@ -514,7 +521,7 @@ export function TransactionForm({
         )}
 
         <div className="grid grid-cols-[auto_1fr] gap-2">
-          <TextField label="日期" error={errors.date}>
+          <TextField label={recurring?.dateLabel ?? "日期"} error={errors.date}>
             {(id) => (
               <Input
                 id={id}
@@ -527,7 +534,7 @@ export function TransactionForm({
               />
             )}
           </TextField>
-          <TextField label="時間" error={errors.time}>
+          <TextField label="時間" error={errors.time} className={recurring && "hidden"}>
             {(id) => (
               <div className="flex gap-1">
                 <Input
@@ -574,6 +581,7 @@ export function TransactionForm({
           keepId={transaction?.projectId}
           onChange={(projectId) => update({ projectId })}
         />
+        {recurring?.extraFields(draft.date)}
       </BottomSheetBody>
 
       <BottomSheetFooter>

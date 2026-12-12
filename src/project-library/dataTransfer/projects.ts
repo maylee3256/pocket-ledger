@@ -6,7 +6,16 @@
  * 舊交易的 projectId 也不會指到不存在的專案。沒有交易的專案可以直接刪。
  * 封存只影響記帳選單（selectableProjects），專案頁與報表照常可看。
  */
-import type { Account, CurrencyCode, ID, ISODate, Project, Transaction } from "../interface/ledger";
+import type {
+  Account,
+  Budget,
+  CurrencyCode,
+  ID,
+  ISODate,
+  Project,
+  RecurringRule,
+  Transaction,
+} from "../interface/ledger";
 import { LedgerIntegrityError } from "./ledgerIntegrity";
 import { sumIncomeExpenseInBase } from "./currency";
 import type { IncomeExpenseSummary } from "./transactions";
@@ -21,19 +30,49 @@ export class ProjectRuleError extends LedgerIntegrityError {
   }
 }
 
-/** 刪除被擋下：有交易的專案只能封存 */
+export type ProjectDeleteBlocker = "has-transactions" | "has-recurring" | "has-budgets";
+
+/**
+ * 刪除被擋下：有交易的專案只能封存；被週期規則（X01）或預算（X05）引用時要先改掉引用，
+ * 否則規則會產生指向不存在專案的交易、預算會算不到東西。
+ */
 export class ProjectInUseError extends LedgerIntegrityError {
   constructor(
     readonly projectId: ID,
     readonly count: number,
+    readonly reason: ProjectDeleteBlocker = "has-transactions",
   ) {
-    super(`專案 ${projectId} 有 ${count} 筆交易，只能封存不能刪除`);
+    super(
+      reason === "has-transactions"
+        ? `專案 ${projectId} 有 ${count} 筆交易，只能封存不能刪除`
+        : reason === "has-recurring"
+          ? `有 ${count} 個週期規則使用這個專案，請先修改或刪除規則`
+          : `有 ${count} 個預算使用這個專案，請先修改或刪除預算`,
+    );
     this.name = "ProjectInUseError";
   }
 }
 
-export function assertCanDeleteProject(id: ID, transactionCount: number): void {
+export function assertCanDeleteProject(
+  id: ID,
+  transactionCount: number,
+  references: { recurringCount?: number; budgetCount?: number } = {},
+): void {
   if (transactionCount > 0) throw new ProjectInUseError(id, transactionCount);
+  const { recurringCount = 0, budgetCount = 0 } = references;
+  if (recurringCount > 0) throw new ProjectInUseError(id, recurringCount, "has-recurring");
+  if (budgetCount > 0) throw new ProjectInUseError(id, budgetCount, "has-budgets");
+}
+
+/** 引用這個專案的週期規則與預算數 */
+export function countProjectReferences(
+  projectId: ID,
+  data: { recurring: readonly RecurringRule[]; budgets: readonly Budget[] },
+): { recurringCount: number; budgetCount: number } {
+  return {
+    recurringCount: data.recurring.filter((r) => r.template.projectId === projectId).length,
+    budgetCount: data.budgets.filter((b) => b.projectId === projectId).length,
+  };
 }
 
 const isISODate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
