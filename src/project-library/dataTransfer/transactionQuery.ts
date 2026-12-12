@@ -1,21 +1,102 @@
 import type { TransactionQuery } from "../fetcher/LedgerSource";
-import type { Transaction } from "../interface/ledger";
+import type { Account, Category, ID, Transaction } from "../interface/ledger";
 
 /**
  * 交易查詢規則的純函式。Dexie 版與記憶體版共用，
  * 確保兩種實作對同一個查詢回傳完全相同的結果。
  */
 
-/** from / to 皆為含頭含尾的 ISO 日期；accountId 同時比對轉出與轉入帳戶，轉帳兩邊帳戶都看得到 */
-export function matchesTransactionQuery(tx: Transaction, query: TransactionQuery = {}): boolean {
-  if (query.from && tx.date < query.from) return false;
-  if (query.to && tx.date > query.to) return false;
-  if (query.accountId && tx.accountId !== query.accountId && tx.toAccountId !== query.accountId) {
-    return false;
-  }
-  const keyword = query.keyword?.trim().toLowerCase();
-  if (keyword && !(tx.note ?? "").toLowerCase().includes(keyword)) return false;
-  return true;
+/**
+ * 查詢要用到的帳戶與分類資料（L02）：分類條件要知道子分類、關鍵字要比對名稱。
+ * 交易本身只存 id，所以由資料來源查好傳進來；省略時分類只比對 id 本身、關鍵字只比對備註。
+ */
+export interface TransactionQueryContext {
+  accounts?: readonly Account[];
+  categories?: readonly Category[];
+}
+
+const normalizeKeyword = (keyword?: string) => keyword?.trim().toLowerCase() ?? "";
+
+/** 這個查詢是否需要帳戶、分類資料；資料來源據此決定要不要多讀兩張表 */
+export function queryNeedsContext(query: TransactionQuery = {}): boolean {
+  return (query.categoryIds?.length ?? 0) > 0 || normalizeKeyword(query.keyword) !== "";
+}
+
+/**
+ * 選取的分類 + 以它們為主分類的子分類。分類只有兩層，展開一層就夠；
+ * 子分類被選時只算它自己，不會反過來帶進主分類或兄弟分類。
+ */
+export function expandCategoryIds(
+  ids: readonly ID[],
+  categories: readonly Category[] = [],
+): Set<ID> {
+  const selected = new Set(ids);
+  const expanded = new Set(ids);
+  for (const c of categories) if (c.parentId && selected.has(c.parentId)) expanded.add(c.id);
+  return expanded;
+}
+
+/**
+ * 把查詢編譯成判斷函式：集合與名稱對照只建一次，幾千筆交易逐筆判斷也是 O(1)。
+ *
+ * - from / to 皆為含頭含尾的 ISO 日期。
+ * - accountId、accountIds 同時比對轉出與轉入帳戶，轉帳兩邊帳戶都看得到。
+ * - categoryIds 含所選主分類的子分類；轉帳沒有分類，不符合。
+ * - keyword 比對備註、分類名稱（子分類也比對其主分類名稱）、帳戶名稱（含轉入帳戶）。
+ *   名稱來自 context，帳戶或分類已刪除時就只剩備註可比對。
+ */
+export function createTransactionMatcher(
+  query: TransactionQuery = {},
+  context: TransactionQueryContext = {},
+): (tx: Transaction) => boolean {
+  const { from, to } = query;
+  const singleAccount = query.accountId ? new Set([query.accountId]) : undefined;
+  const accountIds = query.accountIds?.length ? new Set(query.accountIds) : undefined;
+  const types = query.types?.length ? new Set(query.types) : undefined;
+  const categoryIds = query.categoryIds?.length
+    ? expandCategoryIds(query.categoryIds, context.categories)
+    : undefined;
+  const keyword = normalizeKeyword(query.keyword);
+  const accountNames = new Map(context.accounts?.map((a) => [a.id, a.name.toLowerCase()]));
+  const categoriesById = new Map(context.categories?.map((c) => [c.id, c]));
+
+  const touchesAccount = (tx: Transaction, ids: ReadonlySet<ID>) =>
+    ids.has(tx.accountId) || (tx.toAccountId !== undefined && ids.has(tx.toAccountId));
+
+  const matchesKeyword = (tx: Transaction) => {
+    if ((tx.note ?? "").toLowerCase().includes(keyword)) return true;
+    const names: (string | undefined)[] = [accountNames.get(tx.accountId)];
+    if (tx.toAccountId) names.push(accountNames.get(tx.toAccountId));
+    const category = tx.categoryId ? categoriesById.get(tx.categoryId) : undefined;
+    if (category) {
+      names.push(category.name.toLowerCase());
+      const parent = category.parentId ? categoriesById.get(category.parentId) : undefined;
+      if (parent) names.push(parent.name.toLowerCase());
+    }
+    return names.some((name) => name?.includes(keyword));
+  };
+
+  return (tx) => {
+    if (from && tx.date < from) return false;
+    if (to && tx.date > to) return false;
+    if (singleAccount && !touchesAccount(tx, singleAccount)) return false;
+    if (accountIds && !touchesAccount(tx, accountIds)) return false;
+    if (types && !types.has(tx.type)) return false;
+    if (categoryIds && !(tx.categoryId !== undefined && categoryIds.has(tx.categoryId))) {
+      return false;
+    }
+    if (keyword && !matchesKeyword(tx)) return false;
+    return true;
+  };
+}
+
+/** 單筆判斷；多筆時用 createTransactionMatcher 或 filterAndSortTransactions，條件只編譯一次 */
+export function matchesTransactionQuery(
+  tx: Transaction,
+  query: TransactionQuery = {},
+  context?: TransactionQueryContext,
+): boolean {
+  return createTransactionMatcher(query, context)(tx);
 }
 
 /**
@@ -41,8 +122,9 @@ export function compareTransactionsDesc(a: Transaction, b: Transaction): number 
 export function filterAndSortTransactions(
   txs: readonly Transaction[],
   query?: TransactionQuery,
+  context?: TransactionQueryContext,
 ): Transaction[] {
-  return txs.filter((tx) => matchesTransactionQuery(tx, query)).sort(compareTransactionsDesc);
+  return txs.filter(createTransactionMatcher(query, context)).sort(compareTransactionsDesc);
 }
 
 /** 帳戶、分類依 sortOrder 遞增，相同時用 id 讓順序穩定 */

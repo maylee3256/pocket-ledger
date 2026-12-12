@@ -11,7 +11,11 @@ import {
   remapBudgetCategory,
   remapRecurringCategory,
 } from "../dataTransfer/categoryMerge";
-import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
+import {
+  compareBySortOrder,
+  filterAndSortTransactions,
+  queryNeedsContext,
+} from "../dataTransfer/transactionQuery";
 import type {
   Account,
   Budget,
@@ -127,15 +131,21 @@ export function createDexieSource(
     },
 
     async listTransactions(query?: TransactionQuery) {
-      // 有期間就先用 date 索引縮小範圍，其餘條件交給共用的純函式
-      const rows =
-        query?.from || query?.to
-          ? await db.transactions
-              .where("date")
-              .between(query.from ?? Dexie.minKey, query.to ?? Dexie.maxKey, true, true)
-              .toArray()
-          : await db.transactions.toArray();
-      return filterAndSortTransactions(rows, query);
+      // 有期間就先用 date 索引縮小範圍，其餘條件交給共用的純函式。
+      // 分類條件與關鍵字要用到帳戶、分類資料（L02），在同一個唯讀交易內一起讀，資料才一致。
+      return db.transaction("r", [db.transactions, db.accounts, db.categories], async () => {
+        const rows =
+          query?.from || query?.to
+            ? await db.transactions
+                .where("date")
+                .between(query.from ?? Dexie.minKey, query.to ?? Dexie.maxKey, true, true)
+                .toArray()
+            : await db.transactions.toArray();
+        const context = queryNeedsContext(query)
+          ? { accounts: await db.accounts.toArray(), categories: await db.categories.toArray() }
+          : undefined;
+        return filterAndSortTransactions(rows, query, context);
+      });
     },
     async saveTransaction(tx) {
       assertValidTransaction(tx);

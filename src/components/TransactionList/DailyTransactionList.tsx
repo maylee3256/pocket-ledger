@@ -22,6 +22,8 @@ export interface DailyTransactionListProps {
    * 省略時照舊顯示交易金額。
    */
   renderAmount?: (tx: Transaction) => ReactNode;
+  /** 日期標題加上年份；L02 搜尋結果跨年或不是今年時開啟 */
+  showYear?: boolean;
 }
 
 /**
@@ -34,17 +36,18 @@ export function DailyTransactionList({
   categoriesById,
   onSelect,
   renderAmount,
+  showYear,
 }: DailyTransactionListProps) {
   return (
     <div className="space-y-4">
       {groups.map((group) => (
         <section
           key={group.date}
-          aria-label={formatDayHeading(group.date)}
+          aria-label={formatDayHeading(group.date, { showYear })}
           // 畫面外的日期組先不排版，一個月幾百筆在 iPhone 上捲動仍順
           className="[contain-intrinsic-size:auto_12rem] [content-visibility:auto]"
         >
-          <DayHeader group={group} />
+          <DayHeader group={group} showYear={showYear} />
           <ul className="divide-y overflow-hidden rounded-xl border bg-card">
             {group.transactions.map((tx) => (
               <li key={tx.id}>
@@ -64,12 +67,12 @@ export function DailyTransactionList({
   );
 }
 
-function DayHeader({ group }: { group: DailyGroup }) {
+function DayHeader({ group, showYear }: { group: DailyGroup; showYear?: boolean }) {
   const { income, expense } = group.subtotal;
   const currency = appConfig.defaultCurrency;
   return (
     <div className="flex items-baseline justify-between px-1 pb-1.5 text-xs text-muted-foreground">
-      <h2 className="font-medium">{formatDayHeading(group.date)}</h2>
+      <h2 className="font-medium">{formatDayHeading(group.date, { showYear })}</h2>
       <p className="flex gap-3">
         {expense > 0 && (
           <span>
