@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Plus } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
+import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
@@ -18,9 +19,10 @@ import {
   nextSortOrder,
 } from "@/project-library/dataTransfer/accounts";
 import { accountBalances } from "@/project-library/dataTransfer/balance";
-import { formatAmount } from "@/project-library/dataTransfer/money";
+import { netWorthSummary } from "@/project-library/dataTransfer/netWorth";
 import type { Account, ID, Transaction } from "@/project-library/interface/ledger";
 import { AccountFormSheet } from "./AccountFormSheet";
+import { NetWorthOverview } from "./NetWorthOverview";
 
 interface LedgerData {
   accounts: Account[];
@@ -62,6 +64,10 @@ export function AccountsManager() {
   const balances = useMemo(
     () => accountBalances(accounts, data?.transactions ?? []),
     [accounts, data],
+  );
+  const netWorth = useMemo(
+    () => netWorthSummary(accounts, balances, appConfig.defaultCurrency),
+    [accounts, balances],
   );
 
   const editing = form.mode === "edit" ? accounts.find((a) => a.id === form.id) : undefined;
@@ -130,6 +136,8 @@ export function AccountsManager() {
             無法讀取帳戶：{loadError}
           </p>
         )}
+
+        {data && accounts.length > 0 && <NetWorthOverview summary={netWorth} />}
 
         {data && active.length === 0 && (
           <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -236,14 +244,12 @@ function AccountRow({
             {subtitle.join(" · ")}
           </span>
         </span>
-        <span
-          className={cn(
-            "shrink-0 font-medium tabular-nums",
-            balance < 0 && !muted && "text-destructive",
-          )}
-        >
-          {formatAmount(balance, account.currency)}
-        </span>
+        <Money
+          amount={balance}
+          currency={account.currency}
+          tone={muted ? "plain" : "signed"}
+          className="shrink-0 font-medium"
+        />
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>
       {children}
