@@ -1,6 +1,14 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { BottomSheet } from "@/components/BottomSheet/BottomSheet";
 import { useToast } from "@/components/Toast/ToastProvider";
 import {
@@ -8,7 +16,7 @@ import {
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
 import { formatAmount } from "@/project-library/dataTransfer/money";
-import { transactionTypeLabel } from "@/project-library/dataTransfer/transactions";
+import { findTransferFee, transactionTypeLabel } from "@/project-library/dataTransfer/transactions";
 import type {
   Account,
   Category,
@@ -16,7 +24,7 @@ import type {
   Transaction,
   TransactionType,
 } from "@/project-library/interface/ledger";
-import { TransactionForm } from "./TransactionForm";
+import { TransactionForm, type TransactionFormSubmission } from "./TransactionForm";
 
 export interface OpenTransactionFormOptions {
   /** 修改既有交易（L04）；省略為新增 */
@@ -32,6 +40,9 @@ const TransactionFormContext = createContext<
 interface FormState {
   key: number;
   options: OpenTransactionFormOptions;
+  /** 修改轉帳時原本的手續費支出（T03）；查詢完成前 loading 為 true，表單先不顯示 */
+  fee?: Transaction;
+  loading: boolean;
 }
 
 interface LedgerLists {
@@ -51,7 +62,8 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   const { show: showToast, dismiss: dismissToast } = useToast();
   const [lists, setLists] = useState<LedgerLists>();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<FormState>({ key: 0, options: {} });
+  const [form, setForm] = useState<FormState>({ key: 0, options: {}, loading: false });
+  const formKey = useRef(0);
   // 下一筆預設沿用上一次的帳戶；只存在記憶體，重開 App 回到第一個帳戶
   const [lastAccountId, setLastAccountId] = useState<ID>();
 
@@ -69,25 +81,42 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
 
   const openForm = useCallback(
     (options: OpenTransactionFormOptions = {}) => {
-      // key 換新：每次開啟都是全新的草稿
-      setForm((f) => ({ key: f.key + 1, options }));
+      const editingTransfer =
+        options.transaction?.type === "transfer" ? options.transaction : undefined;
+      // key 換新：每次開啟都是全新的草稿；也用來忽略已被下一次開啟取代的手續費查詢
+      const key = ++formKey.current;
+      setForm({ key, options, loading: !!editingTransfer });
       setOpen(true);
       // 連記好幾筆時，上一筆的提示不要蓋在鍵盤上
       dismissToast();
+      if (!editingTransfer) return;
+      // 修改轉帳：先找出它的手續費支出，表單才帶得回手續費；只在修改時查一次全部交易
+      source
+        .listTransactions()
+        .then((list) => findTransferFee(editingTransfer.id, list))
+        .catch((e: unknown) => {
+          console.error("讀取手續費失敗", e);
+          return undefined;
+        })
+        .then((fee) => {
+          setForm((f) => (f.key === key ? { ...f, fee, loading: false } : f));
+        });
     },
-    [dismissToast],
+    [dismissToast, source],
   );
 
   const handleSubmit = useCallback(
-    async (tx: Transaction) => {
-      await source.saveTransaction(tx);
+    async ({ transaction: tx, fee, deleteIds }: TransactionFormSubmission) => {
+      // 轉帳與手續費、被清掉的舊手續費在同一次寫入，失敗時不會只存一半
+      await source.saveTransactions(fee ? [tx, fee] : [tx], { deleteIds });
       setLastAccountId(tx.accountId);
       notifyChanged();
       setOpen(false);
       const currency = lists?.accounts.find((a) => a.id === tx.accountId)?.currency;
       const verb = form.options.transaction ? "已更新" : "已記錄";
+      const feeText = fee ? `（手續費 ${formatAmount(fee.amount, currency)}）` : "";
       showToast({
-        message: `${verb}${transactionTypeLabel(tx.type)} ${formatAmount(tx.amount, currency)}`,
+        message: `${verb}${transactionTypeLabel(tx.type)} ${formatAmount(tx.amount, currency)}${feeText}`,
       });
     },
     [source, notifyChanged, lists, form.options.transaction, showToast],
@@ -107,12 +136,13 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
         onOpenAutoFocus={(e) => e.preventDefault()}
         size="full"
       >
-        {lists ? (
+        {lists && !form.loading ? (
           <TransactionForm
             key={form.key}
             accounts={lists.accounts}
             categories={lists.categories}
             transaction={editing}
+            feeTransaction={form.fee}
             initialType={form.options.type}
             preferredAccountId={lastAccountId}
             onSubmit={handleSubmit}

@@ -52,6 +52,37 @@ describe("Dexie schema", () => {
   });
 });
 
+describe("Dexie 一次寫入多筆（T03）", () => {
+  it("寫到一半失敗時整個回滾：不會只有轉帳沒有手續費，舊資料也沒被刪", async () => {
+    const source = newSource();
+    const base = {
+      type: "expense" as const,
+      accountId: "cash",
+      date: "2026-12-12",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await source.saveTransaction({ ...base, id: "old-fee", amount: 10 });
+
+    const fail = (_key: unknown, obj: { id: string }) => {
+      if (obj.id === "x1-fee") throw new Error("模擬寫入失敗");
+    };
+    source.db.transactions.hook("creating", fail);
+    await expect(
+      source.saveTransactions(
+        [
+          { ...base, id: "x1", type: "transfer", toAccountId: "bank", amount: 1000 },
+          { ...base, id: "x1-fee", amount: 15, feeForTransferId: "x1" },
+        ],
+        { deleteIds: ["old-fee"] },
+      ),
+    ).rejects.toThrow("模擬寫入失敗");
+    source.db.transactions.hook("creating").unsubscribe(fail);
+
+    expect((await source.listTransactions()).map((t) => t.id)).toEqual(["old-fee"]);
+  });
+});
+
 describe("Dexie 分類合併", () => {
   it("中途寫入失敗時整個回滾：交易、分類、週期規則都不變", async () => {
     const source = newSource();

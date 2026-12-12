@@ -29,6 +29,12 @@ import type { Transaction as DexieTransaction } from "dexie";
 
 export const LEDGER_DB_NAME = "pocket-ledger";
 
+/*
+ * 已加過、但沒有升版的可選欄位（依上面第 2、3 點判斷，留紀錄給之後的人）：
+ * - Transaction.time（T05）：不查詢、不建索引；舊交易與舊備份沒有 time 仍合法（排序規則有處理）。
+ * - Transaction.feeForTransferId（T03）：只在修改／刪除轉帳時掃描找手續費，不建索引；舊資料沒有手續費。
+ */
+
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */
 export const LEDGER_BACKUP_FORMAT_VERSION = 1;
 

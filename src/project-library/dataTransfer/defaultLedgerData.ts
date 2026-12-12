@@ -13,6 +13,9 @@ export const DEFAULT_CASH_ACCOUNT_ID = "default-account-cash";
 /** 預設資料的 id 前綴；之後若要辨認「這筆是預設建立的」可用 */
 export const DEFAULT_ID_PREFIX = "default-";
 
+/** T03 轉帳手續費的預設分類（「其他支出 › 手續費」） */
+export const DEFAULT_FEE_CATEGORY_ID = `${DEFAULT_ID_PREFIX}cat-other-expense-fees`;
+
 interface CategorySeed {
   /** id 後綴，完整 id 為 default-cat-<key> */
   key: string;
@@ -100,6 +103,8 @@ const EXPENSE_SEEDS: CategorySeed[] = [
     children: [
       { key: "other-expense-gifts", name: "禮物紅包", icon: "gift" },
       { key: "other-expense-misc", name: "雜項", icon: "shapes" },
+      // T03 轉帳手續費預設記在這裡；只有新資料庫會建立，舊使用者由 defaultFeeCategoryId 依名稱找
+      { key: "other-expense-fees", name: "手續費", icon: "receipt-text" },
     ],
   },
 ];

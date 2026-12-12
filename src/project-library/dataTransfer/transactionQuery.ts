@@ -18,9 +18,22 @@ export function matchesTransactionQuery(tx: Transaction, query: TransactionQuery
   return true;
 }
 
-/** 新的在前：日期遞減，同日依建立時間遞減，最後用 id 讓順序穩定 */
+/**
+ * 新的在前。規則（T05 起）：
+ * 1. 日期遞減。
+ * 2. 同日：有時間（time）的排在沒時間的前面，有時間的依時間遞減（HH:mm 補零，字串比較即可）。
+ *    沒時間的多半是 T05 之前的舊資料或刻意不填時間，不知道發生在當天何時，
+ *    統一放在當天有時間的交易之後，不跟有時間的交錯，畫面才不會跳來跳去。
+ * 3. 時間相同、或兩筆都沒時間：依建立時間（createdAt）遞減，也就是 T05 之前的排序。
+ * 4. 最後用 id 讓順序穩定。
+ */
 export function compareTransactionsDesc(a: Transaction, b: Transaction): number {
   if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+  if (a.time !== b.time) {
+    if (a.time === undefined) return 1;
+    if (b.time === undefined) return -1;
+    return a.time < b.time ? 1 : -1;
+  }
   if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }

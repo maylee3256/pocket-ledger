@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { X } from "lucide-react";
 import { BottomSheetBody, BottomSheetFooter } from "@/components/BottomSheet/BottomSheet";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Button } from "@/libs/design-system/components/button";
@@ -8,15 +9,21 @@ import { Input } from "@/libs/design-system/components/input";
 import { cn } from "@/libs/shared-library/utils";
 import {
   allowsDecimal,
+  amountEvaluationMessage,
+  amountToInput,
   applyAmountKey,
   displayAmountInput,
+  evaluateAmountInput,
+  hasAmountOperator,
   normalizeAmountInput,
 } from "@/project-library/dataTransfer/amountInput";
 import {
   categoryKindOf,
   changeDraftType,
   draftFromTransaction,
+  hasFeeInput,
   newTransactionDraft,
+  resolveFeeCategoryId,
   TRANSACTION_NOTE_MAX_LENGTH,
   TRANSACTION_TYPE_OPTIONS,
   transactionAccountOptions,
@@ -24,6 +31,7 @@ import {
   transactionFromDraft,
   type TransactionDraft,
   type TransactionDraftErrors,
+  type TransactionFromDraftResult,
 } from "@/project-library/dataTransfer/transactions";
 import type {
   Account,
@@ -32,20 +40,31 @@ import type {
   Transaction,
   TransactionType,
 } from "@/project-library/interface/ledger";
-import { AmountKeypad, DEFAULT_KEYPAD_LAYOUT, type KeypadKey } from "./AmountKeypad";
+import { AmountKeypad, calculatorKeypadLayout, type KeypadKey } from "./AmountKeypad";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
 const NO_DECIMAL: ReadonlySet<KeypadKey> = new Set(["."]);
 const SAVING: ReadonlySet<KeypadKey> = new Set(["confirm"]);
 
+/** 存檔內容：交易本身，轉帳有手續費時再加一筆支出（T03），兩者要在同一次寫入 */
+export type TransactionFormSubmission = Extract<
+  TransactionFromDraftResult,
+  { transaction: Transaction }
+>;
+
+/** 自訂鍵盤正在輸入哪個金額欄位；手續費只有轉帳有 */
+type AmountField = "amountInput" | "feeInput";
+
 /**
  * 記帳表單內容（放在 BottomSheet 裡）。transaction 有值是修改（L04 接上入口即可），
  * 原本的帳戶、分類即使已封存也會出現在選單。驗證與轉換都在 dataTransfer/transactions.ts。
+ * 修改有手續費的轉帳時，feeTransaction 傳原本的手續費支出（findTransferFee）。
  */
 export function TransactionForm({
   accounts,
   categories,
   transaction,
+  feeTransaction,
   initialType,
   preferredAccountId,
   onSubmit,
@@ -53,16 +72,18 @@ export function TransactionForm({
   accounts: readonly Account[];
   categories: readonly Category[];
   transaction?: Transaction;
+  feeTransaction?: Transaction;
   initialType?: TransactionType;
   /** 新增時優先選的帳戶（例如上一次用的），不可選時改用第一個 */
   preferredAccountId?: ID;
-  onSubmit: (transaction: Transaction) => Promise<void>;
+  onSubmit: (submission: TransactionFormSubmission) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<TransactionDraft>(() =>
     transaction
-      ? draftFromTransaction(transaction, accounts)
+      ? draftFromTransaction(transaction, accounts, feeTransaction)
       : newTransactionDraft(accounts, { type: initialType, preferredAccountId }),
   );
+  const [activeField, setActiveField] = useState<AmountField>("amountInput");
   const [errors, setErrors] = useState<TransactionDraftErrors>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
@@ -84,14 +105,25 @@ export function TransactionForm({
   const account = accounts.find((a) => a.id === draft.accountId);
   const currency = account?.currency ?? "TWD";
   const isTransfer = draft.type === "transfer";
-
+  // 切離轉帳後手續費欄消失，鍵盤自動回到金額
+  const target: AmountField = isTransfer ? activeField : "amountInput";
+  const pendingExpression = hasAmountOperator(draft[target]);
+  const feeCategoryTree = useMemo(
+    () =>
+      isTransfer
+        ? transactionCategoryOptions(categories, "expense", feeTransaction?.categoryId)
+        : [],
+    [categories, isTransfer, feeTransaction],
+  );
+  const feeCategoryId = resolveFeeCategoryId(draft, categories);
   function update(patch: Partial<TransactionDraft>) {
     setDraft((d) => ({ ...d, ...patch }));
     // 改了哪個欄位就清掉那個欄位的錯誤，其他錯誤留著
     setErrors((e) => {
       const next = { ...e };
       for (const key of Object.keys(patch)) {
-        delete next[(key === "amountInput" ? "amount" : key) as keyof TransactionDraftErrors];
+        const errorKey = key === "amountInput" ? "amount" : key === "feeInput" ? "fee" : key;
+        delete next[errorKey as keyof TransactionDraftErrors];
       }
       return next;
     });
@@ -102,7 +134,10 @@ export function TransactionForm({
     const next = accounts.find((a) => a.id === id);
     const patch: Partial<TransactionDraft> = { accountId: id };
     // 幣別變了就截掉新幣別不允許的小數，避免畫面上的數字存不進去
-    if (next) patch.amountInput = normalizeAmountInput(draft.amountInput, next.currency);
+    if (next) {
+      patch.amountInput = normalizeAmountInput(draft.amountInput, next.currency);
+      patch.feeInput = normalizeAmountInput(draft.feeInput, next.currency);
+    }
     // 轉出改成跟轉入一樣時，把轉入換成原本的轉出（等於互換）
     if (isTransfer && id === draft.toAccountId) patch.toAccountId = draft.accountId;
     update(patch);
@@ -114,6 +149,7 @@ export function TransactionForm({
       accounts,
       categories,
       base: transaction ?? newBase,
+      existingFee: feeTransaction,
     });
     if (result.errors) {
       setErrors(result.errors);
@@ -123,7 +159,7 @@ export function TransactionForm({
     setSaving(true);
     setSaveError(undefined);
     try {
-      await onSubmit(result.transaction);
+      await onSubmit(result);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "儲存失敗");
       setSaving(false);
@@ -131,8 +167,26 @@ export function TransactionForm({
   }
 
   function handleKey(key: KeypadKey) {
-    if (key === "confirm") return void save();
-    update({ amountInput: applyAmountKey(draft.amountInput, key, currency) });
+    const input = draft[target];
+    if (key !== "confirm") return update({ [target]: applyAmountKey(input, key, currency) });
+    if (!hasAmountOperator(input)) return void save();
+    // 算式：確認鍵（＝）先算出結果放回該欄，讓使用者看到捨入後的金額，再按一次才存檔
+    const result = evaluateAmountInput(input, currency);
+    if (result.error) {
+      const message = amountEvaluationMessage(result.error, currency);
+      setErrors((e) =>
+        target === "feeInput" ? { ...e, fee: `手續費：${message}` } : { ...e, amount: message },
+      );
+      return;
+    }
+    update({ [target]: amountToInput(result.amount, currency) });
+  }
+
+  /** 點金額或手續費欄：鍵盤改輸入該欄，並收起系統鍵盤 */
+  function focusAmountField(field: AmountField) {
+    (document.activeElement as HTMLElement | null)?.blur();
+    setEditingText(false);
+    setActiveField(field);
   }
 
   function handleSubmit(e: FormEvent) {
@@ -154,8 +208,17 @@ export function TransactionForm({
   const selectedRootId = selectedCategory?.parentId ?? selectedCategory?.id;
   const selectedNode = categoryTree.find((n) => n.category.id === selectedRootId);
   const summaryErrors = [errors.amount, errors.accountId, errors.toAccountId, errors.categoryId]
-    .concat(errors.date, errors.note, saveError)
+    .concat(errors.fee, errors.feeCategoryId, errors.date, errors.time, errors.note, saveError)
     .filter(Boolean);
+  // 手續費分類：目前選中的排第一個，不必在一長串裡找
+  const feeCategoryChoices = feeCategoryTree
+    .flatMap((node) => [
+      { category: node.category, label: node.category.name },
+      ...node.children.map((c) => ({ category: c, label: `${node.category.name}・${c.name}` })),
+    ])
+    .sort(
+      (a, b) => Number(b.category.id === feeCategoryId) - Number(a.category.id === feeCategoryId),
+    );
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
@@ -184,26 +247,25 @@ export function TransactionForm({
 
         <button
           type="button"
-          onClick={() => {
-            // 點金額回到自訂鍵盤：收起系統鍵盤
-            (document.activeElement as HTMLElement | null)?.blur();
-            setEditingText(false);
-          }}
+          onClick={() => focusAmountField("amountInput")}
           aria-label={`金額 ${displayAmountInput(draft.amountInput)} ${currency}，點一下用數字鍵盤輸入`}
           className={cn(
             "flex w-full items-baseline justify-end gap-2 rounded-lg border-2 border-transparent px-3 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-            !editingText && "border-primary/40",
+            !editingText && target === "amountInput" && "border-primary/40",
             errors.amount && "border-destructive/60",
           )}
         >
           <span className="text-sm text-muted-foreground">{currency}</span>
           <span
             className={cn(
-              "min-w-0 truncate text-4xl font-semibold tabular-nums",
+              // 算式比單一金額長，字級縮小；太長時從左邊截掉，保留正在輸入的結尾
+              // （外層 rtl 讓省略號出現在左邊，內層 bdi 維持算式由左到右的順序）
+              "min-w-0 truncate font-semibold tabular-nums [direction:rtl]",
+              pendingExpression ? "text-2xl" : "text-4xl",
               draft.amountInput === "" ? "text-muted-foreground" : "text-foreground",
             )}
           >
-            {displayAmountInput(draft.amountInput)}
+            <bdi dir="ltr">{displayAmountInput(draft.amountInput)}</bdi>
           </span>
         </button>
         <FieldError message={errors.amount} />
@@ -226,6 +288,78 @@ export function TransactionForm({
               error={errors.toAccountId}
               hint={accountOptions.length < 2 ? "轉帳需要至少兩個帳戶" : undefined}
             />
+            <section aria-labelledby="tx-fee-label" className="space-y-2">
+              <h3 id="tx-fee-label" className="text-sm font-medium">
+                手續費
+              </h3>
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => focusAmountField("feeInput")}
+                  aria-label={`手續費 ${draft.feeInput === "" ? "未填" : displayAmountInput(draft.feeInput)} ${currency}，點一下用數字鍵盤輸入`}
+                  className={cn(
+                    "flex h-10 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    !editingText && target === "feeInput" && "border-primary",
+                    errors.fee && "border-destructive/60",
+                  )}
+                >
+                  <span className="text-xs text-muted-foreground">{currency}</span>
+                  <span
+                    className={cn(
+                      "min-w-0 truncate text-base tabular-nums [direction:rtl]",
+                      draft.feeInput === "" && "text-muted-foreground",
+                    )}
+                  >
+                    <bdi dir="ltr">
+                      {draft.feeInput === "" ? "選填" : displayAmountInput(draft.feeInput)}
+                    </bdi>
+                  </span>
+                </button>
+                {draft.feeInput !== "" && (
+                  <button
+                    type="button"
+                    aria-label="清除手續費"
+                    onClick={() => {
+                      update({ feeInput: "" });
+                      setActiveField("amountInput");
+                    }}
+                    className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-accent"
+                  >
+                    <X className="size-4" aria-hidden />
+                  </button>
+                )}
+              </div>
+              <FieldError message={errors.fee} />
+              {hasFeeInput(draft.feeInput) && (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    另記一筆{account?.name ?? "轉出帳戶"}的支出，分類：
+                  </p>
+                  <div
+                    role="group"
+                    aria-label="手續費的分類"
+                    className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
+                  >
+                    {feeCategoryChoices.map(({ category, label }) => (
+                      <Chip
+                        key={category.id}
+                        pressed={feeCategoryId === category.id}
+                        onClick={() => update({ feeCategoryId: category.id })}
+                      >
+                        <CategoryIcon name={category.icon} className="size-4" />
+                        {label}
+                      </Chip>
+                    ))}
+                  </div>
+                  {!feeCategoryId && (
+                    <p className="text-xs text-muted-foreground">
+                      在「設定 → 分類」新增名為「手續費」的支出分類，之後會自動選它。
+                    </p>
+                  )}
+                  <FieldError message={errors.feeCategoryId} />
+                </>
+              )}
+            </section>
           </>
         ) : (
           <AccountPicker
@@ -309,7 +443,31 @@ export function TransactionForm({
               />
             )}
           </TextField>
-          <TextField label="備註" error={errors.note}>
+          <TextField label="時間" error={errors.time}>
+            {(id) => (
+              <div className="flex gap-1">
+                <Input
+                  id={id}
+                  type="time"
+                  value={draft.time}
+                  // 新增時預設現在時間；不想記時間可以按旁邊的 × 清空，存檔時就不帶 time
+                  onChange={(e) => update({ time: e.target.value })}
+                  className="h-10 min-w-0 flex-1 text-base"
+                />
+                {draft.time !== "" && (
+                  <button
+                    type="button"
+                    aria-label="清除時間"
+                    onClick={() => update({ time: "" })}
+                    className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-accent"
+                  >
+                    <X className="size-4" aria-hidden />
+                  </button>
+                )}
+              </div>
+            )}
+          </TextField>
+          <TextField label="備註" error={errors.note} className="col-span-2">
             {(id) => (
               <Input
                 id={id}
@@ -340,7 +498,7 @@ export function TransactionForm({
           </Button>
         ) : (
           <AmountKeypad
-            layout={DEFAULT_KEYPAD_LAYOUT}
+            layout={calculatorKeypadLayout(pendingExpression)}
             onKey={handleKey}
             disabledKeys={saving ? SAVING : allowsDecimal(currency) ? NO_KEYS : NO_DECIMAL}
           />
@@ -424,15 +582,17 @@ function Chip({
 function TextField({
   label,
   error,
+  className,
   children,
 }: {
   label: string;
   error?: string;
+  className?: string;
   children: (id: string) => ReactNode;
 }) {
   const id = useId();
   return (
-    <div className="min-w-0 space-y-2">
+    <div className={cn("min-w-0 space-y-2", className)}>
       <label htmlFor={id} className="block text-sm font-medium">
         {label}
       </label>

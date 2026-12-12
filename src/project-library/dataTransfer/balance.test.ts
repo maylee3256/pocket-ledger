@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Account, Transaction } from "../interface/ledger";
+import type { Account, Category, Transaction } from "../interface/ledger";
 import { accountBalance, accountBalances, transactionDelta } from "./balance";
+import { sumIncomeExpense, transactionFromDraft } from "./transactions";
 
 function account(id: string, initialBalance = 0): Account {
   return {
@@ -179,5 +180,52 @@ describe("accountBalances", () => {
   it("轉入帳戶不在清單時，轉出帳戶仍照常扣款", () => {
     const result = accountBalances([bank], txs);
     expect(result.get("bank")).toBe(50000 + 30000 - 5000);
+  });
+});
+
+describe("T03 轉帳手續費", () => {
+  // 走跟表單一樣的路：草稿 → transactionFromDraft 產生轉帳 + 手續費支出
+  const from = account("bank", 50000);
+  const to = account("cash", 1000);
+  const feeCategory: Category = {
+    id: "fee",
+    name: "手續費",
+    kind: "expense",
+    archived: false,
+    sortOrder: 0,
+  };
+  const result = transactionFromDraft(
+    {
+      type: "transfer",
+      amountInput: "3000",
+      accountId: "bank",
+      toAccountId: "cash",
+      categoryId: "",
+      date: "2026-12-12",
+      time: "",
+      note: "",
+      feeInput: "15",
+      feeCategoryId: "fee",
+    },
+    { accounts: [from, to], categories: [feeCategory], base: { id: "x", createdAt: 1 }, now: 1 },
+  );
+  const txs = [result.transaction!, result.fee!];
+
+  it("轉出帳戶 = 減去轉帳金額 + 手續費；轉入帳戶 = 加上轉帳金額", () => {
+    expect(accountBalance(from, txs)).toBe(50000 - 3000 - 15);
+    expect(accountBalance(to, txs)).toBe(1000 + 3000);
+    const balances = accountBalances([from, to], txs);
+    expect(balances.get("bank")).toBe(46985);
+    expect(balances.get("cash")).toBe(4000);
+  });
+
+  it("兩邊合計只少了手續費", () => {
+    const total = accountBalance(from, txs) + accountBalance(to, txs);
+    expect(total).toBe(50000 + 1000 - 15);
+  });
+
+  it("手續費計入支出，轉帳本身不計入收支", () => {
+    expect(sumIncomeExpense(txs)).toEqual({ income: 0, expense: 15, net: -15 });
+    expect(sumIncomeExpense([result.transaction!])).toEqual({ income: 0, expense: 0, net: 0 });
   });
 });

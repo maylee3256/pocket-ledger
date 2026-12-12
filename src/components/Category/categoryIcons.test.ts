@@ -37,6 +37,7 @@ const DEFAULT_DATA_ICONS = [
   "piggy-bank",
   "pill",
   "plane",
+  "receipt-text",
   "sandwich",
   "shapes",
   "shirt",

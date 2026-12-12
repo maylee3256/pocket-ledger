@@ -9,13 +9,15 @@ import type {
   CategoryKind,
   ID,
   ISODate,
+  TimeOfDay,
   Transaction,
   TransactionType,
 } from "../interface/ledger";
 import { selectableAccounts } from "./accounts";
-import { amountFromInput, amountToInput } from "./amountInput";
+import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./amountInput";
 import { buildCategoryTree, isCategoryArchived, type CategoryNode } from "./categories";
-import { minorDigits } from "./money";
+import { DEFAULT_FEE_CATEGORY_ID } from "./defaultLedgerData";
+import { isValidTimeOfDay } from "./ledgerIntegrity";
 import { compareBySortOrder } from "./transactionQuery";
 
 export const TRANSACTION_TYPE_OPTIONS: readonly { value: TransactionType; label: string }[] = [
@@ -35,7 +37,7 @@ export function categoryKindOf(type: TransactionType): CategoryKind | undefined 
 
 export const TRANSACTION_NOTE_MAX_LENGTH = 100;
 
-/** 表單草稿；金額是鍵盤輸入的字串，存檔前才轉成整數最小單位 */
+/** 表單草稿；金額是鍵盤輸入的字串（可以是 T02 的算式），存檔前才算出整數最小單位 */
 export interface TransactionDraft {
   type: TransactionType;
   amountInput: string;
@@ -45,15 +47,40 @@ export interface TransactionDraft {
   /** 只有收支使用；可以是主分類或子分類 */
   categoryId: ID | "";
   date: ISODate;
+  /** HH:mm；空字串代表不記時間（T05） */
+  time: TimeOfDay | "";
   note: string;
+  /** 只有轉帳使用（T03）：手續費的鍵盤輸入字串，空白或 0 代表沒有手續費；幣別同轉出帳戶 */
+  feeInput: string;
+  /** 手續費支出的分類；空字串代表用 defaultFeeCategoryId 找到的預設分類 */
+  feeCategoryId: ID | "";
 }
 
 export type TransactionDraftErrors = Partial<
-  Record<"amount" | "accountId" | "toAccountId" | "categoryId" | "date" | "note", string>
+  Record<
+    | "amount"
+    | "accountId"
+    | "toAccountId"
+    | "categoryId"
+    | "date"
+    | "time"
+    | "note"
+    | "fee"
+    | "feeCategoryId",
+    string
+  >
 >;
+
+/** 手續費支出的備註，明細與關鍵字搜尋看得出是哪來的 */
+export const TRANSFER_FEE_NOTE = "轉帳手續費";
 
 export function todayISO(now: Date = new Date()): ISODate {
   return dayjs(now).format("YYYY-MM-DD");
+}
+
+/** 目前的當地時間 HH:mm */
+export function currentTimeOfDay(now: Date = new Date()): TimeOfDay {
+  return dayjs(now).format("HH:mm");
 }
 
 export function isValidISODate(value: string): boolean {
@@ -99,13 +126,22 @@ export function transactionCategoryOptions(
 }
 
 /**
- * 新增時的草稿：預設今天、第一個可選帳戶（preferredAccountId 可選時優先，例如上一次用的帳戶），
+ * 新增時的草稿：預設今天、現在的時間（T05：大多數人是當下記帳，帶現在時間同日排序才自然；
+ * 補記以前的帳可以改或清空）、第一個可選帳戶（preferredAccountId 可選時優先，例如上一次用的帳戶），
  * 轉帳的轉入預設為另一個可選帳戶。
  */
 export function newTransactionDraft(
   accounts: readonly Account[],
-  options: { type?: TransactionType; today?: ISODate; preferredAccountId?: ID } = {},
+  options: {
+    type?: TransactionType;
+    /** 測試可固定；today / time 沒給時由它推算 */
+    now?: Date;
+    today?: ISODate;
+    time?: TimeOfDay | "";
+    preferredAccountId?: ID;
+  } = {},
 ): TransactionDraft {
+  const now = options.now ?? new Date();
   const selectable = selectableAccounts(accounts);
   const accountId =
     selectable.find((a) => a.id === options.preferredAccountId)?.id ?? selectable[0]?.id ?? "";
@@ -115,26 +151,71 @@ export function newTransactionDraft(
     accountId,
     toAccountId: selectable.find((a) => a.id !== accountId)?.id ?? "",
     categoryId: "",
-    date: options.today ?? todayISO(),
+    date: options.today ?? todayISO(now),
+    time: options.time ?? currentTimeOfDay(now),
     note: "",
+    feeInput: "",
+    feeCategoryId: "",
   };
 }
 
-/** 既有交易 → 草稿（L04 編輯用）；金額依帳戶幣別換回鍵盤字串 */
+/**
+ * 既有交易 → 草稿（L04 編輯用）；金額依帳戶幣別換回鍵盤字串。
+ * 轉帳有手續費時把手續費支出（findTransferFee 找到的）一起傳進來，草稿才帶得回手續費與其分類。
+ */
 export function draftFromTransaction(
   tx: Transaction,
   accounts: readonly Account[],
+  fee?: Transaction,
 ): TransactionDraft {
   const currency = accounts.find((a) => a.id === tx.accountId)?.currency;
+  const toInput = (amount: number) => (currency ? amountToInput(amount, currency) : String(amount));
   return {
     type: tx.type,
-    amountInput: currency ? amountToInput(tx.amount, currency) : String(tx.amount),
+    amountInput: toInput(tx.amount),
     accountId: tx.accountId,
     toAccountId: tx.toAccountId ?? "",
     categoryId: tx.categoryId ?? "",
     date: tx.date,
+    // 舊資料沒有時間就維持空白，不自動補上現在時間
+    time: tx.time ?? "",
     note: tx.note ?? "",
+    feeInput: fee ? toInput(fee.amount) : "",
+    feeCategoryId: fee?.categoryId ?? "",
   };
+}
+
+/** 轉帳的手續費支出（T03）；沒有回 undefined。L04 修改／刪除轉帳時用它一起處理 */
+export function findTransferFee(
+  transferId: ID,
+  transactions: readonly Transaction[],
+): Transaction | undefined {
+  return transactions.find((t) => t.feeForTransferId === transferId);
+}
+
+/**
+ * 手續費支出預設的分類：F04 預設的「其他支出 › 手續費」；沒有（F04 之前就建好資料庫、刪掉或封存了）
+ * 就找名稱叫「手續費」且可選的支出分類；都沒有回空字串，表單要求使用者自己選一個。
+ */
+export function defaultFeeCategoryId(categories: readonly Category[]): ID | "" {
+  const usable = (c: Category | undefined) =>
+    !!c && c.kind === "expense" && !isCategoryArchived(c, categories);
+  const byId = categories.find((c) => c.id === DEFAULT_FEE_CATEGORY_ID);
+  if (usable(byId)) return byId!.id;
+  return categories.find((c) => c.name.trim() === "手續費" && usable(c))?.id ?? "";
+}
+
+/** 草稿實際要用的手續費分類：使用者選的優先，否則用預設 */
+export function resolveFeeCategoryId(
+  draft: Pick<TransactionDraft, "feeCategoryId">,
+  categories: readonly Category[],
+): ID | "" {
+  return draft.feeCategoryId || defaultFeeCategoryId(categories);
+}
+
+/** 手續費欄沒填或只填 0 都視為沒有手續費 */
+export function hasFeeInput(feeInput: string): boolean {
+  return !/^[0.]*$/.test(feeInput);
 }
 
 /**
@@ -167,23 +248,48 @@ export interface TransactionFromDraftContext {
    * 原本的帳戶、分類即使已封存也仍可存（避免改備註卻因帳戶封存而存不了）。
    */
   base: Pick<Transaction, "id" | "createdAt"> & Partial<Transaction>;
+  /**
+   * 修改轉帳時原本的手續費支出（findTransferFee）：保留它的 id、createdAt；
+   * 這次清掉手續費或改成收支時，它會出現在結果的 deleteIds。
+   */
+  existingFee?: Transaction;
   /** updatedAt；測試可固定 */
   now?: number;
 }
 
+export type TransactionFromDraftResult =
+  | {
+      transaction: Transaction;
+      /** T03：轉帳的手續費支出；要跟 transaction 在同一次寫入存檔（LedgerSource.saveTransactions） */
+      fee?: Transaction;
+      /** 要在同一次寫入刪掉的交易 id（被清掉的舊手續費） */
+      deleteIds: ID[];
+      errors?: undefined;
+    }
+  | {
+      transaction?: undefined;
+      fee?: undefined;
+      deleteIds?: undefined;
+      errors: TransactionDraftErrors;
+    };
+
 /**
  * 草稿 → 交易。金額換成整數最小單位（依轉出帳戶幣別）；轉帳不帶 categoryId，收支不帶 toAccountId。
  * 規則：
- * - 金額必須是正整數最小單位，小數位數不能超過該幣別。
+ * - 金額可以是算式（T02），依 evaluateAmountInput 算出並捨入到最小單位；
+ *   結果必須是正的安全整數，運算元的小數位數不能超過該幣別，除以 0 也是錯誤。
  * - 帳戶、分類必須存在且可選（未封存）；編輯時原本的值例外。
  * - 收支必須有同 kind 的分類；轉帳的轉出與轉入不可相同，且（T13 之前）必須同幣別。
+ * - 時間（T05）可留空；有填必須是 HH:mm。空白時不存 time 欄位（比照備註），修改時清空就刪掉。
+ * - 轉帳手續費（T03）：有填就另外產生一筆轉出帳戶的支出（fee），金額規則同上、幣別同轉出帳戶；
+ *   日期、時間同轉帳，feeForTransferId 指向轉帳。新增時 id 是「轉帳 id + "-fee"」，
+ *   所以連按兩次確認也只會寫同一筆。分類用 resolveFeeCategoryId，必須是可選的支出分類。
+ *   轉帳本身的 amount 不含手續費：轉出帳戶共減少 amount + fee，轉入帳戶增加 amount。
  */
 export function transactionFromDraft(
   draft: TransactionDraft,
   ctx: TransactionFromDraftContext,
-):
-  | { transaction: Transaction; errors?: undefined }
-  | { transaction?: undefined; errors: TransactionDraftErrors } {
+): TransactionFromDraftResult {
   const errors: TransactionDraftErrors = {};
   const { base } = ctx;
   const isTransfer = draft.type === "transfer";
@@ -210,15 +316,14 @@ export function transactionFromDraft(
 
   let amount: number | null = null;
   if (account) {
-    amount = amountFromInput(draft.amountInput, account.currency);
-    if (amount === null) {
-      const digits = minorDigits(account.currency);
-      errors.amount =
-        draft.amountInput === "" || /^0*\.?0*$/.test(draft.amountInput)
-          ? "請輸入金額"
-          : digits === 0
-            ? `${account.currency} 只能輸入整數`
-            : `${account.currency} 最多 ${digits} 位小數`;
+    const result = evaluateAmountInput(draft.amountInput, account.currency);
+    if (result.error) {
+      // 只輸入 0（"0"、"0.00"）跟沒輸入一樣，提示「請輸入金額」比「必須大於 0」直覺
+      errors.amount = /^0*\.?0*$/.test(draft.amountInput)
+        ? "請輸入金額"
+        : amountEvaluationMessage(result.error, account.currency);
+    } else {
+      amount = result.amount;
     }
   } else if (draft.amountInput === "") {
     errors.amount = "請輸入金額";
@@ -235,10 +340,31 @@ export function transactionFromDraft(
   }
 
   if (!isValidISODate(draft.date)) errors.date = "請選擇日期";
+  if (draft.time !== "" && !isValidTimeOfDay(draft.time)) errors.time = "時間格式不正確";
 
   const note = draft.note.trim();
   if (note.length > TRANSACTION_NOTE_MAX_LENGTH) {
     errors.note = `備註最多 ${TRANSACTION_NOTE_MAX_LENGTH} 個字`;
+  }
+
+  let feeAmount: number | null = null;
+  let feeCategoryId: ID | "" = "";
+  if (isTransfer && hasFeeInput(draft.feeInput) && account) {
+    const result = evaluateAmountInput(draft.feeInput, account.currency);
+    if (result.error)
+      errors.fee = `手續費：${amountEvaluationMessage(result.error, account.currency)}`;
+    else feeAmount = result.amount;
+
+    feeCategoryId = resolveFeeCategoryId(draft, ctx.categories);
+    const category = ctx.categories.find((c) => c.id === feeCategoryId);
+    if (!category || category.kind !== "expense") {
+      errors.feeCategoryId = "請選擇手續費的分類";
+    } else if (
+      category.id !== ctx.existingFee?.categoryId &&
+      isCategoryArchived(category, ctx.categories)
+    ) {
+      errors.feeCategoryId = "這個分類已封存，請改選其他分類";
+    }
   }
 
   if (Object.keys(errors).length > 0 || !account || amount === null) {
@@ -258,10 +384,36 @@ export function transactionFromDraft(
   delete transaction.toAccountId;
   delete transaction.categoryId;
   delete transaction.note;
+  delete transaction.time;
   if (isTransfer && toAccount) transaction.toAccountId = toAccount.id;
   if (kind) transaction.categoryId = draft.categoryId;
+  if (draft.time) transaction.time = draft.time;
   if (note) transaction.note = note;
-  return { transaction };
+  // 手續費支出被改成收入或轉帳後就不再是手續費，不留關聯
+  if (draft.type !== "expense") delete transaction.feeForTransferId;
+
+  const { existingFee } = ctx;
+  let fee: Transaction | undefined;
+  if (feeAmount !== null && feeCategoryId) {
+    fee = {
+      ...(existingFee ?? {}),
+      id: existingFee?.id ?? `${transaction.id}-fee`,
+      type: "expense",
+      amount: feeAmount,
+      accountId: account.id,
+      categoryId: feeCategoryId,
+      date: transaction.date,
+      note: existingFee?.note ?? TRANSFER_FEE_NOTE,
+      feeForTransferId: transaction.id,
+      createdAt: existingFee?.createdAt ?? transaction.createdAt,
+      updatedAt: transaction.updatedAt,
+    };
+    delete fee.toAccountId;
+    delete fee.time;
+    if (transaction.time) fee.time = transaction.time;
+  }
+  const deleteIds = existingFee && !fee ? [existingFee.id] : [];
+  return { transaction, fee, deleteIds };
 }
 
 export interface IncomeExpenseSummary {
