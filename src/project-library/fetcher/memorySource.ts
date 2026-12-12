@@ -140,6 +140,16 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       transactions.delete(id);
     },
 
+    async importRecords(records) {
+      // 先全部驗證完才寫，跟 Dexie 版回滾的結果一致
+      records.accounts.forEach(assertValidAccount);
+      records.transactions.forEach(assertValidTransaction);
+      for (const a of records.accounts) accounts.set(a.id, structuredClone(a));
+      for (const c of records.categories) categories.set(c.id, structuredClone(c));
+      for (const p of records.projects) projects.set(p.id, structuredClone(p));
+      for (const t of records.transactions) transactions.set(t.id, structuredClone(t));
+    },
+
     async exportAll() {
       return {
         formatVersion: LEDGER_BACKUP_FORMAT_VERSION,

@@ -185,6 +185,22 @@ export function createDexieSource(
       await db.transactions.delete(id);
     },
 
+    async importRecords(records) {
+      records.accounts.forEach(assertValidAccount);
+      records.transactions.forEach(assertValidTransaction);
+      // 四個表在同一個讀寫交易：任何一步失敗 Dexie 會整個回滾，不會只建了帳戶沒寫交易
+      await db.transaction(
+        "rw",
+        [db.accounts, db.categories, db.projects, db.transactions],
+        async () => {
+          await db.accounts.bulkPut([...records.accounts]);
+          await db.categories.bulkPut([...records.categories]);
+          await db.projects.bulkPut([...records.projects]);
+          await db.transactions.bulkPut([...records.transactions]);
+        },
+      );
+    },
+
     async exportAll(): Promise<LedgerBackup> {
       // 同一個唯讀交易內讀完，避免匯出到一半有寫入造成不一致
       return db.transaction("r", [...LEDGER_TABLES], async () => ({

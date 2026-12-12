@@ -2,6 +2,7 @@ import { PageHeader } from "@/components/Layout/PageHeader";
 import { AccentColorSelect } from "./_components/AccentColorSelect";
 import { BackupSection } from "./_components/BackupSection";
 import { CategoriesLink } from "./_components/CategoriesLink";
+import { CsvImportLink } from "./_components/CsvImportLink";
 import { DebtsLink } from "./_components/DebtsLink";
 import { ProjectsLink } from "./_components/ProjectsLink";
 import { SettingsPlaceholder } from "./_components/SettingsPlaceholder";
@@ -19,6 +20,7 @@ export default function Page() {
       <CategoriesLink />
       <ProjectsLink description="旅行、裝修等跨分類的收支" />
       <DebtsLink />
+      <CsvImportLink />
       <SettingsPlaceholder />
     </>
   );

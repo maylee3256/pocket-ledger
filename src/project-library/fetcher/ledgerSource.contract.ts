@@ -593,6 +593,38 @@ export function runLedgerSourceContract(
       });
     });
 
+    describe("匯入新增（D04 importRecords）", () => {
+      it("一次新增帳戶、分類、專案與交易，保留現有資料", async () => {
+        await source.saveAccount(account({ id: "old" }));
+        await source.importRecords({
+          accounts: [account({ id: "bank", sortOrder: 1 })],
+          categories: [category()],
+          projects: [project()],
+          transactions: [tx({ accountId: "bank", projectId: "trip", importKey: "moze:x#0" })],
+        });
+        expect((await source.listAccounts()).map((a) => a.id)).toEqual(["old", "bank"]);
+        expect((await source.listCategories()).map((c) => c.id)).toEqual(["food"]);
+        expect((await source.listProjects()).map((p) => p.id)).toEqual(["trip"]);
+        expect(await source.listTransactions()).toEqual([
+          tx({ accountId: "bank", projectId: "trip", importKey: "moze:x#0" }),
+        ]);
+      });
+
+      it("任何一筆不合法就整批不寫", async () => {
+        await expect(
+          source.importRecords({
+            accounts: [account({ id: "bank" })],
+            categories: [category()],
+            projects: [],
+            transactions: [tx({ id: "ok" }), tx({ id: "bad", amount: 1.5 })],
+          }),
+        ).rejects.toThrow(LedgerIntegrityError);
+        expect(await source.listAccounts()).toEqual([]);
+        expect(await source.listCategories()).toEqual([]);
+        expect(await source.listTransactions()).toEqual([]);
+      });
+    });
+
     describe("匯出與還原", () => {
       it("空資料來源匯出空備份，帶目前格式版本", async () => {
         const backup = await source.exportAll();

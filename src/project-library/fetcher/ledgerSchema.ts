@@ -42,6 +42,8 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   所以加上專案的讀寫方法不必升 Dexie 版本或備份格式；舊交易沒有 projectId 就是「不屬於專案」。
  * - AccountType 加 "debt"（X03 往來對象）：只是帳戶類型多一個值，借還款存成一般轉帳，不查詢、不建索引；
  *   舊資料與舊備份沒有這種帳戶仍合法，所以不升 Dexie 也不升備份格式。
+ * - Transaction.importKey（D04 匯入指紋）：匯入時把現有交易整批讀出比對，不建索引；手動記的交易與舊備份
+ *   沒有這欄仍合法，不升 Dexie 也不升備份格式。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

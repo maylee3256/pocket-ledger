@@ -56,12 +56,25 @@ export interface LedgerSource {
   saveTransactions(txs: readonly Transaction[], options?: SaveTransactionsOptions): Promise<void>;
   deleteTransaction(id: ID): Promise<void>;
 
+  /**
+   * D04 匯入：一次新增帳戶、分類、專案與交易（同 id 覆蓋），全部在同一個交易內完成；
+   * 任何一筆不合法（LedgerIntegrityError）或寫入失敗，都不改任何資料。跟 importAll 不同，不會清掉現有資料。
+   */
+  importRecords(records: LedgerImportRecords): Promise<void>;
+
   exportAll(): Promise<LedgerBackup>;
   /**
    * 還原會覆蓋現有資料。收 unknown 是因為備份檔可能是舊版格式（JSON.parse 的結果），
    * 實作要先經過 migrateBackup 升到目前版本，再驗證、寫入；格式不對丟 BackupFormatError。
    */
   importAll(backup: unknown): Promise<void>;
+}
+
+export interface LedgerImportRecords {
+  accounts: readonly Account[];
+  categories: readonly Category[];
+  projects: readonly Project[];
+  transactions: readonly Transaction[];
 }
 
 export interface SaveTransactionsOptions {
