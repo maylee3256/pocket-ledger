@@ -110,6 +110,7 @@ function TransactionRow({
           {d.title}
         </span>
         <span className="block truncate text-xs text-muted-foreground">
+          {tx.time ? `${tx.time}・` : ""}
           {d.accountLabel}
           {tx.note ? `・${tx.note}` : ""}
         </span>

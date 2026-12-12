@@ -104,7 +104,7 @@ describe("buildTransactionsCsv", () => {
     const { csv, header } = exportAndParse();
     expect(csv.startsWith(UTF8_BOM)).toBe(true);
     expect(csv.split("\r\n")[0]).toBe(
-      `${UTF8_BOM}日期,類型,金額,幣別,帳戶,轉入帳戶,主分類,子分類,備註`,
+      `${UTF8_BOM}日期,時間,類型,金額,幣別,帳戶,轉入帳戶,主分類,子分類,備註`,
     );
     expect(header).toEqual(TRANSACTION_CSV_COLUMNS.map((c) => c.header));
   });
@@ -151,6 +151,7 @@ describe("buildTransactionsCsv", () => {
     expect(records).toEqual([
       {
         日期: "2026-12-01",
+        時間: "",
         類型: "支出",
         金額: "100",
         幣別: "TWD",
@@ -162,6 +163,7 @@ describe("buildTransactionsCsv", () => {
       },
       {
         日期: "2026-12-02",
+        時間: "",
         類型: "收入",
         金額: "100",
         幣別: "TWD",
@@ -173,6 +175,7 @@ describe("buildTransactionsCsv", () => {
       },
       {
         日期: "2026-12-03",
+        時間: "",
         類型: "轉帳",
         金額: "12.50",
         幣別: "USD",
@@ -237,5 +240,17 @@ describe("範圍與檔名", () => {
     expect(transactionsCsvFileName({ kind: "month", month: "2026-11" }, at)).toBe(
       "pocket-ledger-transactions-202611-20261212-0905.csv",
     );
+  });
+});
+
+describe("T05 時間欄", () => {
+  it("有時間的交易輸出 HH:mm，沒有時間的輸出空字串", () => {
+    const { header, records } = exportAndParse([
+      tx({ id: "t1", time: "08:15" }),
+      tx({ id: "t2", date: "2026-12-02" }),
+    ]);
+    expect(header.slice(0, 2)).toEqual(["日期", "時間"]);
+    const byDate = Object.fromEntries(records.map((r) => [r["日期"], r["時間"]]));
+    expect(byDate).toEqual({ "2026-12-01": "08:15", "2026-12-02": "" });
   });
 });

@@ -56,11 +56,11 @@ function categoryNames(tx: Transaction, ctx: TransactionCsvContext): [string, st
 
 /**
  * 欄位定義集中在這裡，順序就是 CSV 的欄位順序。
- * Transaction 加欄位時只要在這裡加一行，例如 T05 的時間：
- *   { header: "時間", value: (tx) => tx.time ?? "" },
+ * Transaction 加欄位時只要在這裡加一行（T05 的「時間」就是這樣加的）。
  */
 export const TRANSACTION_CSV_COLUMNS: readonly TransactionCsvColumn[] = [
   { header: "日期", value: (tx) => tx.date },
+  { header: "時間", value: (tx) => tx.time ?? "" },
   { header: "類型", value: (tx) => TRANSACTION_TYPE_LABELS[tx.type] ?? tx.type },
   { header: "金額", value: (tx, ctx) => formatMinorAmount(tx.amount, currencyOf(tx, ctx)) },
   { header: "幣別", value: (tx, ctx) => currencyOf(tx, ctx) },
