@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import dayjs from "dayjs";
-import { ChevronLeft, ChevronRight, Plus, ReceiptText } from "lucide-react";
+import { CheckSquare, ChevronLeft, ChevronRight, Plus, ReceiptText } from "lucide-react";
 import { Money } from "@/components/Money/Money";
 import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
 import { Button } from "@/libs/design-system/components/button";
@@ -19,7 +19,9 @@ import {
   type MonthlyLedger,
 } from "@/project-library/dataTransfer/dailyGroups";
 import type { Account, Category, ID } from "@/project-library/interface/ledger";
+import { BatchEditBar } from "@/components/TransactionList/BatchEditBar";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
+import { useTransactionSelection } from "@/components/TransactionList/useTransactionSelection";
 import { BackupReminder } from "./BackupReminder";
 
 interface LoadedMonth {
@@ -70,6 +72,9 @@ export function TransactionsHome() {
   const summary = current?.ledger.summary;
   const currency = appConfig.defaultCurrency;
   const thisMonth = dayjs().format("YYYY-MM");
+  // L05 選取模式：切換月份就清空選取，只能批次編輯畫面上這個月的交易
+  const visible = current?.ledger.groups.flatMap((g) => g.transactions) ?? [];
+  const selection = useTransactionSelection(month, visible);
 
   return (
     <div className="space-y-4 p-4">
@@ -122,12 +127,41 @@ export function TransactionsHome() {
         (current.ledger.count === 0 ? (
           <EmptyMonth onAdd={() => openTransactionForm()} />
         ) : (
-          <DailyTransactionList
-            groups={current.ledger.groups}
-            accountsById={current.accountsById}
-            categoriesById={current.categoriesById}
-          />
+          <>
+            {!selection.active && (
+              <div className="-mb-2 flex justify-end">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-primary"
+                  onClick={selection.enter}
+                >
+                  <CheckSquare /> 選取
+                </Button>
+              </div>
+            )}
+            <DailyTransactionList
+              groups={current.ledger.groups}
+              accountsById={current.accountsById}
+              categoriesById={current.categoriesById}
+              {...(selection.active && {
+                selectedIds: selection.selectedIds,
+                onSelect: selection.toggle,
+                onToggleDay: (group) => selection.toggleMany(group.transactions),
+              })}
+            />
+          </>
         ))}
+
+      {current && selection.active && (
+        <BatchEditBar
+          selection={selection}
+          transactions={visible}
+          accounts={[...current.accountsById.values()]}
+          categories={[...current.categoriesById.values()]}
+          selectAllLabel="全選本月"
+        />
+      )}
     </div>
   );
 }

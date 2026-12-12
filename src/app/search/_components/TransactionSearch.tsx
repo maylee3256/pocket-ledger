@@ -2,9 +2,20 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { CalendarRange, ChevronDown, Search, SearchX, Tag, WalletCards, X } from "lucide-react";
+import {
+  CalendarRange,
+  CheckSquare,
+  ChevronDown,
+  Search,
+  SearchX,
+  Tag,
+  WalletCards,
+  X,
+} from "lucide-react";
 import { Money } from "@/components/Money/Money";
+import { BatchEditBar } from "@/components/TransactionList/BatchEditBar";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
+import { useTransactionSelection } from "@/components/TransactionList/useTransactionSelection";
 import { Button } from "@/libs/design-system/components/button";
 import { Input } from "@/libs/design-system/components/input";
 import { cn } from "@/libs/shared-library/utils";
@@ -107,6 +118,9 @@ export function TransactionSearch() {
   }, [source, revision, queryKey]);
 
   const current = loaded?.key === queryKey ? loaded : undefined;
+  // L05 選取模式：條件一變就清空選取，只能批次編輯畫面上這份結果
+  const visible = current?.ledger.groups.flatMap((g) => g.transactions) ?? [];
+  const selection = useTransactionSelection(queryKey, visible);
   const hasExtraFilters = countExtraFilters(filters) > 0 || keywordInput.trim() !== "";
   const clearAll = () => {
     setKeywordInput("");
@@ -198,7 +212,21 @@ export function TransactionSearch() {
         )}
       </div>
 
-      <ResultSummary result={current} />
+      <ResultSummary
+        result={current}
+        action={
+          current && current.ledger.count > 0 && !selection.active ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-my-1 text-primary"
+              onClick={selection.enter}
+            >
+              <CheckSquare /> 選取
+            </Button>
+          ) : undefined
+        }
+      />
 
       {current &&
         (current.ledger.count === 0 ? (
@@ -209,8 +237,23 @@ export function TransactionSearch() {
             accountsById={current.accountsById}
             categoriesById={current.categoriesById}
             showYear={shouldShowYear(range, today)}
+            {...(selection.active && {
+              selectedIds: selection.selectedIds,
+              onSelect: selection.toggle,
+              onToggleDay: (group) => selection.toggleMany(group.transactions),
+            })}
           />
         ))}
+
+      {current && selection.active && (
+        <BatchEditBar
+          selection={selection}
+          transactions={visible}
+          accounts={current.accounts}
+          categories={current.categories}
+          selectAllLabel="全選結果"
+        />
+      )}
 
       <PeriodFilterSheet
         open={openSheet === "period"}
@@ -278,14 +321,24 @@ function FilterChip({
   );
 }
 
-function ResultSummary({ result }: { result: LoadedResult | undefined }) {
+function ResultSummary({
+  result,
+  action,
+}: {
+  result: LoadedResult | undefined;
+  /** L05「選取」按鈕，放在筆數右邊 */
+  action?: ReactNode;
+}) {
   const summary = result?.ledger.summary;
   const currency = appConfig.defaultCurrency;
   return (
     <section aria-label="搜尋結果合計" className="rounded-xl border bg-card p-3">
-      <p className="pb-2 text-sm font-medium" aria-live="polite">
-        {result ? `共 ${result.ledger.count} 筆` : "搜尋中…"}
-      </p>
+      <div className="flex items-center justify-between pb-2">
+        <p className="text-sm font-medium" aria-live="polite">
+          {result ? `共 ${result.ledger.count} 筆` : "搜尋中…"}
+        </p>
+        {action}
+      </div>
       <div className="grid grid-cols-3 gap-2">
         <SummaryItem label="收入">
           <Money amount={summary?.income ?? 0} currency={currency} tone="income" />

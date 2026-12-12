@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, Check } from "lucide-react";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
 import { useDeleteTransaction } from "@/components/Transaction/TransactionDeletionProvider";
@@ -37,11 +37,19 @@ export interface DailyTransactionListProps {
    * 點一下編輯、左滑刪除（轉帳連同手續費，可復原），L02 搜尋、A06 帳戶明細直接用即可。
    */
   interactive?: boolean;
+  /**
+   * L05 選取模式：有給就是選取模式，列前顯示勾選狀態、關掉左滑，點一下交給 onSelect（切換選取）。
+   * 跟 onSelect 一起傳。
+   */
+  selectedIds?: ReadonlySet<ID>;
+  /** 選取模式下日期標題的「全選／取消」：切換當日全部交易 */
+  onToggleDay?: (group: DailyGroup) => void;
 }
 
 /**
  * 依日期分組的交易列表（L01）。資料由外層查好、分好組再傳入，
  * 這裡負責排版與列互動（L04 點擊編輯、左滑刪除）。
+ * L05 選取模式（selectedIds）時改成點一下勾選、不能左滑，日期標題多一個「全選／取消」。
  * 刪除後由 notifyChanged 觸發外層重新查詢，這裡不另存資料。
  */
 export function DailyTransactionList({
@@ -52,6 +60,8 @@ export function DailyTransactionList({
   renderAmount,
   showYear,
   interactive = true,
+  selectedIds,
+  onToggleDay,
 }: DailyTransactionListProps) {
   const openTransactionForm = useTransactionForm();
   const deleteTransaction = useDeleteTransaction();
@@ -86,11 +96,25 @@ export function DailyTransactionList({
           // 畫面外的日期組先不排版，一個月幾百筆在 iPhone 上捲動仍順
           className="[contain-intrinsic-size:auto_12rem] [content-visibility:auto]"
         >
-          <DayHeader group={group} showYear={showYear} />
+          <DayHeader
+            group={group}
+            showYear={showYear}
+            selectedIds={selectedIds}
+            onToggleDay={onToggleDay}
+          />
           <ul className="divide-y overflow-hidden rounded-xl border bg-card">
             {group.transactions.map((tx) => (
               <li key={tx.id}>
-                {interactive ? (
+                {interactive && selectedIds ? (
+                  <TransactionRow
+                    tx={tx}
+                    accountsById={accountsById}
+                    categoriesById={categoriesById}
+                    onSelect={select}
+                    renderAmount={renderAmount}
+                    selected={selectedIds.has(tx.id)}
+                  />
+                ) : interactive ? (
                   <SwipeToDelete
                     rowId={tx.id}
                     open={openId === tx.id}
@@ -127,12 +151,34 @@ export function DailyTransactionList({
   );
 }
 
-function DayHeader({ group, showYear }: { group: DailyGroup; showYear?: boolean }) {
+function DayHeader({
+  group,
+  showYear,
+  selectedIds,
+  onToggleDay,
+}: {
+  group: DailyGroup;
+  showYear?: boolean;
+  selectedIds?: ReadonlySet<ID>;
+  onToggleDay?: (group: DailyGroup) => void;
+}) {
   const { income, expense } = group.subtotal;
   const currency = appConfig.defaultCurrency;
+  const heading = formatDayHeading(group.date, { showYear });
+  const allSelected = !!selectedIds && group.transactions.every((t) => selectedIds.has(t.id));
   return (
-    <div className="flex items-baseline justify-between px-1 pb-1.5 text-xs text-muted-foreground">
-      <h2 className="font-medium">{formatDayHeading(group.date, { showYear })}</h2>
+    <div className="flex items-baseline justify-between gap-2 px-1 pb-1.5 text-xs text-muted-foreground">
+      <h2 className="font-medium">{heading}</h2>
+      {selectedIds && onToggleDay && (
+        <button
+          type="button"
+          onClick={() => onToggleDay(group)}
+          aria-label={`${allSelected ? "取消選取" : "全選"}${heading}`}
+          className="-my-1 mr-auto rounded px-1.5 py-1 font-medium text-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          {allSelected ? "取消" : "全選"}
+        </button>
+      )}
       <p className="flex gap-3">
         {expense > 0 && (
           <span>
@@ -155,17 +201,33 @@ function TransactionRow({
   categoriesById,
   onSelect,
   renderAmount,
+  selected,
 }: {
   tx: Transaction;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
   onSelect?: (tx: Transaction) => void;
   renderAmount?: (tx: Transaction) => ReactNode;
+  /** 選取模式（L05）才有值 */
+  selected?: boolean;
 }) {
   const d = describeTransaction(tx, accountsById, categoriesById);
   const isTransfer = tx.type === "transfer";
   const content = (
     <>
+      {selected !== undefined && (
+        <span
+          aria-hidden
+          className={cn(
+            "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
+            selected
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-muted-foreground/50",
+          )}
+        >
+          {selected && <Check className="size-3.5" strokeWidth={3} />}
+        </span>
+      )}
       <span
         className={cn(
           "flex size-9 shrink-0 items-center justify-center rounded-full",
@@ -208,9 +270,11 @@ function TransactionRow({
     <button
       type="button"
       onClick={() => onSelect(tx)}
+      aria-pressed={selected}
       className={cn(
         rowClass,
         "touch-manipulation transition-colors outline-none focus-visible:bg-muted active:bg-muted",
+        selected && "bg-primary/5",
       )}
     >
       {content}
