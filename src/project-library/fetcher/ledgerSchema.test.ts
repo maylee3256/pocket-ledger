@@ -1,0 +1,120 @@
+import Dexie from "dexie";
+import { IDBKeyRange, indexedDB } from "fake-indexeddb";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Transaction } from "../interface/ledger";
+import { LedgerDB } from "./dexieSource";
+import {
+  LEDGER_DB_NAME,
+  LEDGER_DB_SCHEMAS,
+  LEDGER_DB_VERSION,
+  LEDGER_TABLES,
+  type LedgerDbSchema,
+} from "./ledgerSchema";
+
+const dexieOptions = { indexedDB, IDBKeyRange };
+let counter = 0;
+const dbNames: string[] = [];
+
+function newDbName() {
+  const name = `${LEDGER_DB_NAME}-schema-test-${++counter}`;
+  dbNames.push(name);
+  return name;
+}
+
+afterEach(async () => {
+  // 靜態的 Dexie.delete 會用全域 indexedDB，所以建一個帶 fake-indexeddb 的實例來刪
+  await Promise.all(dbNames.splice(0).map((name) => new Dexie(name, dexieOptions).delete()));
+});
+
+const expense = (id: string, overrides: Partial<Transaction> = {}): Transaction => ({
+  id,
+  type: "expense",
+  amount: 100,
+  accountId: "cash",
+  date: "2026-12-12",
+  createdAt: 1,
+  updatedAt: 1,
+  ...overrides,
+});
+
+describe("LEDGER_DB_SCHEMAS", () => {
+  it("版本從 1 開始嚴格遞增，LEDGER_DB_VERSION 取最後一個", () => {
+    const versions = LEDGER_DB_SCHEMAS.map((s) => s.version);
+    expect(versions[0]).toBe(1);
+    versions.slice(1).forEach((v, i) => expect(v).toBeGreaterThan(versions[i]));
+    expect(LEDGER_DB_VERSION).toBe(versions[versions.length - 1]);
+  });
+
+  it("第一版建立所有 table", () => {
+    expect(Object.keys(LEDGER_DB_SCHEMAS[0].stores).sort()).toEqual([...LEDGER_TABLES].sort());
+  });
+});
+
+describe("Dexie 版本升級（測試專用的模擬 v2）", () => {
+  // 正式 schema 目前只有 v1；這裡模擬未來的變更：v2 幫交易加 time 索引，並替舊資料補 time
+  const v1 = LEDGER_DB_SCHEMAS[0];
+  const upgradeSpy = vi.fn();
+  const v2: LedgerDbSchema = {
+    version: 2,
+    stores: { transactions: "id, date, time, accountId, toAccountId, categoryId, projectId" },
+    upgrade: async (tx) => {
+      upgradeSpy();
+      await tx
+        .table("transactions")
+        .toCollection()
+        .modify((t: Transaction & { time?: string }) => {
+          t.time ??= "00:00";
+        });
+    },
+  };
+
+  it("用 v1 建立並寫入的資料庫，以 v2 開啟後資料仍在且 upgrade 有執行", async () => {
+    const name = newDbName();
+    upgradeSpy.mockClear();
+
+    const oldDb = new LedgerDB(name, dexieOptions, [v1]);
+    await oldDb.accounts.put({
+      id: "cash",
+      name: "現金",
+      type: "cash",
+      currency: "TWD",
+      initialBalance: 1000,
+      archived: false,
+      sortOrder: 0,
+    });
+    await oldDb.transactions.bulkPut([expense("t1"), expense("t2", { amount: 250 })]);
+    expect(oldDb.verno).toBe(1);
+    oldDb.close();
+
+    const newDb = new LedgerDB(name, dexieOptions, [v1, v2]);
+    await newDb.open();
+    expect(newDb.verno).toBe(2);
+    expect(upgradeSpy).toHaveBeenCalledTimes(1);
+
+    // 沒在 v2 列出的 table 照舊保留
+    expect(await newDb.accounts.toArray()).toHaveLength(1);
+    const txs = (await newDb.transactions.toArray()) as (Transaction & { time?: string })[];
+    expect(txs.map((t) => [t.id, t.amount, t.time])).toEqual([
+      ["t1", 100, "00:00"],
+      ["t2", 250, "00:00"],
+    ]);
+    // 新索引可用
+    expect(await newDb.transactions.where("time").equals("00:00").count()).toBe(2);
+
+    // 再開一次不會重跑 upgrade
+    newDb.close();
+    const reopened = new LedgerDB(name, dexieOptions, [v1, v2]);
+    await reopened.open();
+    expect(upgradeSpy).toHaveBeenCalledTimes(1);
+    reopened.close();
+  });
+
+  it("全新安裝直接建到 v2，不跑 upgrade", async () => {
+    upgradeSpy.mockClear();
+    const db = new LedgerDB(newDbName(), dexieOptions, [v1, v2]);
+    await db.open();
+    expect(db.verno).toBe(2);
+    expect(upgradeSpy).not.toHaveBeenCalled();
+    db.close();
+  });
+});

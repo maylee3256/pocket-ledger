@@ -1,9 +1,30 @@
 import type { Transaction as DexieTransaction } from "dexie";
 
 /**
- * IndexedDB schema 與版本號集中在這裡。
- * 改 schema 時：在 LEDGER_DB_SCHEMAS 尾端加一個新版本（不要改舊的），
- * 需要搬資料就寫 upgrade（F05）。Dexie 會依序跑完所有版本。
+ * IndexedDB schema 與兩種版本號集中在這裡：
+ * - Dexie 版本（LEDGER_DB_SCHEMAS）：手機上資料庫的結構，App 更新後開啟時自動升級。
+ * - 備份格式版本（LEDGER_BACKUP_FORMAT_VERSION）：匯出的 JSON 檔結構，還原時由
+ *   dataTransfer/backupMigration.ts 從檔案的版本依序升到目前版本。
+ * 兩者分開計數：只加索引不必動備份格式；只改備份檔外層結構也不必動 Dexie。
+ *
+ * ## 改資料模型的步驟（例如 T05 加 time、T13 多幣別）
+ *
+ * 1. interface/ledger.ts 改型別。新增欄位一律可選（`?`），舊資料讀出來沒有這欄也不會壞。
+ * 2. 判斷 Dexie 要不要升版，要的話在 LEDGER_DB_SCHEMAS 尾端加一筆（舊版本一個字都不要改，
+ *    使用者手機上的資料庫是照舊版本建的）：
+ *    - 要加／刪索引（例如要用 time 排序查詢）→ 寫 stores，只列有變動的 table。
+ *    - 要幫舊資料補值或搬欄位（例如舊交易補 currency）→ 寫 upgrade。
+ *    - 只加一個不需要索引、可以是 undefined 的欄位 → 不必升 Dexie 版本。
+ * 3. 判斷備份格式要不要升版：舊備份檔直接還原後，資料若「不合目前的規則」就要升
+ *    （例如欄位改名、必填欄位、需要補預設值）。要的話：
+ *    - LEDGER_BACKUP_FORMAT_VERSION 加 1。
+ *    - 在 backupMigration.ts 的 LEDGER_BACKUP_MIGRATIONS 尾端加 { from: 舊版號, migrate }，純函式。
+ *    - 用新版 App 匯出一份，存成 dataTransfer/fixtures/ledgerBackup.v<新版>.json，
+ *      並加到 backupMigration.test.ts 的 FIXTURES；舊 fixture 不要改也不要刪。
+ *    Dexie upgrade 跟備份 migrate 做的是同一件事（舊資料 → 新規則），兩邊邏輯要一致；
+ *    可以把轉換單筆資料的純函式寫在 dataTransfer/，兩邊共用。
+ * 4. 補測試：Dexie 升級照 ledgerSchema.test.ts 的寫法（用舊 schema 建庫寫資料，再用新 schema
+ *    開啟），備份升級照 backupMigration.test.ts。
  */
 
 export const LEDGER_DB_NAME = "pocket-ledger";
@@ -23,12 +44,21 @@ export const LEDGER_TABLES = [
 export type LedgerTableName = (typeof LEDGER_TABLES)[number];
 
 export interface LedgerDbSchema {
+  /** 嚴格遞增的正整數；ledgerSchema.test.ts 會檢查 */
   version: number;
   /** Dexie stores 語法：第一個是主鍵，其餘是索引；null 代表刪除該 table */
   stores: Partial<Record<LedgerTableName, string | null>>;
+  /**
+   * 從上一版升上來時執行一次（新安裝不會跑）。用 tx.table("名稱") 存取，
+   * 不要用 LedgerDB 的 db.transactions 等屬性：升級時那些物件還沒準備好。
+   * 例：
+   *   upgrade: (tx) =>
+   *     tx.table("transactions").toCollection().modify((t) => { t.currency ??= "TWD"; }),
+   */
   upgrade?: (tx: DexieTransaction) => Promise<void> | void;
 }
 
+/** 只能在尾端加新版本；舊版本是使用者手機上既有資料庫的事實，不能改 */
 export const LEDGER_DB_SCHEMAS: readonly LedgerDbSchema[] = [
   {
     version: 1,

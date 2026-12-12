@@ -3,6 +3,7 @@ import {
   assertValidBackup,
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
+import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
 import type {
   Account,
@@ -34,7 +35,10 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
     new Map(items.map((item) => [item.id, structuredClone(item)]));
   const values = <T>(map: Map<ID, T>) => [...map.values()].map((v) => structuredClone(v));
 
-  function load(backup: LedgerBackup) {
+  /** 跟 Dexie 版同一條路：升級 → 驗證 → 寫入 */
+  function load(input: unknown) {
+    const backup: LedgerBackup = migrateBackup(input);
+    assertValidBackup(backup);
     accounts = toMap(backup.accounts);
     categories = toMap(backup.categories);
     transactions = toMap(backup.transactions);
@@ -83,14 +87,10 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       };
     },
     async importAll(backup) {
-      assertValidBackup(backup);
       load(backup);
     },
   };
 
-  if (initial) {
-    assertValidBackup(initial);
-    load(initial);
-  }
+  if (initial) load(initial);
   return source;
 }

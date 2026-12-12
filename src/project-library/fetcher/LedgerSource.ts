@@ -17,8 +17,11 @@ export interface LedgerSource {
   deleteTransaction(id: ID): Promise<void>;
 
   exportAll(): Promise<LedgerBackup>;
-  /** 還原會覆蓋現有資料 */
-  importAll(backup: LedgerBackup): Promise<void>;
+  /**
+   * 還原會覆蓋現有資料。收 unknown 是因為備份檔可能是舊版格式（JSON.parse 的結果），
+   * 實作要先經過 migrateBackup 升到目前版本，再驗證、寫入；格式不對丟 BackupFormatError。
+   */
+  importAll(backup: unknown): Promise<void>;
 }
 
 export interface TransactionQuery {

@@ -68,5 +68,6 @@ app ──► components ──► libs/design-system
 - 新增選單：改 `project-library/config/navigation.ts`，href 打錯會在型別檢查時報錯。
 - 新增環境變數：在 `config/env.ts` 的 schema 與 parse 物件各加一行，並補到 `.env.example`。
 - 新增 UI 元件：`npx shadcn@latest add <name>`，會輸出到 `libs/design-system/components/`。
+- 改資料模型（`interface/ledger.ts`）：新欄位一律可選；要加索引或補舊資料就在 `fetcher/ledgerSchema.ts` 尾端加 Dexie 版本（可帶 `upgrade`）；舊備份還原後不合新規則就把 `LEDGER_BACKUP_FORMAT_VERSION` 加 1、在 `dataTransfer/backupMigration.ts` 加 vN → vN+1 升級函式、存一份新版 fixture 到 `dataTransfer/fixtures/`。完整步驟見 `ledgerSchema.ts` 開頭註解。
 - 測試與被測檔同層：`xxx.test.ts`。
 - 註解用繁體中文，說明「為什麼」。

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { BackupFormatError } from "../dataTransfer/backupMigration";
+import backupV1 from "../dataTransfer/fixtures/ledgerBackup.v1.json";
 import { LedgerIntegrityError } from "../dataTransfer/ledgerIntegrity";
 import type { Account, Category, LedgerBackup, Transaction } from "../interface/ledger";
 import type { LedgerSource } from "./LedgerSource";
@@ -239,6 +241,30 @@ export function runLedgerSourceContract(
         await source.importAll(emptyBackup());
         expect(await source.listAccounts()).toEqual([]);
         expect(await source.listTransactions()).toEqual([]);
+      });
+
+      it("v1 備份檔（fixture）可匯入目前版本，資料完整", async () => {
+        await source.importAll(backupV1);
+        const exported = await source.exportAll();
+        expect(exported.formatVersion).toBe(LEDGER_BACKUP_FORMAT_VERSION);
+        expect(exported.transactions.map((t) => t.id)).toEqual(["t3", "t2", "t1"]);
+        expect(exported.transactions.reduce((s, t) => s + t.amount, 0)).toBe(53120);
+        expect(exported.accounts).toHaveLength(3);
+        expect(exported.categories).toHaveLength(3);
+        expect(exported.projects).toHaveLength(1);
+        expect(exported.budgets).toHaveLength(1);
+        expect(exported.recurring).toHaveLength(1);
+      });
+
+      it("比目前新的備份、缺少版本號的備份都拒絕，現有資料不變", async () => {
+        await source.saveTransaction(tx({ id: "keep" }));
+        const future = { ...sampleBackup(), formatVersion: LEDGER_BACKUP_FORMAT_VERSION + 1 };
+        await expect(source.importAll(future)).rejects.toThrow(BackupFormatError);
+        const noVersion: Partial<LedgerBackup> = sampleBackup();
+        delete noVersion.formatVersion;
+        await expect(source.importAll(noVersion)).rejects.toThrow(BackupFormatError);
+        await expect(source.importAll("not a backup")).rejects.toThrow(BackupFormatError);
+        expect((await source.listTransactions()).map((t) => t.id)).toEqual(["keep"]);
       });
     });
   });

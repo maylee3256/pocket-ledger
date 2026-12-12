@@ -4,6 +4,7 @@ import {
   assertValidBackup,
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
+import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
 import type {
   Account,
@@ -20,6 +21,7 @@ import {
   LEDGER_DB_NAME,
   LEDGER_DB_SCHEMAS,
   LEDGER_TABLES,
+  type LedgerDbSchema,
 } from "./ledgerSchema";
 
 /** Dexie 資料庫本體；schema 定義在 ledgerSchema.ts */
@@ -31,9 +33,14 @@ export class LedgerDB extends Dexie {
   budgets!: EntityTable<Budget, "id">;
   recurring!: EntityTable<RecurringRule, "id">;
 
-  constructor(name: string = LEDGER_DB_NAME, options?: DexieOptions) {
+  /** schemas 只給測試模擬版本升級用；正式一律用 LEDGER_DB_SCHEMAS */
+  constructor(
+    name: string = LEDGER_DB_NAME,
+    options?: DexieOptions,
+    schemas: readonly LedgerDbSchema[] = LEDGER_DB_SCHEMAS,
+  ) {
     super(name, options);
-    for (const schema of LEDGER_DB_SCHEMAS) {
+    for (const schema of schemas) {
       const version = this.version(schema.version).stores(schema.stores);
       if (schema.upgrade) version.upgrade(schema.upgrade);
     }
@@ -106,7 +113,9 @@ export function createDexieSource(
         recurring: await db.recurring.toArray(),
       }));
     },
-    async importAll(backup) {
+    async importAll(input) {
+      // 舊版備份先升到目前格式，再整份驗證；任一步失敗都不會動到現有資料
+      const backup = migrateBackup(input);
       assertValidBackup(backup);
       // 清空與寫入在同一個交易：中途失敗會整個回滾，不會只剩半份資料
       await db.transaction("rw", [...LEDGER_TABLES], async () => {
