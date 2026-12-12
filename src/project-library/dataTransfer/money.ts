@@ -7,6 +7,7 @@
 const MINOR_UNIT_DIGITS: Record<string, number> = {
   TWD: 0,
   JPY: 0,
+  KRW: 0,
   USD: 2,
 };
 

@@ -45,3 +45,6 @@ next-env.d.ts
 
 # Claude Code 的 Agent worktree
 /.claude/worktrees/
+
+# 真實記帳匯出檔（含個資），只放本機給 mozeImport.real.test.ts 讀
+docs/MOZE_*.csv
