@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { DatabaseBackup, FileUp, Share } from "lucide-react";
+import { DatabaseBackup, FileUp } from "lucide-react";
 import { Button } from "@/libs/design-system/components/button";
 import { useLedgerSource } from "@/project-library/contexts/LedgerSourceProvider";
 import { useLastBackupAt } from "@/project-library/contexts/useLastBackupAt";
@@ -13,11 +13,13 @@ import {
   serializeBackup,
 } from "@/project-library/dataTransfer/backupFile";
 import { writeLastBackupAt } from "@/project-library/fetcher/backupHistory";
+import { CsvExportRow } from "./CsvExportRow";
+import { PendingSaveBar } from "./PendingSaveBar";
 import { RestoreBackupDialog, type SelectedBackup } from "./RestoreBackupDialog";
 import { useFileExport } from "./useFileExport";
 
 /**
- * 設定頁「備份與匯出」（D01 JSON 備份與還原）。
+ * 設定頁「備份與匯出」：D01 JSON 備份與還原、D03 交易明細 CSV。
  * iOS 可能清除網站資料，備份檔是唯一的保命手段，所以放在設定頁上方、按鈕要明顯。
  */
 export function BackupSection() {
@@ -64,7 +66,12 @@ export function BackupSection() {
           title="JSON 備份"
           description={`上次備份：${formatBackupTime(lastBackupAt)}`}
         >
-          <Button size="sm" disabled={exporter.busy} onClick={handleExport}>
+          <Button
+            size="sm"
+            aria-label="匯出 JSON 備份"
+            disabled={exporter.busy}
+            onClick={handleExport}
+          >
             {exporter.busy ? "準備中…" : "匯出"}
           </Button>
         </Row>
@@ -86,22 +93,10 @@ export function BackupSection() {
             onChange={handleFileChange}
           />
         </Row>
+        <CsvExportRow />
       </div>
 
-      {exporter.pending && (
-        <div className="flex items-center justify-between gap-3 rounded-lg bg-muted px-3 py-2 text-sm">
-          <span className="min-w-0 break-all">已準備好 {exporter.pending.name}</span>
-          <span className="flex shrink-0 gap-1">
-            <Button size="sm" variant="ghost" onClick={exporter.dismiss}>
-              取消
-            </Button>
-            <Button size="sm" onClick={exporter.retry}>
-              <Share aria-hidden />
-              儲存
-            </Button>
-          </span>
-        </div>
-      )}
+      <PendingSaveBar exporter={exporter} />
       {(exporter.error || readError) && (
         <p role="alert" className="text-sm text-destructive">
           {exporter.error ? `匯出失敗：${exporter.error}` : readError}
