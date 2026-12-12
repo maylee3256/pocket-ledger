@@ -6,6 +6,11 @@ import {
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { assertCanDeleteCategory } from "../dataTransfer/categories";
+import {
+  planCategoryMerge,
+  remapBudgetCategory,
+  remapRecurringCategory,
+} from "../dataTransfer/categoryMerge";
 import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
 import type {
   Account,
@@ -93,6 +98,32 @@ export function createDexieSource(
         });
         await db.categories.delete(id);
       });
+    },
+    async mergeCategory(fromId, toId) {
+      // 檢查、改交易、搬子分類、改週期規則與預算、封存 A 都在同一個讀寫交易：
+      // 任何一步丟錯 Dexie 會整個回滾，不會出現交易搬了一半或 A 沒封存的狀態
+      return db.transaction(
+        "rw",
+        [db.categories, db.transactions, db.budgets, db.recurring],
+        async () => {
+          const plan = planCategoryMerge(fromId, toId, await db.categories.toArray());
+          const now = Date.now();
+          const movedTransactions = await db.transactions
+            .where("categoryId")
+            .equals(fromId)
+            .modify({ categoryId: toId, updatedAt: now });
+          await db.categories.bulkPut(plan.categories);
+          const budgets = (await db.budgets.toArray())
+            .map((b) => remapBudgetCategory(b, fromId, toId))
+            .filter((b) => b !== null);
+          await db.budgets.bulkPut(budgets);
+          const recurring = (await db.recurring.toArray())
+            .map((r) => remapRecurringCategory(r, fromId, toId))
+            .filter((r) => r !== null);
+          await db.recurring.bulkPut(recurring);
+          return { movedTransactions, movedChildIds: plan.movedChildIds };
+        },
+      );
     },
 
     async listTransactions(query?: TransactionQuery) {

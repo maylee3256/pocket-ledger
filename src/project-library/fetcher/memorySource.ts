@@ -5,6 +5,11 @@ import {
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { assertCanDeleteCategory } from "../dataTransfer/categories";
+import {
+  planCategoryMerge,
+  remapBudgetCategory,
+  remapRecurringCategory,
+} from "../dataTransfer/categoryMerge";
 import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
 import type {
   Account,
@@ -72,6 +77,26 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
         childCount: [...categories.values()].filter((c) => c.parentId === id).length,
       });
       categories.delete(id);
+    },
+    async mergeCategory(fromId, toId) {
+      // 先算完全部變更再一次寫入；planCategoryMerge 不合法會在寫入前丟錯，跟 Dexie 版回滾的結果一致
+      const plan = planCategoryMerge(fromId, toId, values(categories));
+      const now = Date.now();
+      const txs = values(transactions)
+        .filter((t) => t.categoryId === fromId)
+        .map((t) => ({ ...t, categoryId: toId, updatedAt: now }));
+      const nextBudgets = values(budgets)
+        .map((b) => remapBudgetCategory(b, fromId, toId))
+        .filter((b) => b !== null);
+      const nextRecurring = values(recurring)
+        .map((r) => remapRecurringCategory(r, fromId, toId))
+        .filter((r) => r !== null);
+
+      txs.forEach((t) => transactions.set(t.id, t));
+      plan.categories.forEach((c) => categories.set(c.id, structuredClone(c)));
+      nextBudgets.forEach((b) => budgets.set(b.id, b));
+      nextRecurring.forEach((r) => recurring.set(r.id, r));
+      return { movedTransactions: txs.length, movedChildIds: plan.movedChildIds };
     },
 
     async listTransactions(query?: TransactionQuery) {

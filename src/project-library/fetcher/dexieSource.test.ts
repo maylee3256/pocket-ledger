@@ -51,3 +51,53 @@ describe("Dexie schema", () => {
     expect((await second.listTransactions()).map((t) => t.id)).toEqual(["t1"]);
   });
 });
+
+describe("Dexie 分類合併", () => {
+  it("中途寫入失敗時整個回滾：交易、分類、週期規則都不變", async () => {
+    const source = newSource();
+    await source.importAll({
+      formatVersion: 1,
+      exportedAt: 0,
+      accounts: [],
+      categories: [
+        { id: "a", name: "A", kind: "expense", archived: false, sortOrder: 0 },
+        { id: "b", name: "B", kind: "expense", archived: false, sortOrder: 1 },
+      ],
+      transactions: [
+        {
+          id: "t1",
+          type: "expense",
+          amount: 100,
+          accountId: "cash",
+          categoryId: "a",
+          date: "2026-12-12",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      projects: [],
+      budgets: [],
+      recurring: [
+        {
+          id: "r1",
+          frequency: "monthly",
+          interval: 1,
+          nextDate: "2027-01-01",
+          template: { type: "expense", amount: 100, accountId: "cash", categoryId: "a" },
+        },
+      ],
+    });
+    const before = { ...(await source.exportAll()), exportedAt: 0 };
+
+    // 交易已改完、正要封存 A 時失敗
+    const fail = () => {
+      throw new Error("模擬寫入失敗");
+    };
+    source.db.categories.hook("updating", fail);
+    await expect(source.mergeCategory("a", "b")).rejects.toThrow("模擬寫入失敗");
+    source.db.categories.hook("updating").unsubscribe(fail);
+
+    expect({ ...(await source.exportAll()), exportedAt: 0 }).toEqual(before);
+    expect(await source.countCategoryTransactions("a")).toBe(1);
+  });
+});
