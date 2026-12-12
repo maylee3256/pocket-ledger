@@ -19,7 +19,7 @@ import {
   type MonthlyLedger,
 } from "@/project-library/dataTransfer/dailyGroups";
 import type { Account, Category, ID } from "@/project-library/interface/ledger";
-import { DailyTransactionList } from "./DailyTransactionList";
+import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
 
 interface LoadedMonth {
   month: string;
