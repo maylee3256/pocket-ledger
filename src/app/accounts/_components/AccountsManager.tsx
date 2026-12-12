@@ -12,17 +12,24 @@ import {
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
 import {
+  accountGroupNames,
   accountTypeLabel,
   changedSortOrders,
   groupAccounts,
+  groupActiveAccounts,
+  hasAccountGroups,
   moveAccount,
+  moveAccountGroup,
   nextSortOrder,
+  placeSavedAccount,
 } from "@/project-library/dataTransfer/accounts";
 import { accountBalances } from "@/project-library/dataTransfer/balance";
-import { netWorthSummary } from "@/project-library/dataTransfer/netWorth";
+import { accountsSubtotal, netWorthSummary } from "@/project-library/dataTransfer/netWorth";
 import type { Account, ID, Transaction } from "@/project-library/interface/ledger";
 import { AccountFormSheet } from "./AccountFormSheet";
+import { AccountGroupHeader } from "./AccountGroupHeader";
 import { NetWorthOverview } from "./NetWorthOverview";
+import { useCollapsedAccountGroups } from "./useCollapsedAccountGroups";
 
 interface LedgerData {
   accounts: Account[];
@@ -35,7 +42,11 @@ function newAccountId(): ID {
   return crypto.randomUUID();
 }
 
-/** 帳戶頁：列出帳戶與目前餘額，可新增、修改、封存、排序 */
+/**
+ * 帳戶頁：列出帳戶與目前餘額，可新增、修改、封存、排序。
+ * A02：有設群組時，使用中帳戶依群組收合顯示（標題列含小計），排序只在群組內移動；
+ * 沒有任何群組時維持單一列表。已封存帳戶不分群組。上方淨資產總覽一律算全部帳戶。
+ */
 export function AccountsManager() {
   const { source, notifyChanged } = useLedgerSource();
   const revision = useLedgerRevision();
@@ -61,6 +72,10 @@ export function AccountsManager() {
 
   const accounts = useMemo(() => data?.accounts ?? [], [data]);
   const { active, archived } = useMemo(() => groupAccounts(accounts), [accounts]);
+  const groups = useMemo(() => groupActiveAccounts(accounts), [accounts]);
+  const showGroups = useMemo(() => hasAccountGroups(accounts), [accounts]);
+  const groupNames = useMemo(() => accountGroupNames(accounts), [accounts]);
+  const { collapsed, toggle: toggleGroup } = useCollapsedAccountGroups();
   const balances = useMemo(
     () => accountBalances(accounts, data?.transactions ?? []),
     [accounts, data],
@@ -86,26 +101,35 @@ export function AccountsManager() {
     setSheetOpen(true);
   }
 
-  async function save(account: Account) {
-    await source.saveAccount(account);
+  /**
+   * 新增、換群組、封存切換時放到目標組的最後面，排序才不會插進別的帳戶中間；
+   * 同時整份重新編號，記帳選單的順序才會跟帳戶頁的群組順序一致（規則見 placeSavedAccount）。
+   */
+  async function persist(account: Account) {
+    const { toSave } = placeSavedAccount(accounts, account);
+    await Promise.all(toSave.map((a) => source.saveAccount(a)));
     setSheetOpen(false);
     notifyChanged();
+  }
+
+  async function save(account: Account) {
+    await persist(account);
   }
 
   async function toggleArchive(account: Account) {
-    // 移到另一組的最後面，排序才不會插進別的帳戶中間
-    await source.saveAccount({
-      ...account,
-      archived: !account.archived,
-      sortOrder: nextSortOrder(accounts),
-    });
-    setSheetOpen(false);
-    notifyChanged();
+    await persist({ ...account, archived: !account.archived });
   }
 
   async function move(id: ID, direction: "up" | "down") {
+    await applyOrder(moveAccount(accounts, id, direction));
+  }
+
+  async function moveGroup(key: string, direction: "up" | "down") {
+    await applyOrder(moveAccountGroup(accounts, key, direction));
+  }
+
+  async function applyOrder(reordered: Account[]) {
     if (!data || moving) return;
-    const reordered = moveAccount(accounts, id, direction);
     const changed = changedSortOrders(accounts, reordered);
     if (changed.length === 0) return;
     // 先更新畫面，連按時順序才不會跳回去；寫入完成後再通知重新查詢
@@ -145,38 +169,59 @@ export function AccountsManager() {
           </div>
         )}
 
-        {active.length > 0 && (
+        {active.length > 0 && !showGroups && (
           <ul aria-label="使用中的帳戶" className="divide-y overflow-hidden rounded-xl border">
-            {active.map((account, index) => (
-              <AccountRow
-                key={account.id}
-                account={account}
-                balance={balances.get(account.id) ?? account.initialBalance}
-                onEdit={() => openEdit(account.id)}
-              >
-                <div className="flex shrink-0 flex-col">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`上移 ${account.name}`}
-                    disabled={index === 0 || moving}
-                    onClick={() => void move(account.id, "up")}
-                  >
-                    <ArrowUp />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`下移 ${account.name}`}
-                    disabled={index === active.length - 1 || moving}
-                    onClick={() => void move(account.id, "down")}
-                  >
-                    <ArrowDown />
-                  </Button>
-                </div>
-              </AccountRow>
-            ))}
+            {active.map((account, index) => activeRow(account, index, active.length))}
           </ul>
+        )}
+
+        {active.length > 0 && showGroups && (
+          <div className="space-y-3">
+            {groups.map((group, groupIndex) => {
+              const name = group.name ?? "未分組";
+              const listId = `account-group-${groupIndex}`;
+              const isCollapsed = collapsed.has(group.key);
+              return (
+                <section
+                  key={group.key}
+                  aria-label={`群組：${name}`}
+                  className="divide-y overflow-hidden rounded-xl border"
+                >
+                  <AccountGroupHeader
+                    name={name}
+                    count={group.accounts.length}
+                    subtotal={accountsSubtotal(group.accounts, balances, appConfig.defaultCurrency)}
+                    collapsed={isCollapsed}
+                    controlsId={listId}
+                    onToggle={() => toggleGroup(group.key)}
+                    onMoveUp={
+                      groups.length < 2
+                        ? undefined
+                        : groupIndex === 0
+                          ? null
+                          : () => void moveGroup(group.key, "up")
+                    }
+                    onMoveDown={
+                      groups.length < 2
+                        ? undefined
+                        : groupIndex === groups.length - 1
+                          ? null
+                          : () => void moveGroup(group.key, "down")
+                    }
+                    moving={moving}
+                  />
+                  {/* 收合時不渲染：留著隱藏的清單會讓 divide-y 在標題下多一條線 */}
+                  {!isCollapsed && (
+                    <ul id={listId} aria-label={`${name}的帳戶`} className="divide-y">
+                      {group.accounts.map((account, index) =>
+                        activeRow(account, index, group.accounts.length),
+                      )}
+                    </ul>
+                  )}
+                </section>
+              );
+            })}
+          </div>
         )}
 
         {archived.length > 0 && (
@@ -204,11 +249,45 @@ export function AccountsManager() {
         onOpenChange={setSheetOpen}
         account={editing}
         newBase={newBase}
+        groupNames={groupNames}
         onSave={save}
         onToggleArchive={toggleArchive}
       />
     </>
   );
+
+  /** 使用中帳戶的一列：上移／下移只在同一組（群組或未分組時的整份列表）內 */
+  function activeRow(account: Account, index: number, count: number) {
+    return (
+      <AccountRow
+        key={account.id}
+        account={account}
+        balance={balances.get(account.id) ?? account.initialBalance}
+        onEdit={() => openEdit(account.id)}
+      >
+        <div className="flex shrink-0 flex-col">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`上移 ${account.name}`}
+            disabled={index === 0 || moving}
+            onClick={() => void move(account.id, "up")}
+          >
+            <ArrowUp />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`下移 ${account.name}`}
+            disabled={index === count - 1 || moving}
+            onClick={() => void move(account.id, "down")}
+          >
+            <ArrowDown />
+          </Button>
+        </div>
+      </AccountRow>
+    );
+  }
 }
 
 function AccountRow({

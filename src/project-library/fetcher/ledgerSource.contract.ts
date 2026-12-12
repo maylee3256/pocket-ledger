@@ -43,7 +43,13 @@ export function runLedgerSourceContract(
       });
 
       it("可選欄位原樣保存", async () => {
-        const card = account({ id: "card", type: "credit", statementDay: 5, dueDay: 20 });
+        const card = account({
+          id: "card",
+          type: "credit",
+          statementDay: 5,
+          dueDay: 20,
+          group: "日常",
+        });
         await source.saveAccount(card);
         expect(await source.listAccounts()).toEqual([card]);
       });

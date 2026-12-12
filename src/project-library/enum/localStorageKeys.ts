@@ -3,4 +3,6 @@ export const LOCAL_STORAGE_KEYS = {
   themeMode: "pocket-ledger:theme-mode",
   accentColor: "pocket-ledger:accent-color",
   lastBackupAt: "pocket-ledger:last-backup-at",
+  /** A02 帳戶頁收合中的群組 key（JSON 字串陣列；未分組為空字串） */
+  collapsedAccountGroups: "pocket-ledger:collapsed-account-groups",
 } as const;

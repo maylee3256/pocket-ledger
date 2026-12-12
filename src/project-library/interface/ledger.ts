@@ -22,6 +22,13 @@ export interface Account {
   /** 信用卡結帳日、繳款日（每月第幾天） */
   statementDay?: number;
   dueDay?: number;
+  /**
+   * A02 帳戶群組名稱（使用者自訂，例如日常、儲蓄、投資）；沒有值代表「未分組」。
+   * 只存名稱、不另開群組表：群組沒有其他屬性，改名時逐一改帳戶即可；
+   * 群組順序由組內帳戶的 sortOrder 決定（見 dataTransfer/accounts.ts 的 groupActiveAccounts）。
+   * 不查詢、不建索引，所以沒有升 Dexie 版本，舊備份沒有這欄仍合法。
+   */
+  group?: string;
   archived: boolean;
   sortOrder: number;
 }
