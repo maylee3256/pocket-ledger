@@ -6,7 +6,7 @@
  * - UTF-8 BOM、逗號分隔；金額帶正負號（支出、轉出為負，收入、轉入為正），外幣可有小數（HKD -503.75）。
  * - 日期 YYYY/MM/DD、時間 HH:mm；「初始金額」列沒有日期。
  * - 幣種是「這一列」的幣別，不是帳戶的：同一個帳戶名稱可能出現好幾種幣別（例如台幣卡刷了港幣），
- *   檔案裡沒有匯率或換算後金額，所以無法把外幣列併進台幣帳戶。
+ *   檔案裡沒有匯率或換算後金額，要併進台幣帳戶得靠匯入畫面填的匯率。
  * - 轉帳拆成「轉出」「轉入」兩列，日期與時間相同，但不一定相鄰、同一分鐘可能有好幾組（信用卡自動扣繳）。
  * - 手續費為負數、跟金額分開列（轉帳的手續費多半在轉出列，也可能在轉入列）；轉入金額不含手續費。
  * - 應收款項：負數＝我代墊或借出（錢從帳戶出去），正數＝對方還我；應付款項：正數＝我借入，負數＝我還款。
@@ -15,19 +15,27 @@
  * 對應規則（為什麼這樣做寫在各段）：
  * - 帳戶：每個「帳戶 × 幣種」一個帳戶。帳戶名稱只有一種幣別時沿用名稱；有多種時，主要幣別
  *   （該名稱第一筆初始金額的幣別）用原名，其他加上幣別，例如「錢包 HKD」。這樣每個帳戶的餘額
- *   都能跟原 App 逐一對上；外幣列刷在台幣卡上的，會在「卡名 HKD」帳戶留下負餘額，使用者可自行轉帳沖銷。
- *   已有同名同幣別的帳戶就沿用，初始餘額不動。類型用名稱與「信用卡繳款」的轉入方猜，之後可在帳戶頁改。
+ *   都能跟原 App 逐一對上。已有同名同幣別的帳戶就沿用，初始餘額不動。
+ *   類型用名稱與「信用卡繳款」的轉入方猜，之後可在帳戶頁改。
+ * - 外幣列換算回原帳戶：主要幣別是主幣別的帳戶，某個外幣「沒有自己的初始金額列」（台幣卡刷港幣、
+ *   台幣帳戶記了一筆韓元）時，原 App 其實沒有這個外幣帳戶，另建「卡名 HKD」只會留下對不掉的負餘額。
+ *   所以有填該幣別匯率時，金額用匯率換算成主幣別、每筆交易只四捨五入一次（收支用淨額換算），
+ *   記在原帳戶上，備註開頭寫原始金額與匯率（例如「₩7,400 × 0.0225」），應收應付的往來對象也跟著用主幣別。
+ *   有自己初始金額列的（錢包 HKD）是真的外幣帳戶，照舊另建。沒填匯率就維持另建外幣帳戶，摘要提醒可以併回。
+ *   主要幣別不是主幣別的帳戶（例如日幣帳戶記了港幣）不換算：匯率都是「對主幣別」，不做交叉換算。
  * - 初始金額 → 新建帳戶的初始餘額。
- * - 支出、收入、紅利回饋、餘額調整 → 收支：金額 + 手續費 + 折扣 的淨額，負的是支出、正的是收入；
- *   分類照搬主類別 › 子類別（自動建立兩層），所以紅利回饋、餘額調整會各自有同名分類，報表上看得出來、
- *   不想計入時可以合併或刪掉那幾筆。餘額調整沒有改成初始餘額，是因為那樣調整日之前的歷史餘額會錯。
+ * - 支出、收入、紅利回饋 → 收支：金額 + 手續費 + 折扣 的淨額，負的是支出、正的是收入；
+ *   分類照搬主類別 › 子類別（自動建立兩層），所以紅利回饋會有同名分類，報表上看得出來。
+ * - 餘額調整 → 隱藏的「餘額調整」帳戶（type "adjustment"，每個幣別一個）與該帳戶之間的轉帳：
+ *   調整不是實際收支（真實檔一筆就有兩百多萬），記成收入會把當月報表灌爆；改成初始餘額又會讓調整日之前的
+ *   歷史餘額錯。轉帳兩者都避開，該帳戶餘額照樣跟原 App 對上；餘額調整帳戶不列在帳戶頁、不計入淨資產。
  * - 轉出＋轉入 → 一筆轉帳（跨幣別存 toAmount）；手續費另記一筆支出（同 T03，轉入方的手續費記在轉入帳戶）。
  *   主類別／子類別（信用卡繳款、提款、兌換…）沒有對應的轉帳分類，放進備註開頭。
  * - 應收款項、應付款項 → X03：帳戶 ⇄ 往來對象的轉帳。對象欄是具體名稱時同名對象合併計算；
  *   空白或「不限定對象」時，應收與應付分成「未指定（應收）」「未指定（應付）」兩個對象，兩邊總額才看得出來。
  * - 專案 → X04 專案（依名稱比對，沒有就建立）。名稱、商家、描述、標籤沒有對應欄位，依序併進備註。
- * - 外幣收支：匯入時可給各幣別一個匯率（1 外幣 = ? 主幣別），會存成 rate／baseAmount（同 T13 記帳）；
- *   沒給就不換算，報表標示缺匯率，之後可逐筆補。
+ * - 外幣收支：匯入時可給各幣別一個匯率（1 外幣 = ? 主幣別），外幣帳戶的收支存成 rate／baseAmount
+ *   （同 T13 記帳），沒有自己初始金額列的外幣列則換算回原帳戶（見上）；沒給就不換算，報表標示缺匯率，之後可逐筆補。
  * - 避免重複匯入：每列內容算一個指紋存在 Transaction.importKey；再匯入同一份或之後更新的匯出檔時，
  *   已匯入過的列會略過（帳戶、分類、專案依名稱沿用，不會重建）。
  */
@@ -44,14 +52,14 @@ import type {
   Transaction,
 } from "../interface/ledger";
 import type { LedgerImportRecords } from "../fetcher/LedgerSource";
-import { isDebtAccount, nextSortOrder as nextAccountSortOrder } from "./accounts";
+import { isDebtAccount, isRegularAccount, nextSortOrder as nextAccountSortOrder } from "./accounts";
 import { accountBalances } from "./balance";
 import { nextSortOrder as nextCategorySortOrder } from "./categories";
 import { convertAmount, normalizeRateInput } from "./currency";
 import { parseCsv } from "./csv";
 import { newCounterparty, normalizeCounterpartyName } from "./debts";
 import { isValidTimeOfDay } from "./ledgerIntegrity";
-import { minorDigits } from "./money";
+import { formatAmount, minorDigits } from "./money";
 import { defaultFeeCategoryId, isValidISODate, TRANSFER_FEE_NOTE } from "./transactions";
 
 export const MOZE_COLUMNS = [
@@ -315,7 +323,10 @@ export interface MozeImportOptions {
   newId: () => ID;
   /** createdAt／updatedAt 的基準；第 i 筆用 now + i，同一分鐘的交易才會照檔案順序排 */
   now: number;
-  /** 外幣 → 匯率（1 外幣 = ? 主幣別）；有給的幣別，外幣收支存 rate／baseAmount，新外幣帳戶也設估值匯率 */
+  /**
+   * 外幣 → 匯率（1 外幣 = ? 主幣別）。有給的幣別：主幣別帳戶裡沒有自己初始金額列的外幣列換算回原帳戶；
+   * 外幣帳戶的收支存 rate／baseAmount，新外幣帳戶也設估值匯率
+   */
   rates?: ReadonlyMap<CurrencyCode, string>;
 }
 
@@ -342,7 +353,13 @@ export interface MozeImportSummary {
     transfer: number;
     debt: number;
     fee: number;
+    /** 餘額調整（記成跟餘額調整帳戶之間的轉帳） */
+    adjustment: number;
   };
+  /** 新建的餘額調整帳戶（隱藏、不計入淨資產；不在 newAccounts 裡） */
+  adjustmentAccounts: Account[];
+  /** 依匯率換算回原帳戶的外幣列，依幣別 */
+  convertedRows: { currency: CurrencyCode; rate: string; count: number }[];
   /** 已匯入過、這次略過的列數 */
   duplicateRowCount: number;
   /** 沒有匯入的列與原因（金額為 0、日期不對、不認得的類型…） */
@@ -404,12 +421,31 @@ function transferLabel(row: MozeRow): string[] {
   );
 }
 
+/** 整數最小單位 → 檔案格式的十進位字串（帶負號、不含千分位），給換算後的列重新填回欄位 */
+function minorToDecimal(amount: number, currency: CurrencyCode): string {
+  const digits = minorDigits(currency);
+  const sign = amount < 0 ? "-" : "";
+  const text = String(Math.abs(amount)).padStart(digits + 1, "0");
+  return digits === 0
+    ? `${sign}${text}`
+    : `${sign}${text.slice(0, -digits)}.${text.slice(-digits)}`;
+}
+
+/** 換算備註：「₩7,400 × 0.0225」（原始金額取絕對值；zh-TW 的韓元符號是全形，換成常見的 ₩） */
+function conversionLabel(amount: number, currency: CurrencyCode, rate: string): string {
+  return `${formatAmount(Math.abs(amount), currency).replace("￦", "₩")} × ${rate}`;
+}
+
+/** 用淨額（金額 + 手續費 + 折扣）記一筆收支的記錄類型 */
+const NET_TYPES = new Set(["支出", "收入", "紅利回饋", "餘額調整"]);
+const ADJUSTMENT_TYPE = "餘額調整";
+
 /**
  * 依檔案內容與現有資料算出要新增的資料與摘要，不寫入任何東西（畫面先顯示摘要、確認後才
  * 呼叫 LedgerSource.importRecords）。規則見檔頭。
  */
 export function planMozeImport(
-  rows: readonly MozeRow[],
+  sourceRows: readonly MozeRow[],
   existing: MozeImportExisting,
   options: MozeImportOptions,
 ): MozeImportPlan {
@@ -430,17 +466,71 @@ export function planMozeImport(
   const newCounterparties: Account[] = [];
   let accountSortOrder = nextAccountSortOrder(existing.accounts);
 
+  const keyOf = (name: string, currency: CurrencyCode) => `${name}\u001f${currency}`;
   /** 名稱 → 主要幣別（第一筆初始金額的幣別，沒有就是第一次出現的幣別） */
   const mainCurrency = new Map<string, CurrencyCode>();
+  /** 有初始金額列的「帳戶 × 幣種」：這些是原 App 裡真的存在的帳戶 */
+  const hasInitialRow = new Set<string>();
+  for (const row of sourceRows) {
+    const { 帳戶: name, 幣種: currency, 記錄類型: type } = row.fields;
+    if (type !== "初始金額") continue;
+    hasInitialRow.add(keyOf(name, currency));
+    if (!mainCurrency.has(name)) mainCurrency.set(name, currency);
+  }
+  for (const row of sourceRows) {
+    if (!mainCurrency.has(row.fields.帳戶)) mainCurrency.set(row.fields.帳戶, row.fields.幣種);
+  }
+
+  // ---- 外幣列換算回原帳戶（規則見檔頭）----
+  // 配對用原始列：換算後的金額跟另一邊對不上，而且同一份檔案不論填什麼匯率都該配成一樣
+  const { pairs, unpaired } = pairMozeTransfers(sourceRows);
+  const unpairedSet = new Set(unpaired);
+  /** 沒有自己初始金額列、但沒填匯率而另建帳戶的「帳戶 × 幣種」，摘要提醒可以併回 */
+  const separateForeign = new Set<string>();
+  const conversionNotes = new Map<number, string>();
+  const convertedCounts = new Map<CurrencyCode, number>();
+  const rows: MozeRow[] = sourceRows.map((row, index) => {
+    const { 帳戶: name, 幣種: from } = row.fields;
+    const to = mainCurrency.get(name)!;
+    const key = keyOf(name, from);
+    if (from === to || to !== primaryCurrency || hasInitialRow.has(key)) return row;
+    const rate = rates.get(from);
+    if (!rate) {
+      separateForeign.add(key);
+      return row;
+    }
+    const amount = parseMozeAmount(row.fields.金額, from);
+    const fee = parseMozeAmount(row.fields.手續費, from);
+    const discount = parseMozeAmount(row.fields.折扣, from);
+    // 金額無法辨識的列照原樣交給後面，由後面記成略過
+    if (!amount || !fee || !discount) return row;
+    const convert = (v: number) => minorToDecimal(convertAmount(v, from, rate, to)!, to);
+    // 收支只記一筆淨額，換算一次；轉帳、應收應付的手續費另記一筆，各欄各自換算
+    const net = NET_TYPES.has(row.fields.記錄類型) || unpairedSet.has(index);
+    const original = net ? amount.amount + fee.amount + discount.amount : amount.amount;
+    conversionNotes.set(index, conversionLabel(original, from, rate));
+    convertedCounts.set(from, (convertedCounts.get(from) ?? 0) + 1);
+    return {
+      line: row.line,
+      fields: {
+        ...row.fields,
+        幣種: to,
+        金額: convert(original),
+        手續費: net ? "0" : convert(fee.amount),
+        折扣: net ? "0" : convert(discount.amount),
+      },
+    };
+  });
+  const conversionNote = (index: number): string[] => {
+    const note = conversionNotes.get(index);
+    return note ? [note] : [];
+  };
+
   const currenciesOf = new Map<string, Set<CurrencyCode>>();
   for (const row of rows) {
-    const { 帳戶: name, 幣種: currency, 記錄類型: type } = row.fields;
+    const { 帳戶: name, 幣種: currency } = row.fields;
     if (!currenciesOf.has(name)) currenciesOf.set(name, new Set());
     currenciesOf.get(name)!.add(currency);
-    if (type === "初始金額" && !mainCurrency.has(name)) mainCurrency.set(name, currency);
-  }
-  for (const row of rows) {
-    if (!mainCurrency.has(row.fields.帳戶)) mainCurrency.set(row.fields.帳戶, row.fields.幣種);
   }
   const cardPaymentTargets = new Set(
     rows
@@ -452,7 +542,6 @@ export function planMozeImport(
       .map((r) => r.fields.帳戶),
   );
   const initialBalances = new Map<string, number>();
-  const keyOf = (name: string, currency: CurrencyCode) => `${name}\u001f${currency}`;
   for (const row of rows) {
     if (row.fields.記錄類型 !== "初始金額") continue;
     const parsed = parseMozeAmount(row.fields.金額, row.fields.幣種);
@@ -471,7 +560,7 @@ export function planMozeImport(
     const preferred = multi && mainCurrency.get(name) !== currency ? `${name} ${currency}` : name;
     const initial = initialBalances.get(key) ?? 0;
     let account = allAccounts.find(
-      (a) => !isDebtAccount(a) && a.currency === currency && sameName(a.name, preferred),
+      (a) => isRegularAccount(a) && a.currency === currency && sameName(a.name, preferred),
     );
     if (account) {
       if (initial !== 0 && initial !== account.initialBalance) {
@@ -482,7 +571,7 @@ export function planMozeImport(
     } else {
       // 跟其他幣別的既有帳戶撞名時加上幣別，帳戶頁才分得出來
       let accountName = preferred;
-      if (allAccounts.some((a) => !isDebtAccount(a) && sameName(a.name, accountName))) {
+      if (allAccounts.some((a) => isRegularAccount(a) && sameName(a.name, accountName))) {
         accountName = `${name} ${currency}`;
       }
       account = {
@@ -500,6 +589,30 @@ export function planMozeImport(
       newAccounts.push(account);
     }
     accountByKey.set(key, account);
+    return account;
+  }
+
+  /** 餘額調整帳戶：每個幣別一個，已有就沿用 */
+  const adjustmentAccounts: Account[] = [];
+  const adjustmentByCurrency = new Map<CurrencyCode, Account>();
+  function resolveAdjustmentAccount(currency: CurrencyCode): Account {
+    let account =
+      adjustmentByCurrency.get(currency) ??
+      allAccounts.find((a) => a.type === "adjustment" && a.currency === currency);
+    if (!account) {
+      account = {
+        id: newId(),
+        name: currency === primaryCurrency ? "餘額調整" : `餘額調整 ${currency}`,
+        type: "adjustment",
+        currency,
+        initialBalance: 0,
+        archived: false,
+        sortOrder: accountSortOrder++,
+      };
+      allAccounts.push(account);
+      adjustmentAccounts.push(account);
+    }
+    adjustmentByCurrency.set(currency, account);
     return account;
   }
 
@@ -577,12 +690,13 @@ export function planMozeImport(
   }
 
   // ---- 交易 ----
-  const keys = mozeRowKeys(rows);
+  // 指紋用原始列：填不填匯率都是同一列，再匯入才認得出來
+  const keys = mozeRowKeys(sourceRows);
   const existingKeys = new Set(
     existing.transactions.map((t) => t.importKey).filter((k): k is string => !!k),
   );
   const transactions: Transaction[] = [];
-  const counts = { expense: 0, income: 0, transfer: 0, debt: 0, fee: 0 };
+  const counts = { expense: 0, income: 0, transfer: 0, debt: 0, fee: 0, adjustment: 0 };
   let duplicateRowCount = 0;
   let roundedCount = 0;
 
@@ -626,7 +740,7 @@ export function planMozeImport(
     return tx;
   }
 
-  /** 收支（含紅利回饋、餘額調整、配對失敗的轉帳）：淨額決定支出或收入 */
+  /** 收支（含紅利回饋、配對失敗的轉帳）：淨額決定支出或收入 */
   function addIncomeExpense(row: MozeRow, index: number, prefix: string[] = []) {
     const amount = amountOf(row, "金額");
     const fee = amountOf(row, "手續費");
@@ -650,12 +764,44 @@ export function planMozeImport(
       accountId: account.id,
       categoryId: resolveCategory(kind, row.fields.主類別, row.fields.子類別),
     };
-    const note = composeNote([...prefix, ...extra], row);
+    const note = composeNote([...conversionNote(index), ...prefix, ...extra], row);
     if (note) tx.note = note;
     const projectId = resolveProject(row.fields.專案);
     if (projectId) tx.projectId = projectId;
     transactions.push(withRate(tx, account));
     counts[kind] += 1;
+  }
+
+  /** 餘額調整：淨額正的是「餘額調整帳戶 → 該帳戶」，負的反過來；轉帳不計入收支 */
+  function addAdjustment(row: MozeRow, index: number) {
+    const amount = amountOf(row, "金額");
+    const fee = amountOf(row, "手續費");
+    const discount = amountOf(row, "折扣");
+    if (amount === null || fee === null || discount === null) {
+      return skip(row, `金額「${row.fields.金額}」無法辨識`);
+    }
+    const net = amount + fee + discount;
+    if (net === 0) return skip(row, "金額為 0");
+    const b = base(row, index, keys[index]);
+    if (!b) return;
+    const account = resolveAccount(row.fields.帳戶, row.fields.幣種);
+    const adjustment = resolveAdjustmentAccount(account.currency);
+    const tx: Transaction = {
+      ...b,
+      type: "transfer",
+      amount: Math.abs(net),
+      accountId: net > 0 ? adjustment.id : account.id,
+      toAccountId: net > 0 ? account.id : adjustment.id,
+    };
+    const label = [...new Set([row.fields.主類別, row.fields.子類別])].filter(
+      (s) => s && s !== ADJUSTMENT_TYPE,
+    );
+    const note = composeNote([...conversionNote(index), ...label], row);
+    if (note) tx.note = note;
+    const projectId = resolveProject(row.fields.專案);
+    if (projectId) tx.projectId = projectId;
+    transactions.push(tx);
+    counts.adjustment += 1;
   }
 
   /** 轉帳類（轉帳、應收應付）列上的手續費與折扣：另記一筆支出（或收入），記在該列的帳戶 */
@@ -688,10 +834,8 @@ export function planMozeImport(
     counts.fee += 1;
   }
 
-  const { pairs, unpaired } = pairMozeTransfers(rows);
   const pairByOut = new Map(pairs.map((p) => [p.out, p.in]));
   const pairedIns = new Set(pairs.map((p) => p.in));
-  const unpairedSet = new Set(unpaired);
 
   rows.forEach((row, index) => {
     const type = row.fields.記錄類型;
@@ -714,12 +858,9 @@ export function planMozeImport(
       case "支出":
       case "收入":
       case "紅利回饋":
+        return addIncomeExpense(row, index);
       case "餘額調整":
-        return addIncomeExpense(
-          row,
-          index,
-          type === "餘額調整" ? ["匯入的餘額調整，不是實際收支"] : [],
-        );
+        return addAdjustment(row, index);
       case "轉出":
       case "轉入": {
         if (unpairedSet.has(index)) {
@@ -755,8 +896,11 @@ export function planMozeImport(
           }
         }
         if (from.id === to.id) warnings.push(`第 ${row.line} 列是同一個帳戶自己轉給自己`);
-        const note =
+        const body =
           composeNote(transferLabel(row), row) ?? composeNote(transferLabel(inRow), inRow);
+        const note = [...conversionNote(index), ...conversionNote(inIndex), body]
+          .filter(Boolean)
+          .join("・");
         if (note) tx.note = note;
         const projectId = resolveProject(row.fields.專案 || inRow.fields.專案);
         if (projectId) tx.projectId = projectId;
@@ -785,7 +929,7 @@ export function planMozeImport(
           toAccountId: out ? counterparty.id : account.id,
         };
         const sub = row.fields.子類別 && row.fields.子類別 !== type ? [row.fields.子類別] : [];
-        tx.note = composeNote([action, ...sub], row);
+        tx.note = composeNote([...conversionNote(index), action, ...sub], row);
         const projectId = resolveProject(row.fields.專案);
         if (projectId) tx.projectId = projectId;
         transactions.push(tx);
@@ -800,6 +944,13 @@ export function planMozeImport(
 
   if (roundedCount > 0) {
     warnings.push(`${roundedCount} 個金額的小數位數超過幣別，已四捨五入`);
+  }
+  for (const key of separateForeign) {
+    const [name, currency] = key.split("\u001f");
+    const account = accountByKey.get(key);
+    if (!account) continue;
+    const message = `「${name}」的 ${currency} 列沒有自己的初始金額，已另建「${account.name}」；填 ${currency} 匯率可併回原帳戶`;
+    if (!warnings.includes(message)) warnings.push(message);
   }
   const foreignWithoutRate = [
     ...new Set(
@@ -816,7 +967,7 @@ export function planMozeImport(
   }
 
   // ---- 餘額對照：依原 App 算法（所有列 金額 + 手續費 + 折扣）vs 匯入後 ----
-  const created = [...newAccounts, ...newCounterparties];
+  const created = [...newAccounts, ...adjustmentAccounts, ...newCounterparties];
   const expected = new Map<ID, number>(created.map((a) => [a.id, 0]));
   for (const row of rows) {
     const account = accountByKey.get(keyOf(row.fields.帳戶, row.fields.幣種));
@@ -826,6 +977,13 @@ export function planMozeImport(
       (parseMozeAmount(row.fields.折扣, row.fields.幣種)?.amount ?? 0);
     if (account && expected.has(account.id)) {
       expected.set(account.id, expected.get(account.id)! + sum);
+    }
+    if (row.fields.記錄類型 === ADJUSTMENT_TYPE && account) {
+      // 餘額調整帳戶＝各帳戶調整的反向
+      const adjustment = adjustmentByCurrency.get(account.currency);
+      if (adjustment && expected.has(adjustment.id)) {
+        expected.set(adjustment.id, expected.get(adjustment.id)! - sum);
+      }
     }
     if (row.fields.記錄類型 === "應收款項" || row.fields.記錄類型 === "應付款項") {
       // 對象的未結金額＝帳戶那邊流出的反向
@@ -872,6 +1030,12 @@ export function planMozeImport(
       newCategories,
       newProjects,
       transactionCounts: counts,
+      adjustmentAccounts,
+      convertedRows: [...convertedCounts].map(([currency, count]) => ({
+        currency,
+        rate: rates.get(currency)!,
+        count,
+      })),
       duplicateRowCount,
       skippedRows,
       warnings,

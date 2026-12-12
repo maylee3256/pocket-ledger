@@ -126,6 +126,11 @@ describe("planMozeImport：對應規則", () => {
       ["證券C", "TWD", "investment", 0],
       ["信用卡B HKD", "HKD", "credit", 0],
     ]);
+    // 信用卡B 的 HKD 沒有自己的初始金額列：沒填匯率才另建，並提醒可以併回
+    expect(summary.warnings).toContain(
+      "「信用卡B」的 HKD 列沒有自己的初始金額，已另建「信用卡B HKD」；填 HKD 匯率可併回原帳戶",
+    );
+    expect(summary.warnings.join()).not.toContain("「錢包」的 HKD");
   });
 
   it("收支：分類照搬兩層；名稱、描述、標籤併入備註；金額 0 的略過", () => {
@@ -144,15 +149,30 @@ describe("planMozeImport：對應規則", () => {
     expect(summary.skippedRows).toEqual([{ line: 31, reason: "金額為 0" }]);
   });
 
-  it("紅利回饋、餘額調整記成收入，分類各自同名，備註標明", () => {
+  it("紅利回饋記成收入，分類照搬", () => {
     const { records } = plan();
     const bonus = records.transactions.find((t) => t.amount === 88)!;
     expect(bonus.type).toBe("income");
     expect(categoryPath(records.categories, bonus.categoryId)).toBe("紅利回饋 › 紅利回饋");
+  });
+
+  it("餘額調整記成隱藏的餘額調整帳戶 → 該帳戶的轉帳，不計入收支、不建分類", () => {
+    const { records, summary } = plan();
+    expect(summary.adjustmentAccounts.map((a) => [a.name, a.type, a.currency])).toEqual([
+      ["餘額調整", "adjustment", "TWD"],
+    ]);
+    expect(summary.newAccounts.map((a) => a.type)).not.toContain("adjustment");
     const adjust = records.transactions.find((t) => t.amount === 30000)!;
-    expect(adjust.type).toBe("income");
-    expect(categoryPath(records.categories, adjust.categoryId)).toBe("餘額調整 › 餘額調整");
-    expect(adjust.note).toContain("餘額調整");
+    expect(adjust).toMatchObject({
+      type: "transfer",
+      accountId: summary.adjustmentAccounts[0].id,
+      toAccountId: byName(summary.newAccounts, "證券C").id,
+    });
+    expect(adjust.categoryId).toBeUndefined();
+    expect(adjust.note).toBeUndefined();
+    expect(records.categories.map((c) => c.name)).not.toContain("餘額調整");
+    expect(sumIncomeExpense(records.transactions).income).toBe(50000 + 88);
+    expect(summary.transactionCounts.adjustment).toBe(1);
   });
 
   it("轉帳：類別放備註、換匯存 toAmount；轉出方手續費掛 feeForTransferId，轉入方的記在轉入帳戶", () => {
@@ -179,10 +199,11 @@ describe("planMozeImport：對應規則", () => {
     expect(exchange).toMatchObject({ toAmount: 46000, note: "兌換" });
     expect(summary.transactionCounts).toEqual({
       expense: 6,
-      income: 3,
+      income: 2,
       transfer: 4,
       debt: 6,
       fee: 2,
+      adjustment: 1,
     });
   });
 
@@ -217,12 +238,73 @@ describe("planMozeImport：對應規則", () => {
       日幣帳戶: 43000,
       證券C: 30000,
       "信用卡B HKD": -5660,
+      餘額調整: -30000,
       "未指定（應收）": 0,
       小明: 200,
       "未指定（應付）": -3000,
     });
     expect(balanceChecks.every((c) => c.expected === c.actual)).toBe(true);
-    expect(balanceChecks).toHaveLength(10);
+    expect(balanceChecks).toHaveLength(11);
+  });
+
+  it("填了匯率：沒有自己初始金額列的外幣列換算回原帳戶；有初始金額列的照舊另建", async () => {
+    const { records, summary, balanceChecks } = plan(EMPTY, new Map([["HKD", "4.1"]]));
+    const names = summary.newAccounts.map((a) => a.name);
+    expect(names).not.toContain("信用卡B HKD");
+    expect(names).toContain("錢包 HKD");
+    expect(summary.warnings.join()).not.toContain("併回");
+    expect(summary.convertedRows).toEqual([{ currency: "HKD", rate: "4.1", count: 1 }]);
+
+    // HK$56.60 × 4.1 = 232.06 → 232，記在信用卡B（台幣），不另存 rate
+    const card = byName(summary.newAccounts, "信用卡B");
+    const converted = records.transactions.find((t) => t.note?.startsWith("HK$56.60 × 4.1"))!;
+    expect(converted).toMatchObject({ type: "expense", amount: 232, accountId: card.id });
+    expect(converted.rate).toBeUndefined();
+    // 錢包 HKD 是真的外幣帳戶：收支存 rate／baseAmount
+    const hkdMeal = records.transactions.find((t) => t.amount === 1250)!;
+    expect(hkdMeal).toMatchObject({ rate: "4.1", baseAmount: 51 });
+
+    const source = createMemorySource();
+    await source.importRecords(records);
+    const accounts = await source.listAccounts();
+    const balances = accountBalances(accounts, await source.listTransactions());
+    expect(balances.get(card.id)).toBe(-52 - 232);
+    expect(balanceChecks.filter((c) => c.expected !== c.actual)).toEqual([]);
+
+    // 再匯入同一份（不論填什麼匯率）：指紋用原始列，全部略過
+    const existing = {
+      accounts,
+      categories: await source.listCategories(),
+      projects: await source.listProjects(),
+      transactions: await source.listTransactions(),
+    };
+    expect(isEmptyMozeImport(plan(existing, new Map([["HKD", "4.2"]])))).toBe(true);
+  });
+
+  it("換算回原帳戶的應收款項：往來對象跟著用帳戶幣別", () => {
+    const csv = [
+      "帳戶,幣種,記錄類型,主類別,子類別,金額,手續費,折扣,名稱,商家,日期,時間,專案,描述,標籤,對象",
+      "旅遊卡,TWD,初始金額,,,0,,,,,,,,,,",
+      "旅遊卡,KRW,應收款項,應收款項,代付,-7400,0,0,,,2025/08/01,12:00,,,,阿華",
+    ].join("\n");
+    const result = planMozeImport(parseMozeCsv(csv), EMPTY, {
+      primaryCurrency: "TWD",
+      newId: () => Math.random().toString(36),
+      now: 0,
+      rates: new Map([["KRW", "0.0225"]]),
+    });
+    expect(result.summary.newAccounts.map((a) => [a.name, a.currency])).toEqual([
+      ["旅遊卡", "TWD"],
+    ]);
+    expect(result.summary.newCounterparties.map((a) => [a.name, a.currency])).toEqual([
+      ["阿華", "TWD"],
+    ]);
+    // ₩7,400 × 0.0225 = 166.5 → 167
+    expect(result.records.transactions[0]).toMatchObject({
+      amount: 167,
+      note: "₩7,400 × 0.0225・借出・代付",
+    });
+    expect(result.balanceChecks.every((c) => c.expected === c.actual)).toBe(true);
   });
 
   it("給匯率時外幣收支存 rate／baseAmount，新外幣帳戶設估值匯率", () => {

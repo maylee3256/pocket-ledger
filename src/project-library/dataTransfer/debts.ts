@@ -21,7 +21,7 @@ import type {
   TimeOfDay,
   Transaction,
 } from "../interface/ledger";
-import { isDebtAccount } from "./accounts";
+import { isDebtAccount, isRegularAccount } from "./accounts";
 import { amountEvaluationMessage, evaluateAmountInput } from "./amountInput";
 import { accountBalances } from "./balance";
 import { LedgerIntegrityError, isValidTimeOfDay } from "./ledgerIntegrity";
@@ -218,13 +218,13 @@ export function newCounterparty(input: {
   };
 }
 
-/** 付款／收款可選的帳戶：與對象同幣別、未封存的一般帳戶（不含其他對象），依 sortOrder */
+/** 付款／收款可選的帳戶：與對象同幣別、未封存的一般帳戶（不含其他對象與餘額調整帳戶），依 sortOrder */
 export function debtPaymentAccounts(
   accounts: readonly Account[],
   counterparty: Pick<Account, "currency">,
 ): Account[] {
   return accounts
-    .filter((a) => !a.archived && !isDebtAccount(a) && a.currency === counterparty.currency)
+    .filter((a) => !a.archived && isRegularAccount(a) && a.currency === counterparty.currency)
     .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1));
 }
 
@@ -271,7 +271,7 @@ export function debtEntryFromDraft(
   if (!counterparty || !isDebtAccount(counterparty)) errors.counterparty = "找不到這個對象";
 
   const account = ctx.accounts.find((a) => a.id === draft.accountId);
-  if (!account || isDebtAccount(account) || account.archived) {
+  if (!account || !isRegularAccount(account) || account.archived) {
     errors.account = "請選擇帳戶";
   } else if (counterparty && account.currency !== counterparty.currency) {
     errors.account = `帳戶幣別要跟對象相同（${counterparty.currency}）`;

@@ -11,7 +11,7 @@ import type {
   ISODate,
   Transaction,
 } from "../interface/ledger";
-import { isDebtAccount } from "./accounts";
+import { isAdjustmentAccount, isDebtAccount } from "./accounts";
 import { transferInAmount } from "./balance";
 import { sumIncomeExpenseInBase } from "./currency";
 import { sumIncomeExpense, type IncomeExpenseSummary } from "./transactions";
@@ -166,9 +166,15 @@ export function describeTransaction(
   const accountName = account?.name ?? UNKNOWN_ACCOUNT;
   if (tx.type === "transfer") {
     const to = tx.toAccountId ? accountsById.get(tx.toAccountId) : undefined;
-    // X03：跟往來對象之間的轉帳是借還款，標題改成「應收應付」，列表上才不會跟一般轉帳混在一起
-    const title =
-      (account && isDebtAccount(account)) || (to && isDebtAccount(to)) ? "應收應付" : "轉帳";
+    // X03：跟往來對象之間的轉帳是借還款，標題改成「應收應付」，列表上才不會跟一般轉帳混在一起；
+    // D04 跟餘額調整帳戶之間的轉帳同理標成「餘額調整」
+    const either = (test: (a: Account) => boolean) =>
+      (account !== undefined && test(account)) || (to !== undefined && test(to));
+    const title = either(isDebtAccount)
+      ? "應收應付"
+      : either(isAdjustmentAccount)
+        ? "餘額調整"
+        : "轉帳";
     return {
       title,
       fullTitle: title,
