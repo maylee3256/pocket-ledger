@@ -9,8 +9,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Trash2 } from "lucide-react";
 import { BottomSheet } from "@/components/BottomSheet/BottomSheet";
 import { useToast } from "@/components/Toast/ToastProvider";
+import { Button } from "@/libs/design-system/components/button";
 import {
   useLedgerRevision,
   useLedgerSource,
@@ -24,6 +26,7 @@ import type {
   Transaction,
   TransactionType,
 } from "@/project-library/interface/ledger";
+import { useDeleteTransaction } from "./TransactionDeletionProvider";
 import { TransactionForm, type TransactionFormSubmission } from "./TransactionForm";
 
 export interface OpenTransactionFormOptions {
@@ -60,6 +63,7 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   const { source, notifyChanged } = useLedgerSource();
   const revision = useLedgerRevision();
   const { show: showToast, dismiss: dismissToast } = useToast();
+  const deleteTransaction = useDeleteTransaction();
   const [lists, setLists] = useState<LedgerLists>();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<FormState>({ key: 0, options: {}, loading: false });
@@ -124,6 +128,13 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
 
   const editing = form.options.transaction;
 
+  // 不靠滑動的刪除路徑（L04）：鍵盤、VoiceOver 使用者也刪得到；可以復原，所以不再多問一次
+  const handleDelete = useCallback(() => {
+    if (!editing) return;
+    setOpen(false);
+    void deleteTransaction(editing);
+  }, [editing, deleteTransaction]);
+
   return (
     <TransactionFormContext.Provider value={openForm}>
       {children}
@@ -131,6 +142,20 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
         open={open}
         onOpenChange={setOpen}
         title={editing ? "修改交易" : "記一筆"}
+        headerActions={
+          editing && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleDelete}
+              aria-label={form.fee ? "刪除這筆轉帳（含手續費）" : "刪除這筆交易"}
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 aria-hidden />
+              刪除
+            </Button>
+          )
+        }
         description="輸入金額，選擇帳戶、分類與日期"
         // 不自動聚焦：避免一打開就出現焦點框或叫出系統鍵盤；金額用自訂鍵盤輸入
         onOpenAutoFocus={(e) => e.preventDefault()}

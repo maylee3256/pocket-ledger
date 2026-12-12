@@ -1,6 +1,11 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
+import { useDeleteTransaction } from "@/components/Transaction/TransactionDeletionProvider";
+import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
 import {
@@ -9,25 +14,60 @@ import {
   type DailyGroup,
 } from "@/project-library/dataTransfer/dailyGroups";
 import type { Account, Category, ID, Transaction } from "@/project-library/interface/ledger";
+import { SwipeToDelete } from "./SwipeToDelete";
 
 export interface DailyTransactionListProps {
   groups: readonly DailyGroup[];
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
-  /** 點一筆交易；L04 傳入後開啟編輯，省略時列項目不可點 */
+  /**
+   * 點一筆交易。省略時預設開啟「修改交易」表單（L04）；
+   * 想改成別的行為（例如批次選取）時傳入覆蓋。
+   */
   onSelect?: (tx: Transaction) => void;
+  /**
+   * false：只顯示，不可點也不可滑（例如唯讀的預覽）。預設 true：
+   * 點一下編輯、左滑刪除（轉帳連同手續費，可復原），L02 搜尋、A06 帳戶明細直接用即可。
+   */
+  interactive?: boolean;
 }
 
 /**
  * 依日期分組的交易列表（L01）。資料由外層查好、分好組再傳入，
- * 這裡只排版，L02 篩選結果、A06 帳戶明細也能直接重用。
+ * 這裡負責排版與列互動（L04 點擊編輯、左滑刪除）。
+ * 刪除後由 notifyChanged 觸發外層重新查詢，這裡不另存資料。
  */
 export function DailyTransactionList({
   groups,
   accountsById,
   categoriesById,
   onSelect,
+  interactive = true,
 }: DailyTransactionListProps) {
+  const openTransactionForm = useTransactionForm();
+  const deleteTransaction = useDeleteTransaction();
+  // 同時只開一列；開著時點列表外、捲動頁面都會收回
+  const [openId, setOpenId] = useState<ID>();
+
+  useEffect(() => {
+    if (!openId) return;
+    const close = () => setOpenId(undefined);
+    const closeIfOutside = (e: PointerEvent) => {
+      const row = (e.target as Element | null)?.closest?.("[data-swipe-row]");
+      if (row?.getAttribute("data-swipe-row") !== openId) close();
+    };
+    document.addEventListener("pointerdown", closeIfOutside, true);
+    window.addEventListener("scroll", close, { passive: true });
+    return () => {
+      document.removeEventListener("pointerdown", closeIfOutside, true);
+      window.removeEventListener("scroll", close);
+    };
+  }, [openId]);
+
+  const select = interactive
+    ? (onSelect ?? ((tx: Transaction) => openTransactionForm({ transaction: tx })))
+    : undefined;
+
   return (
     <div className="space-y-4">
       {groups.map((group) => (
@@ -41,12 +81,32 @@ export function DailyTransactionList({
           <ul className="divide-y overflow-hidden rounded-xl border bg-card">
             {group.transactions.map((tx) => (
               <li key={tx.id}>
-                <TransactionRow
-                  tx={tx}
-                  accountsById={accountsById}
-                  categoriesById={categoriesById}
-                  onSelect={onSelect}
-                />
+                {interactive ? (
+                  <SwipeToDelete
+                    rowId={tx.id}
+                    open={openId === tx.id}
+                    onOpenChange={(open) =>
+                      setOpenId((current) =>
+                        open ? tx.id : current === tx.id ? undefined : current,
+                      )
+                    }
+                    onDelete={() => deleteTransaction(tx)}
+                    deleteLabel={`刪除${describeTransaction(tx, accountsById, categoriesById).title}`}
+                  >
+                    <TransactionRow
+                      tx={tx}
+                      accountsById={accountsById}
+                      categoriesById={categoriesById}
+                      onSelect={select}
+                    />
+                  </SwipeToDelete>
+                ) : (
+                  <TransactionRow
+                    tx={tx}
+                    accountsById={accountsById}
+                    categoriesById={categoriesById}
+                  />
+                )}
               </li>
             ))}
           </ul>
@@ -125,7 +185,7 @@ function TransactionRow({
     </>
   );
   const rowClass = "flex w-full items-center gap-3 px-3 py-2.5 text-left";
-  // 結構先做成可點擊：L04 傳入 onSelect 就變成按鈕，不必改排版
+  // 沒有 onSelect（interactive={false}）時是純顯示的 div
   if (!onSelect) return <div className={rowClass}>{content}</div>;
   return (
     <button

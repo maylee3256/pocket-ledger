@@ -1,0 +1,77 @@
+/**
+ * 刪除交易與復原（L04）的規則。畫面與 fetcher 只負責執行，
+ * 「要刪哪幾筆」「復原還有沒有效」都在這裡，才能用單元測試鎖住。
+ */
+import type { ID, Transaction } from "../interface/ledger";
+import { findTransferFee, transactionTypeLabel } from "./transactions";
+
+export interface TransactionDeletionPlan {
+  /** 要刪除的交易（資料庫裡的原樣），復原時原封不動寫回：id、createdAt、updatedAt 都保留 */
+  removed: Transaction[];
+  /** 傳給 LedgerSource.saveTransactions 的 deleteIds，同一次寫入刪掉 */
+  deleteIds: ID[];
+}
+
+/**
+ * 刪除一筆交易要連帶刪掉哪些：轉帳連同它的手續費支出（T03，deleteTransaction 不會自動處理）；
+ * 單獨刪手續費那筆就是一般支出，只刪它自己，轉帳保留。
+ * transactions 要是資料庫目前的內容（不是畫面上的舊資料），復原才寫得回最新的樣子。
+ * 找不到 targetId（例如已在別處刪掉）回 undefined。
+ */
+export function planTransactionDeletion(
+  targetId: ID,
+  transactions: readonly Transaction[],
+): TransactionDeletionPlan | undefined {
+  const target = transactions.find((t) => t.id === targetId);
+  if (!target) return undefined;
+  const fee = target.type === "transfer" ? findTransferFee(target.id, transactions) : undefined;
+  const removed = fee ? [target, fee] : [target];
+  return { removed, deleteIds: removed.map((t) => t.id) };
+}
+
+/**
+ * 刪除後的提示文字。刻意不帶金額：使用者剛滑掉那一筆，知道是哪一筆；
+ * 也避免隱藏金額（S03）開啟時從提示露出數字。
+ */
+export function deletionMessage(removed: readonly Transaction[]): string {
+  const [target] = removed;
+  if (!target) return "已刪除";
+  const withFee = removed.length > 1 ? "（含手續費）" : "";
+  return `已刪除${transactionTypeLabel(target.type)}${withFee}`;
+}
+
+/** 復原按鈕的時限（毫秒）；toast 顯示這麼久，VoiceOver 使用者也來得及找到「復原」 */
+export const UNDO_WINDOW_MS = 8000;
+
+/**
+ * 「可復原一次」的狀態：只記得最後一次刪除。
+ * - put：新的刪除取代前一個，前一個就再也不能復原（舊的 token 失效）。
+ * - take：token 相符且未過期才交出內容，並立刻清空，按兩次復原也只寫回一次。
+ * 過期時間比 toast 多留一點寬限，避免計時器與 Date.now 的誤差讓剛好在最後一刻按下的復原失效。
+ */
+export interface UndoSlot<T> {
+  put(payload: T, now?: number): number;
+  take(token: number, now?: number): T | undefined;
+  clear(): void;
+}
+
+export function createUndoSlot<T>(ttlMs: number = UNDO_WINDOW_MS + 1000): UndoSlot<T> {
+  let seq = 0;
+  let current: { token: number; payload: T; expiresAt: number } | undefined;
+  return {
+    put(payload, now = Date.now()) {
+      seq += 1;
+      current = { token: seq, payload, expiresAt: now + ttlMs };
+      return seq;
+    },
+    take(token, now = Date.now()) {
+      if (!current || current.token !== token) return undefined;
+      const { payload, expiresAt } = current;
+      current = undefined;
+      return now <= expiresAt ? payload : undefined;
+    },
+    clear() {
+      current = undefined;
+    },
+  };
+}
