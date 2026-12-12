@@ -23,6 +23,9 @@ import { BatchEditBar } from "@/components/TransactionList/BatchEditBar";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
 import { useTransactionSelection } from "@/components/TransactionList/useTransactionSelection";
 import { BackupReminder } from "./BackupReminder";
+import { HomeViewModeToggle } from "./HomeViewModeToggle";
+import { MonthCalendar } from "./MonthCalendar";
+import { useHomeViewMode, type HomeViewMode } from "./useHomeViewMode";
 
 interface LoadedMonth {
   month: string;
@@ -32,7 +35,7 @@ interface LoadedMonth {
 }
 
 /**
- * 首頁：每月明細（L01）。月份來自 LedgerUIStore（跨頁共用），
+ * 首頁：每月明細（L01），可切換成日曆檢視（L03，MonthCalendar）。月份來自 LedgerUIStore（跨頁共用），
  * 資料變更（useLedgerRevision）或切換月份時重新查詢當月交易。
  * 加總換算成主幣別（T13）：外幣收支用記帳時存在交易上的 baseAmount；缺匯率的舊外幣交易照常列出但不計入。
  */
@@ -75,6 +78,13 @@ export function TransactionsHome() {
   // L05 選取模式：切換月份就清空選取，只能批次編輯畫面上這個月的交易
   const visible = current?.ledger.groups.flatMap((g) => g.transactions) ?? [];
   const selection = useTransactionSelection(month, visible);
+  // L03 列表／日曆：日曆檢視不提供選取模式，切換時先離開選取，避免看不到的交易還被選著
+  const [viewMode, setViewMode] = useHomeViewMode();
+  const changeViewMode = (mode: HomeViewMode) => {
+    selection.exit();
+    setViewMode(mode);
+  };
+  const selecting = selection.active && viewMode === "list";
 
   return (
     <div className="space-y-4 p-4">
@@ -123,28 +133,37 @@ export function TransactionsHome() {
         </p>
       </section>
 
+      {current && (
+        <div className="flex min-h-8 items-center justify-between">
+          <HomeViewModeToggle value={viewMode} onChange={changeViewMode} />
+          {viewMode === "list" && !selection.active && current.ledger.count > 0 && (
+            <Button variant="ghost" size="sm" className="text-primary" onClick={selection.enter}>
+              <CheckSquare /> 選取
+            </Button>
+          )}
+        </div>
+      )}
+
+      {current && viewMode === "calendar" && (
+        <MonthCalendar
+          month={month}
+          ledger={current.ledger}
+          accountsById={current.accountsById}
+          categoriesById={current.categoriesById}
+        />
+      )}
+
       {current &&
+        viewMode === "list" &&
         (current.ledger.count === 0 ? (
           <EmptyMonth onAdd={() => openTransactionForm()} />
         ) : (
           <>
-            {!selection.active && (
-              <div className="-mb-2 flex justify-end">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-primary"
-                  onClick={selection.enter}
-                >
-                  <CheckSquare /> 選取
-                </Button>
-              </div>
-            )}
             <DailyTransactionList
               groups={current.ledger.groups}
               accountsById={current.accountsById}
               categoriesById={current.categoriesById}
-              {...(selection.active && {
+              {...(selecting && {
                 selectedIds: selection.selectedIds,
                 onSelect: selection.toggle,
                 onToggleDay: (group) => selection.toggleMany(group.transactions),
@@ -153,7 +172,7 @@ export function TransactionsHome() {
           </>
         ))}
 
-      {current && selection.active && (
+      {current && selecting && (
         <BatchEditBar
           selection={selection}
           transactions={visible}

@@ -40,6 +40,15 @@ describe("Money（S03 隱藏金額）", () => {
           }
   });
 
+  it("縮寫（L03 月曆）隱藏時也不露數字，沒隱藏時輸出縮寫", () => {
+    for (const amount of amounts) {
+      const html = render({ amount, compact: true, tone: "expense" }, true);
+      expect(html).not.toMatch(/[0-9０-９]/);
+      expect(textOf(html)).toBe("***");
+    }
+    expect(textOf(render({ amount: 123_456, compact: true }, false))).toBe("12.3萬");
+  });
+
   it("隱藏時保留幣別符號", () => {
     expect(textOf(render({ amount: -1234 }, true))).toBe("$***");
     expect(textOf(render({ amount: 1250, currency: "USD" }, true))).toBe("US$***");
