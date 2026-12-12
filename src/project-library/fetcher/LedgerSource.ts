@@ -18,6 +18,12 @@ export interface LedgerSource {
    * 刪除不存在的 id 不報錯。
    */
   deleteCategory(id: ID): Promise<void>;
+  /**
+   * 分類合併（C02）：fromId 的交易全部改成 toId、子分類搬到 toId 底下、
+   * 週期規則與預算引用 fromId 的改成 toId，最後封存 fromId。規則見 dataTransfer/categoryMerge.ts。
+   * 全部在同一個交易內完成，任何一步失敗都不改任何資料；不合法時丟 CategoryRuleError。
+   */
+  mergeCategory(fromId: ID, toId: ID): Promise<CategoryMergeResult>;
 
   listTransactions(query?: TransactionQuery): Promise<Transaction[]>;
   saveTransaction(tx: Transaction): Promise<void>;
@@ -36,4 +42,11 @@ export interface TransactionQuery {
   to?: string;
   accountId?: ID;
   keyword?: string;
+}
+
+export interface CategoryMergeResult {
+  /** 改掛到目標分類的交易筆數 */
+  movedTransactions: number;
+  /** 搬到目標分類底下的子分類 id */
+  movedChildIds: ID[];
 }

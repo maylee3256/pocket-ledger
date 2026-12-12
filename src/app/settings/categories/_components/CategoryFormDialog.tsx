@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Merge, Trash2 } from "lucide-react";
 import { CategoryIconPicker } from "@/components/Category/CategoryIconPicker";
 import { FALLBACK_CATEGORY_ICON } from "@/components/Category/categoryIcons";
 import { Button } from "@/libs/design-system/components/button";
@@ -20,6 +20,7 @@ import {
   nextSortOrder,
   validateCategory,
 } from "@/project-library/dataTransfer/categories";
+import { categoryMergeTargets } from "@/project-library/dataTransfer/categoryMerge";
 import type { Category, CategoryKind, ID } from "@/project-library/interface/ledger";
 
 /** 編輯既有分類給 category；新增給 kind（與預設的 parentId） */
@@ -59,6 +60,10 @@ export function CategoryFormDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // 合併：mergeOpen 展開區塊；mergeTo 選定目標；confirmMerge 二次確認
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeTo, setMergeTo] = useState<ID | "">("");
+  const [confirmMerge, setConfirmMerge] = useState(false);
   // null：還在查詢；新增時不需要查
   const [txCount, setTxCount] = useState<number | null>(existing ? null : 0);
 
@@ -78,6 +83,12 @@ export function CategoryFormDialog({
     .filter((c) => c.id !== existing?.id && (!c.archived || c.id === parentId));
   const kindLabel = kind === "expense" ? "支出" : "收入";
   const canDelete = existing !== undefined && txCount === 0 && childCount === 0;
+  const mergeTargets = existing ? categoryMergeTargets(existing.id, categories) : [];
+  const nameOf = (c: Category) => {
+    const parent = c.parentId ? categories.find((p) => p.id === c.parentId) : undefined;
+    return parent ? `${parent.name} › ${c.name}` : c.name;
+  };
+  const mergeTarget = mergeTargets.find((c) => c.id === mergeTo);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -210,6 +221,79 @@ export function CategoryFormDialog({
                   ? "封存後不會出現在記帳選單，底下的子分類也一併隱藏；舊交易與報表不受影響。"
                   : "封存後不會出現在記帳選單；舊交易與報表不受影響。"}
             </p>
+
+            {!mergeOpen ? (
+              <Button
+                variant="outline"
+                size="lg"
+                className="h-10 w-full"
+                disabled={busy}
+                onClick={() => setMergeOpen(true)}
+              >
+                <Merge /> 合併到其他分類…
+              </Button>
+            ) : (
+              <div className="space-y-2 rounded-lg border p-3">
+                <label className="block space-y-1.5">
+                  <span className="text-sm font-medium">合併到</span>
+                  <select
+                    value={mergeTo}
+                    onChange={(e) => {
+                      setMergeTo(e.target.value);
+                      setConfirmMerge(false);
+                    }}
+                    disabled={busy || mergeTargets.length === 0}
+                    className={fieldClass}
+                  >
+                    <option value="">選擇目標分類</option>
+                    {mergeTargets.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {nameOf(c)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  {mergeTargets.length === 0
+                    ? childCount > 0
+                      ? `沒有可合併的目標。底下有子分類時只能合併到其他未封存的${kindLabel}主分類。`
+                      : `沒有其他未封存的${kindLabel}分類可以合併。`
+                    : `「${existing.name}」的 ${txCount ?? "…"} 筆交易會改到${
+                        mergeTarget ? `「${nameOf(mergeTarget)}」` : "目標分類"
+                      }，${
+                        childCount > 0 ? `${childCount} 個子分類搬到目標底下，` : ""
+                      }然後封存「${existing.name}」。週期交易與預算也會改用目標分類。`}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    variant="outline"
+                    className="h-10"
+                    disabled={busy}
+                    onClick={() => {
+                      setMergeOpen(false);
+                      setMergeTo("");
+                      setConfirmMerge(false);
+                    }}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    variant={confirmMerge ? "destructive" : "default"}
+                    className="h-10"
+                    disabled={busy || !mergeTarget || txCount === null}
+                    onClick={() =>
+                      confirmMerge && mergeTarget
+                        ? run(async () => {
+                            await source.mergeCategory(existing.id, mergeTarget.id);
+                          })
+                        : setConfirmMerge(true)
+                    }
+                  >
+                    {confirmMerge ? "確定合併？再按一次" : "合併"}
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {txCount === null ? null : canDelete ? (
               <Button

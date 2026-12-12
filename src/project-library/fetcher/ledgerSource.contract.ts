@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { BackupFormatError } from "../dataTransfer/backupMigration";
 import backupV1 from "../dataTransfer/fixtures/ledgerBackup.v1.json";
-import { CategoryInUseError } from "../dataTransfer/categories";
+import { CategoryInUseError, CategoryRuleError } from "../dataTransfer/categories";
 import { LedgerIntegrityError } from "../dataTransfer/ledgerIntegrity";
 import type { Account, Category, LedgerBackup, Transaction } from "../interface/ledger";
 import type { LedgerSource } from "./LedgerSource";
@@ -134,6 +134,90 @@ export function runLedgerSourceContract(
         });
         await expect(source.deleteCategory("food")).rejects.toThrow(CategoryInUseError);
         expect(await source.listCategories()).toHaveLength(2);
+      });
+
+      describe("合併（C02）", () => {
+        beforeEach(async () => {
+          await source.importAll(mergeBackup());
+        });
+
+        const totals = async () => {
+          const txs = await source.listTransactions();
+          return { count: txs.length, sum: txs.reduce((s, t) => s + t.amount, 0) };
+        };
+        const byId = async (id: string) => (await source.listCategories()).find((c) => c.id === id);
+        const snapshot = async () => ({ ...(await source.exportAll()), exportedAt: 0 });
+
+        it("A 的交易全部移到 B，總筆數與總金額不變，A 封存", async () => {
+          const before = await totals();
+          const bBefore = await source.countCategoryTransactions("dining");
+          const aBefore = await source.countCategoryTransactions("traffic");
+          expect(aBefore).toBe(2);
+
+          const result = await source.mergeCategory("traffic", "dining");
+
+          expect(result).toEqual({ movedTransactions: 2, movedChildIds: [] });
+          expect(await totals()).toEqual(before);
+          expect(await source.countCategoryTransactions("traffic")).toBe(0);
+          expect(await source.countCategoryTransactions("dining")).toBe(bBefore + aBefore);
+          expect(await byId("traffic")).toMatchObject({ archived: true });
+          expect(await byId("dining")).toMatchObject({ archived: false });
+          // 金額、日期等其他欄位不動
+          const moved = (await source.listTransactions()).filter((t) => t.id.startsWith("tr"));
+          expect(moved.map((t) => [t.id, t.amount, t.categoryId])).toEqual([
+            ["tr2", 85, "dining"],
+            ["tr1", 30, "dining"],
+          ]);
+        });
+
+        it("可以合併到子分類，交易掛在該子分類", async () => {
+          const before = await totals();
+          await source.mergeCategory("traffic", "cafe");
+          expect(await totals()).toEqual(before);
+          expect(await source.countCategoryTransactions("cafe")).toBe(3);
+          expect(await source.countCategoryTransactions("dining")).toBe(1);
+        });
+
+        it("子分類可以合併回自己的主分類", async () => {
+          await source.mergeCategory("lunch", "food");
+          expect(await source.countCategoryTransactions("food")).toBe(2);
+          expect(await byId("lunch")).toMatchObject({ archived: true, parentId: "food" });
+        });
+
+        it("有子分類的主分類：子分類搬到 B 底下，子分類的交易不動", async () => {
+          const before = await totals();
+          const result = await source.mergeCategory("food", "dining");
+          expect(result).toEqual({ movedTransactions: 1, movedChildIds: ["lunch"] });
+          expect(await totals()).toEqual(before);
+          expect(await byId("lunch")).toMatchObject({ parentId: "dining", archived: false });
+          expect(await source.countCategoryTransactions("lunch")).toBe(1);
+          expect(await source.countCategoryTransactions("food")).toBe(0);
+          expect(await byId("food")).toMatchObject({ archived: true });
+        });
+
+        it("週期規則與預算引用 A 的改成 B，其他不動", async () => {
+          await source.mergeCategory("traffic", "dining");
+          const { budgets, recurring } = await source.exportAll();
+          expect(budgets.find((b) => b.id === "b-traffic")?.categoryIds).toEqual(["dining"]);
+          expect(budgets.find((b) => b.id === "b-both")?.categoryIds).toEqual(["dining", "food"]);
+          expect(budgets.find((b) => b.id === "b-food")?.categoryIds).toEqual(["food"]);
+          expect(recurring.find((r) => r.id === "r-bus")?.template.categoryId).toBe("dining");
+          expect(recurring.find((r) => r.id === "r-salary")?.template.categoryId).toBe("salary");
+        });
+
+        it.each([
+          ["traffic", "traffic"],
+          ["traffic", "salary"],
+          ["traffic", "old"],
+          ["traffic", "snack"],
+          ["food", "cafe"],
+          ["traffic", "missing"],
+          ["missing", "dining"],
+        ])("不合法的合併 %s → %s 被拒絕，資料完全不變", async (from, to) => {
+          const before = await snapshot();
+          await expect(source.mergeCategory(from, to)).rejects.toThrow(CategoryRuleError);
+          expect(await snapshot()).toEqual(before);
+        });
       });
     });
 
@@ -366,6 +450,68 @@ function tx(overrides: Partial<Transaction> = {}): Transaction {
     if (merged[key] === undefined) delete merged[key];
   }
   return merged;
+}
+
+/** 合併測試用：支出主分類 food（子分類 lunch）、dining（子分類 cafe、已封存的 snack）、traffic、已封存的 old */
+function mergeBackup(): LedgerBackup {
+  return {
+    ...emptyBackup(),
+    accounts: [account({ id: "cash" })],
+    categories: [
+      category({ id: "food", sortOrder: 0 }),
+      category({ id: "lunch", parentId: "food", sortOrder: 0 }),
+      category({ id: "dining", sortOrder: 1 }),
+      category({ id: "cafe", parentId: "dining", sortOrder: 0 }),
+      category({ id: "snack", parentId: "dining", sortOrder: 1, archived: true }),
+      category({ id: "traffic", sortOrder: 2 }),
+      category({ id: "old", sortOrder: 3, archived: true }),
+      category({ id: "salary", kind: "income", sortOrder: 0 }),
+    ],
+    transactions: [
+      tx({ id: "f1", categoryId: "food", amount: 120, date: "2026-12-01" }),
+      tx({ id: "l1", categoryId: "lunch", amount: 95, date: "2026-12-02" }),
+      tx({ id: "d1", categoryId: "dining", amount: 680, date: "2026-12-03" }),
+      tx({ id: "c1", categoryId: "cafe", amount: 150, date: "2026-12-04" }),
+      tx({ id: "tr1", categoryId: "traffic", amount: 30, date: "2026-12-05" }),
+      tx({ id: "tr2", categoryId: "traffic", amount: 85, date: "2026-12-06" }),
+      tx({ id: "s1", type: "income", categoryId: "salary", amount: 50000, date: "2026-12-07" }),
+      tx({
+        id: "x1",
+        type: "transfer",
+        toAccountId: "bank",
+        categoryId: undefined,
+        amount: 1000,
+        date: "2026-12-08",
+      }),
+    ],
+    budgets: [
+      { id: "b-traffic", name: "交通", period: "monthly", limit: 2000, categoryIds: ["traffic"] },
+      {
+        id: "b-both",
+        name: "外食與交通",
+        period: "monthly",
+        limit: 9000,
+        categoryIds: ["dining", "traffic", "food"],
+      },
+      { id: "b-food", name: "餐費", period: "monthly", limit: 8000, categoryIds: ["food"] },
+    ],
+    recurring: [
+      {
+        id: "r-bus",
+        frequency: "monthly",
+        interval: 1,
+        nextDate: "2027-01-01",
+        template: { type: "expense", amount: 1280, accountId: "cash", categoryId: "traffic" },
+      },
+      {
+        id: "r-salary",
+        frequency: "monthly",
+        interval: 1,
+        nextDate: "2027-01-05",
+        template: { type: "income", amount: 50000, accountId: "cash", categoryId: "salary" },
+      },
+    ],
+  };
 }
 
 function emptyBackup(): LedgerBackup {
