@@ -1,63 +1,74 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import dayjs from "dayjs";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, ReceiptText } from "lucide-react";
+import { Money } from "@/components/Money/Money";
 import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
 import { Button } from "@/libs/design-system/components/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/libs/design-system/components/card";
 import { appConfig } from "@/project-library/config/appConfig";
 import {
   useLedgerRevision,
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
 import { useLedgerUIStore } from "@/project-library/contexts/zustand/LedgerUIStoreContext";
-import { formatAmount } from "@/project-library/dataTransfer/money";
 import {
-  sumIncomeExpense,
-  type IncomeExpenseSummary,
-} from "@/project-library/dataTransfer/transactions";
+  buildMonthlyLedger,
+  formatMonthHeading,
+  monthRange,
+  type MonthlyLedger,
+} from "@/project-library/dataTransfer/dailyGroups";
+import type { Account, Category, ID } from "@/project-library/interface/ledger";
+import { DailyTransactionList } from "./DailyTransactionList";
+
+interface LoadedMonth {
+  month: string;
+  ledger: MonthlyLedger;
+  accountsById: Map<ID, Account>;
+  categoriesById: Map<ID, Category>;
+}
 
 /**
- * 明細列表（L01）之前的暫時首頁：月份切換 + 本月收支。
- * 只加總主幣別帳戶的交易，外幣換算等 T13。
+ * 首頁：每月明細（L01）。月份來自 LedgerUIStore（跨頁共用），
+ * 資料變更（useLedgerRevision）或切換月份時重新查詢當月交易。
+ * 加總只算主幣別帳戶的交易（沿用 T01 首頁做法），外幣交易照常列出但不計入，換算等 T13。
  */
 export function TransactionsHome() {
   const month = useLedgerUIStore((s) => s.month);
   const shiftMonth = useLedgerUIStore((s) => s.shiftMonth);
+  const setMonth = useLedgerUIStore((s) => s.setMonth);
   const openTransactionForm = useTransactionForm();
   const { source } = useLedgerSource();
   const revision = useLedgerRevision();
-  const [summary, setSummary] = useState<IncomeExpenseSummary & { count: number }>();
+  const [loaded, setLoaded] = useState<LoadedMonth>();
 
   useEffect(() => {
     let cancelled = false;
-    const start = dayjs(`${month}-01`);
     Promise.all([
       source.listAccounts(),
-      source.listTransactions({
-        from: start.format("YYYY-MM-DD"),
-        to: start.endOf("month").format("YYYY-MM-DD"),
-      }),
+      source.listCategories(),
+      source.listTransactions(monthRange(month)),
     ])
-      .then(([accounts, transactions]) => {
-        const mainCurrency = new Set(
-          accounts.filter((a) => a.currency === appConfig.defaultCurrency).map((a) => a.id),
-        );
-        const inMain = transactions.filter((tx) => mainCurrency.has(tx.accountId));
-        if (!cancelled) setSummary({ ...sumIncomeExpense(inMain), count: transactions.length });
+      .then(([accounts, categories, transactions]) => {
+        if (cancelled) return;
+        setLoaded({
+          month,
+          ledger: buildMonthlyLedger(transactions, accounts, appConfig.defaultCurrency),
+          accountsById: new Map(accounts.map((a) => [a.id, a])),
+          categoriesById: new Map(categories.map((c) => [c.id, c])),
+        });
       })
-      .catch((e: unknown) => console.error("讀取本月收支失敗", e));
+      .catch((e: unknown) => console.error("讀取本月明細失敗", e));
     return () => {
       cancelled = true;
     };
   }, [source, revision, month]);
+
+  // 切換月份時舊月份的資料不顯示，避免標題與內容對不上；IndexedDB 查詢很快，不另做載入動畫
+  const current = loaded?.month === month ? loaded : undefined;
+  const summary = current?.ledger.summary;
+  const currency = appConfig.defaultCurrency;
+  const thisMonth = dayjs().format("YYYY-MM");
 
   return (
     <div className="space-y-4 p-4">
@@ -65,33 +76,75 @@ export function TransactionsHome() {
         <Button variant="ghost" size="icon" aria-label="上個月" onClick={() => shiftMonth(-1)}>
           <ChevronLeft />
         </Button>
-        <span className="font-medium tabular-nums">{month}</span>
+        <div className="flex flex-col items-center">
+          <span className="font-medium tabular-nums" aria-live="polite">
+            {formatMonthHeading(month)}
+          </span>
+          {month !== thisMonth && (
+            <button
+              type="button"
+              className="text-xs text-primary underline-offset-2 hover:underline"
+              onClick={() => setMonth(thisMonth)}
+            >
+              回到本月
+            </button>
+          )}
+        </div>
         <Button variant="ghost" size="icon" aria-label="下個月" onClick={() => shiftMonth(1)}>
           <ChevronRight />
         </Button>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardDescription>本月支出</CardDescription>
-          <CardTitle className="text-3xl tabular-nums">
-            {formatAmount(summary?.expense ?? 0, appConfig.defaultCurrency)}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-1 text-sm text-muted-foreground">
-          <p className="tabular-nums">
-            收入 {formatAmount(summary?.income ?? 0, appConfig.defaultCurrency)}・結餘{" "}
-            {formatAmount(summary?.net ?? 0, appConfig.defaultCurrency)}
-          </p>
-          <p>
-            {summary?.count
-              ? `本月 ${summary.count} 筆交易（轉帳不計入收支）。明細列表即將加入。`
-              : "還沒有交易，按下方「＋」記第一筆。"}
-          </p>
-        </CardContent>
-      </Card>
+      <section
+        aria-label="本月收支"
+        className="grid grid-cols-3 gap-2 rounded-xl border bg-card p-3"
+      >
+        <SummaryItem label="收入">
+          <Money amount={summary?.income ?? 0} currency={currency} tone="income" />
+        </SummaryItem>
+        <SummaryItem label="支出">
+          <Money amount={summary?.expense ?? 0} currency={currency} tone="expense" />
+        </SummaryItem>
+        <SummaryItem label="結餘">
+          <Money amount={summary?.net ?? 0} currency={currency} tone="signed" />
+        </SummaryItem>
+        <p className="col-span-3 text-center text-xs text-muted-foreground">
+          轉帳不計入收支
+          {current?.ledger.excludedForeignCount
+            ? `・另有 ${current.ledger.excludedForeignCount} 筆外幣交易未計入`
+            : ""}
+        </p>
+      </section>
 
-      <Button className="w-full" size="lg" onClick={() => openTransactionForm()}>
+      {current &&
+        (current.ledger.count === 0 ? (
+          <EmptyMonth onAdd={() => openTransactionForm()} />
+        ) : (
+          <DailyTransactionList
+            groups={current.ledger.groups}
+            accountsById={current.accountsById}
+            categoriesById={current.categoriesById}
+          />
+        ))}
+    </div>
+  );
+}
+
+function SummaryItem({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 text-center">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="truncate text-base font-semibold">{children}</p>
+    </div>
+  );
+}
+
+function EmptyMonth({ onAdd }: { onAdd: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-4 py-10 text-center">
+      <ReceiptText className="size-8 text-muted-foreground" aria-hidden />
+      <p className="text-sm text-muted-foreground">這個月還沒有交易</p>
+      <Button onClick={onAdd}>
         <Plus /> 記一筆
       </Button>
     </div>
