@@ -104,7 +104,7 @@ describe("buildTransactionsCsv", () => {
     const { csv, header } = exportAndParse();
     expect(csv.startsWith(UTF8_BOM)).toBe(true);
     expect(csv.split("\r\n")[0]).toBe(
-      `${UTF8_BOM}日期,時間,類型,金額,幣別,帳戶,轉入帳戶,主分類,子分類,備註`,
+      `${UTF8_BOM}日期,時間,類型,金額,幣別,帳戶,轉入帳戶,主分類,子分類,備註,轉入金額,匯率,主幣別金額`,
     );
     expect(header).toEqual(TRANSACTION_CSV_COLUMNS.map((c) => c.header));
   });
@@ -160,6 +160,9 @@ describe("buildTransactionsCsv", () => {
         主分類: "飲食",
         子分類: "午餐",
         備註: "便當",
+        轉入金額: "",
+        匯率: "",
+        主幣別金額: "100",
       },
       {
         日期: "2026-12-02",
@@ -172,6 +175,9 @@ describe("buildTransactionsCsv", () => {
         主分類: "薪水",
         子分類: "",
         備註: "",
+        轉入金額: "",
+        匯率: "",
+        主幣別金額: "100",
       },
       {
         日期: "2026-12-03",
@@ -184,7 +190,31 @@ describe("buildTransactionsCsv", () => {
         主分類: "",
         子分類: "",
         備註: "",
+        轉入金額: "",
+        匯率: "",
+        主幣別金額: "",
       },
+    ]);
+  });
+
+  it("T13：外幣收支有匯率與主幣別金額；跨幣別轉帳有轉入金額；缺匯率留空", () => {
+    const { records } = exportAndParse([
+      tx({ id: "fx", accountId: "usd", amount: 1050, rate: "31.5", baseAmount: 331 }),
+      tx({ id: "old", accountId: "usd", amount: 999, date: "2026-12-02" }),
+      tx({
+        id: "tr",
+        type: "transfer",
+        accountId: "cash",
+        toAccountId: "usd",
+        amount: 3150,
+        toAmount: 10000,
+        date: "2026-12-03",
+      }),
+    ]);
+    expect(records.map((r) => [r["匯率"], r["主幣別金額"], r["轉入金額"]])).toEqual([
+      ["31.5", "331", ""],
+      ["", "", ""],
+      ["", "", "100.00"],
     ]);
   });
 

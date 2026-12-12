@@ -68,6 +68,8 @@ function draft(overrides: Partial<TransactionDraft> = {}): TransactionDraft {
     note: "",
     feeInput: "",
     feeCategoryId: "",
+    rateInput: "",
+    toAmountInput: "",
     ...overrides,
   };
 }
@@ -91,7 +93,7 @@ describe("transactionFromDraft：支出與收入", () => {
 
   it("USD 帳戶存分", () => {
     const { transaction } = transactionFromDraft(
-      draft({ accountId: "usd", amountInput: "19.99" }),
+      draft({ accountId: "usd", amountInput: "19.99", rateInput: "31.5" }),
       ctx(),
     );
     expect(transaction?.amount).toBe(1999);
@@ -159,8 +161,8 @@ describe("transactionFromDraft：支出與收入", () => {
       33,
     );
     expect(
-      transactionFromDraft(draft({ accountId: "usd", amountInput: "10/3" }), ctx()).transaction
-        ?.amount,
+      transactionFromDraft(draft({ accountId: "usd", amountInput: "10/3", rateInput: "30" }), ctx())
+        .transaction?.amount,
     ).toBe(333);
     expect(
       transactionFromDraft(draft({ amountInput: "120+35*2" }), ctx()).transaction?.amount,
@@ -227,10 +229,18 @@ describe("transactionFromDraft：轉帳", () => {
     );
   });
 
-  it("跨幣別轉帳先擋下（T13 才處理）", () => {
-    expect(
-      transactionFromDraft(transfer({ toAccountId: "usd" }), ctx()).errors?.toAccountId,
-    ).toMatch(/跨幣別/);
+  it("T13 跨幣別轉帳要輸入轉入金額，存成 toAmount（轉入帳戶幣別）", () => {
+    expect(transactionFromDraft(transfer({ toAccountId: "usd" }), ctx()).errors?.toAmount).toBe(
+      "請輸入轉入金額（USD）",
+    );
+    const { transaction } = transactionFromDraft(
+      transfer({ toAccountId: "usd", amountInput: "3150", toAmountInput: "100.5" }),
+      ctx(),
+    );
+    expect(transaction).toMatchObject({ amount: 3150, toAccountId: "usd", toAmount: 10050 });
+    // 轉帳不計入收支：不存匯率與主幣別金額
+    expect(transaction).not.toHaveProperty("rate");
+    expect(transaction).not.toHaveProperty("baseAmount");
   });
 });
 
@@ -518,7 +528,13 @@ describe("T03 轉帳手續費", () => {
   it("手續費依轉出帳戶幣別存最小單位，可以是算式並四捨五入", () => {
     const usd = [...accounts, account({ id: "usd2", currency: "USD" })];
     const result = transactionFromDraft(
-      transfer({ accountId: "usd", toAccountId: "usd2", amountInput: "100", feeInput: "10/3" }),
+      transfer({
+        accountId: "usd",
+        toAccountId: "usd2",
+        amountInput: "100",
+        feeInput: "10/3",
+        rateInput: "31.5",
+      }),
       { ...feeCtx(), accounts: usd },
     );
     expect(result.transaction?.amount).toBe(10000);

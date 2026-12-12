@@ -29,6 +29,13 @@ export interface Account {
    * 不查詢、不建索引，所以沒有升 Dexie 版本，舊備份沒有這欄仍合法。
    */
   group?: string;
+  /**
+   * T13 估值匯率：1 單位本帳戶幣別 = 多少主幣別（appConfig.defaultCurrency），十進位字串，例如 "31.5"。
+   * 只有外幣帳戶有意義，給淨資產與群組小計換算「目前餘額」用（dataTransfer/currency.ts 的 valuationRates）；
+   * 沒設就用該幣別最近一筆交易的匯率。不影響任何交易的換算（交易自己存 baseAmount）。
+   * 不查詢、不建索引，所以沒有升 Dexie 版本。
+   */
+  exchangeRate?: string;
   archived: boolean;
   sortOrder: number;
 }
@@ -71,6 +78,22 @@ export interface Transaction {
    * 手續費本身是一般的支出：計入支出、扣轉出帳戶餘額，不需要特別處理。
    */
   feeForTransferId?: ID;
+  /**
+   * T13：外幣帳戶的收支在記帳當下的匯率，1 單位帳戶幣別 = 多少主幣別，十進位字串（使用者輸入的值，
+   * 標準化後存），只給畫面顯示與「同幣別上一次的匯率」預設值用；加總一律讀 baseAmount。
+   */
+  rate?: string;
+  /**
+   * T13：換算成主幣別的金額（主幣別整數最小單位），存檔時由 amount × rate 四捨五入算出並固定下來，
+   * 之後改帳戶估值匯率或記了別的匯率都不會變（不回溯）。主幣別帳戶的交易與轉帳不存。
+   * T13 之前的外幣交易沒有這欄：報表排除並標示「缺匯率」（dataTransfer/currency.ts）。
+   */
+  baseAmount?: number;
+  /**
+   * T13：跨幣別轉帳的轉入金額（轉入帳戶幣別的整數最小單位）；amount 仍是轉出帳戶幣別。
+   * 同幣別轉帳不存，轉入帳戶增加 amount（balance.ts）。
+   */
+  toAmount?: number;
   createdAt: number;
   updatedAt: number;
 }

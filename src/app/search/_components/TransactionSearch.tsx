@@ -299,8 +299,8 @@ function ResultSummary({ result }: { result: LoadedResult | undefined }) {
       </div>
       <p className="pt-2 text-center text-xs text-muted-foreground">
         轉帳不計入收支
-        {result?.ledger.excludedForeignCount
-          ? `・另有 ${result.ledger.excludedForeignCount} 筆外幣交易未計入`
+        {result?.ledger.missingRateCount
+          ? `・${result.ledger.missingRateCount} 筆外幣交易缺匯率未計入（點該筆補填匯率）`
           : ""}
       </p>
     </section>

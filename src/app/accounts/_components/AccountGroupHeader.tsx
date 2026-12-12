@@ -8,7 +8,8 @@ import type { AccountsSubtotal } from "@/project-library/dataTransfer/netWorth";
 
 /**
  * 帳戶群組（A02）的標題列：點整列收合／展開，右側顯示小計；有兩組以上時可上移／下移整組。
- * 小計規則見 dataTransfer/netWorth.ts 的 accountsSubtotal：主幣別一個數字，外幣各列一行不換算。
+ * 小計規則見 dataTransfer/netWorth.ts 的 accountsSubtotal：主幣別一個數字（T13：有匯率的外幣已換算併入，
+ * 前面標「≈」），外幣仍各列一行自身幣別的金額；缺匯率的外幣只列自身幣別、標「未計入」。
  */
 export function AccountGroupHeader({
   name,
@@ -33,7 +34,7 @@ export function AccountGroupHeader({
   onMoveDown?: (() => void) | null;
   moving?: boolean;
 }) {
-  const { primary, foreign } = subtotal;
+  const { primary, foreign, includesConverted } = subtotal;
   const showMove = onMoveUp !== undefined || onMoveDown !== undefined;
   return (
     <div className="flex items-center gap-1 bg-muted/60 pr-2">
@@ -57,22 +58,23 @@ export function AccountGroupHeader({
         </span>
         <span className="flex shrink-0 flex-col items-end">
           {primary && (
-            <Money
-              amount={primary.total}
-              currency={primary.currency}
-              tone="signed"
-              className="text-sm font-semibold"
-            />
+            <span className="text-sm font-semibold">
+              {includesConverted && (
+                <span className="font-normal text-muted-foreground" aria-label="約">
+                  ≈{" "}
+                </span>
+              )}
+              <Money amount={primary.total} currency={primary.currency} tone="signed" />
+            </span>
           )}
           {foreign.map((t) => (
-            // 幣號已含在格式裡（例如 US$），外幣未換算、不併入上方主幣別小計
-            <Money
-              key={t.currency}
-              amount={t.total}
-              currency={t.currency}
-              tone="signed"
-              className="text-xs"
-            />
+            // 幣號已含在格式裡（例如 US$）；有匯率的已換算併入上方主幣別小計
+            <span key={t.currency} className="text-xs">
+              <Money amount={t.total} currency={t.currency} tone="signed" />
+              {t.convertedTotal === undefined && (
+                <span className="text-muted-foreground">（缺匯率・未計入）</span>
+              )}
+            </span>
           ))}
           {!primary && foreign.length === 0 && (
             <Money amount={0} className="text-sm font-semibold" />

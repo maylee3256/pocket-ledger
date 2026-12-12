@@ -1,4 +1,5 @@
 import dayjs from "dayjs";
+import { baseAmountOf } from "./currency";
 import type {
   Account,
   Category,
@@ -25,7 +26,7 @@ export const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
 export interface TransactionCsvContext {
   accounts: ReadonlyMap<ID, Account>;
   categories: ReadonlyMap<ID, Category>;
-  /** 帳戶不存在時（例如舊備份）用的幣別 */
+  /** 帳戶不存在時（例如舊備份）用的幣別；也是 T13「主幣別金額」欄的主幣別 */
   defaultCurrency: CurrencyCode;
 }
 
@@ -72,6 +73,23 @@ export const TRANSACTION_CSV_COLUMNS: readonly TransactionCsvColumn[] = [
   { header: "主分類", value: (tx, ctx) => categoryNames(tx, ctx)[0] },
   { header: "子分類", value: (tx, ctx) => categoryNames(tx, ctx)[1] },
   { header: "備註", value: (tx) => tx.note ?? "" },
+  // T13：跨幣別轉帳的轉入金額（轉入帳戶幣別）；同幣別轉帳留空
+  {
+    header: "轉入金額",
+    value: (tx, ctx) => {
+      const to = tx.toAccountId ? ctx.accounts.get(tx.toAccountId) : undefined;
+      return tx.toAmount !== undefined && to ? formatMinorAmount(tx.toAmount, to.currency) : "";
+    },
+  },
+  // T13：外幣收支記帳時的匯率（1 單位帳戶幣別 = ? 主幣別）與換算後的主幣別金額；缺匯率留空
+  { header: "匯率", value: (tx) => tx.rate ?? "" },
+  {
+    header: "主幣別金額",
+    value: (tx, ctx) => {
+      const base = baseAmountOf(tx, ctx.accounts.get(tx.accountId), ctx.defaultCurrency);
+      return base === null ? "" : formatMinorAmount(base, ctx.defaultCurrency);
+    },
+  },
 ];
 
 /**

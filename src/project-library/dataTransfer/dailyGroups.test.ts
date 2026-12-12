@@ -160,10 +160,44 @@ describe("buildMonthlyLedger", () => {
     );
     expect(fromGroups).toEqual({ income: 50000, expense: 380 });
     expect(ledger.count).toBe(4);
-    expect(ledger.excludedForeignCount).toBe(0);
+    expect(ledger.missingRateCount).toBe(0);
   });
 
-  it("非主幣別帳戶的交易照常列出，但不計入小計與月總計", () => {
+  it("T13：外幣收支用交易上存的 baseAmount 換算成主幣別計入；外幣轉帳不計入", () => {
+    const txs = [
+      tx({
+        type: "expense",
+        amount: 1050,
+        accountId: "usd",
+        rate: "31.5",
+        baseAmount: 331,
+        date: "2026-12-05",
+      }),
+      tx({
+        type: "income",
+        amount: 10000,
+        accountId: "usd",
+        rate: "32",
+        baseAmount: 3200,
+        date: "2026-12-05",
+      }),
+      tx({ type: "expense", amount: 100, date: "2026-12-05" }),
+      tx({
+        type: "transfer",
+        amount: 500,
+        accountId: "usd",
+        toAccountId: "cash",
+        toAmount: 160,
+        date: "2026-12-05",
+      }),
+    ];
+    const ledger = buildMonthlyLedger(txs, accounts, "TWD");
+    expect(ledger.groups[0].subtotal).toEqual({ income: 3200, expense: 431, net: 2769 });
+    expect(ledger.summary).toEqual({ income: 3200, expense: 431, net: 2769 });
+    expect(ledger.missingRateCount).toBe(0);
+  });
+
+  it("缺匯率的舊外幣交易與帳戶找不到的交易照常列出，但不計入小計與月總計", () => {
     const txs = [
       tx({ type: "expense", amount: 1500, accountId: "usd", date: "2026-12-05" }),
       tx({ type: "expense", amount: 100, date: "2026-12-05" }),
@@ -173,7 +207,7 @@ describe("buildMonthlyLedger", () => {
     expect(ledger.groups[0].transactions).toHaveLength(2);
     expect(ledger.groups[0].subtotal.expense).toBe(100);
     expect(ledger.summary.expense).toBe(100);
-    expect(ledger.excludedForeignCount).toBe(2);
+    expect(ledger.missingRateCount).toBe(2);
   });
 
   it("沒有交易時總計為 0", () => {
@@ -182,8 +216,53 @@ describe("buildMonthlyLedger", () => {
       groups: [],
       summary: { income: 0, expense: 0, net: 0 },
       count: 0,
-      excludedForeignCount: 0,
+      missingRateCount: 0,
     });
+  });
+});
+
+describe("describeTransaction：T13 換算金額", () => {
+  const accountsById = new Map(
+    [account("cash"), account("usd", "USD"), account("jpy", "JPY")].map((a) => [a.id, a]),
+  );
+  const none = new Map<string, Category>();
+
+  it("外幣收支附上換算的主幣別；缺匯率標示；主幣別沒有", () => {
+    const fx = tx({
+      type: "expense",
+      amount: 1050,
+      accountId: "usd",
+      baseAmount: 331,
+      date: "2026-12-01",
+    });
+    expect(describeTransaction(fx, accountsById, none, "TWD").secondary).toEqual({
+      amount: 331,
+      currency: "TWD",
+      approx: true,
+    });
+    const legacy = tx({ type: "expense", amount: 1000, accountId: "jpy", date: "2026-12-01" });
+    expect(describeTransaction(legacy, accountsById, none, "TWD").missingRate).toBe(true);
+    const local = tx({ type: "expense", amount: 100, date: "2026-12-01" });
+    const d = describeTransaction(local, accountsById, none, "TWD");
+    expect(d.secondary).toBeUndefined();
+    expect(d.missingRate).toBe(false);
+  });
+
+  it("跨幣別轉帳附上轉入金額；同幣別轉帳沒有", () => {
+    const cross = tx({
+      type: "transfer",
+      amount: 3150,
+      toAccountId: "usd",
+      toAmount: 10000,
+      date: "2026-12-01",
+    });
+    expect(describeTransaction(cross, accountsById, none, "TWD").secondary).toEqual({
+      amount: 10000,
+      currency: "USD",
+      approx: false,
+    });
+    const same = tx({ type: "transfer", amount: 5, toAccountId: "cash", date: "2026-12-01" });
+    expect(describeTransaction(same, accountsById, none, "TWD").secondary).toBeUndefined();
   });
 });
 

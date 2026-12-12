@@ -7,6 +7,7 @@ import type {
   Account,
   Category,
   CategoryKind,
+  CurrencyCode,
   ID,
   ISODate,
   TimeOfDay,
@@ -15,6 +16,7 @@ import type {
 } from "../interface/ledger";
 import { selectableAccounts } from "./accounts";
 import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./amountInput";
+import { convertAmount, normalizeRateInput, RATE_INPUT_HINT } from "./currency";
 import { buildCategoryTree, isCategoryArchived, type CategoryNode } from "./categories";
 import { DEFAULT_FEE_CATEGORY_ID } from "./defaultLedgerData";
 import { isValidTimeOfDay } from "./ledgerIntegrity";
@@ -54,6 +56,13 @@ export interface TransactionDraft {
   feeInput: string;
   /** 手續費支出的分類；空字串代表用 defaultFeeCategoryId 找到的預設分類 */
   feeCategoryId: ID | "";
+  /**
+   * T13：外幣帳戶的匯率輸入（1 單位帳戶幣別 = ? 主幣別）。外幣收支、外幣轉帳的手續費才用；
+   * 主幣別帳戶時忽略。
+   */
+  rateInput: string;
+  /** T13：跨幣別轉帳的轉入金額（轉入帳戶幣別的鍵盤字串）；同幣別轉帳時忽略 */
+  toAmountInput: string;
 }
 
 export type TransactionDraftErrors = Partial<
@@ -66,7 +75,9 @@ export type TransactionDraftErrors = Partial<
     | "time"
     | "note"
     | "fee"
-    | "feeCategoryId",
+    | "feeCategoryId"
+    | "rate"
+    | "toAmount",
     string
   >
 >;
@@ -139,12 +150,17 @@ export function newTransactionDraft(
     today?: ISODate;
     time?: TimeOfDay | "";
     preferredAccountId?: ID;
+    /** T13：外幣帳戶的預設匯率（例如 currency.ts 的 defaultRateFor）；主幣別帳戶不會呼叫 */
+    rateFor?: (currency: CurrencyCode) => string;
+    /** 主幣別；沒給視為 DEFAULT_PRIMARY_CURRENCY */
+    primaryCurrency?: CurrencyCode;
   } = {},
 ): TransactionDraft {
   const now = options.now ?? new Date();
   const selectable = selectableAccounts(accounts);
-  const accountId =
-    selectable.find((a) => a.id === options.preferredAccountId)?.id ?? selectable[0]?.id ?? "";
+  const account = selectable.find((a) => a.id === options.preferredAccountId) ?? selectable[0];
+  const accountId = account?.id ?? "";
+  const primary = options.primaryCurrency ?? DEFAULT_PRIMARY_CURRENCY;
   return {
     type: options.type ?? "expense",
     amountInput: "",
@@ -156,6 +172,9 @@ export function newTransactionDraft(
     note: "",
     feeInput: "",
     feeCategoryId: "",
+    rateInput:
+      account && account.currency !== primary ? (options.rateFor?.(account.currency) ?? "") : "",
+    toAmountInput: "",
   };
 }
 
@@ -170,6 +189,7 @@ export function draftFromTransaction(
 ): TransactionDraft {
   const currency = accounts.find((a) => a.id === tx.accountId)?.currency;
   const toInput = (amount: number) => (currency ? amountToInput(amount, currency) : String(amount));
+  const toCurrency = accounts.find((a) => a.id === tx.toAccountId)?.currency;
   return {
     type: tx.type,
     amountInput: toInput(tx.amount),
@@ -182,6 +202,10 @@ export function draftFromTransaction(
     note: tx.note ?? "",
     feeInput: fee ? toInput(fee.amount) : "",
     feeCategoryId: fee?.categoryId ?? "",
+    // 收支用自己的匯率；轉帳本身不存匯率，手續費（外幣轉出帳戶）才有
+    rateInput: tx.rate ?? fee?.rate ?? "",
+    toAmountInput:
+      tx.toAmount !== undefined && toCurrency ? amountToInput(tx.toAmount, toCurrency) : "",
   };
 }
 
@@ -255,7 +279,15 @@ export interface TransactionFromDraftContext {
   existingFee?: Transaction;
   /** updatedAt；測試可固定 */
   now?: number;
+  /** T13 主幣別（appConfig.defaultCurrency）；沒給視為 DEFAULT_PRIMARY_CURRENCY */
+  primaryCurrency?: CurrencyCode;
 }
+
+/**
+ * 呼叫端沒給主幣別時的預設值，跟 appConfig.defaultCurrency 相同。
+ * dataTransfer 是純函式、不讀設定檔，畫面一律明確傳 appConfig.defaultCurrency。
+ */
+export const DEFAULT_PRIMARY_CURRENCY: CurrencyCode = "TWD";
 
 export type TransactionFromDraftResult =
   | {
@@ -279,12 +311,18 @@ export type TransactionFromDraftResult =
  * - 金額可以是算式（T02），依 evaluateAmountInput 算出並捨入到最小單位；
  *   結果必須是正的安全整數，運算元的小數位數不能超過該幣別，除以 0 也是錯誤。
  * - 帳戶、分類必須存在且可選（未封存）；編輯時原本的值例外。
- * - 收支必須有同 kind 的分類；轉帳的轉出與轉入不可相同，且（T13 之前）必須同幣別。
+ * - 收支必須有同 kind 的分類；轉帳的轉出與轉入不可相同。
+ * - T13 外幣收支：必須有匯率（rateInput，1 單位帳戶幣別 = ? 主幣別），存成 rate（標準化字串），
+ *   並把 amount × rate 四捨五入成主幣別整數存進 baseAmount（currency.ts 的 convertAmount）；之後不再重算。
+ *   主幣別帳戶不存 rate／baseAmount（改帳戶時會清掉舊值）。
+ * - T13 跨幣別轉帳：amount 是轉出帳戶幣別，另外必須輸入轉入金額（toAmountInput，轉入帳戶幣別，
+ *   規則同金額），存成 toAmount；同幣別轉帳不存 toAmount。轉帳本身不計入收支，不存 rate／baseAmount。
  * - 時間（T05）可留空；有填必須是 HH:mm。空白時不存 time 欄位（比照備註），修改時清空就刪掉。
  * - 轉帳手續費（T03）：有填就另外產生一筆轉出帳戶的支出（fee），金額規則同上、幣別同轉出帳戶；
  *   日期、時間同轉帳，feeForTransferId 指向轉帳。新增時 id 是「轉帳 id + "-fee"」，
  *   所以連按兩次確認也只會寫同一筆。分類用 resolveFeeCategoryId，必須是可選的支出分類。
- *   轉帳本身的 amount 不含手續費：轉出帳戶共減少 amount + fee，轉入帳戶增加 amount。
+ *   轉帳本身的 amount 不含手續費：轉出帳戶共減少 amount + fee，轉入帳戶增加 amount（跨幣別為 toAmount）。
+ *   轉出帳戶是外幣時手續費也是外幣支出，一樣要匯率，存 rate／baseAmount。
  */
 export function transactionFromDraft(
   draft: TransactionDraft,
@@ -309,8 +347,20 @@ export function transactionFromDraft(
     if (!toAccount) errors.toAccountId = "請選擇轉入帳戶";
     else if (account && toAccount.id === account.id) {
       errors.toAccountId = "轉出與轉入帳戶不可相同";
-    } else if (account && toAccount.currency !== account.currency) {
-      errors.toAccountId = `跨幣別轉帳（${account.currency} → ${toAccount.currency}）尚未支援`;
+    }
+  }
+  const primaryCurrency = ctx.primaryCurrency ?? DEFAULT_PRIMARY_CURRENCY;
+  const crossCurrency = !!account && !!toAccount && toAccount.currency !== account.currency;
+
+  let toAmount: number | null = null;
+  if (crossCurrency && toAccount) {
+    const result = evaluateAmountInput(draft.toAmountInput, toAccount.currency);
+    if (result.error) {
+      errors.toAmount = /^0*\.?0*$/.test(draft.toAmountInput)
+        ? `請輸入轉入金額（${toAccount.currency}）`
+        : `轉入金額：${amountEvaluationMessage(result.error, toAccount.currency)}`;
+    } else {
+      toAmount = result.amount;
     }
   }
 
@@ -367,9 +417,25 @@ export function transactionFromDraft(
     }
   }
 
+  // 外幣帳戶的收支或手續費支出需要匯率
+  const foreignAccount = !!account && account.currency !== primaryCurrency;
+  const needsRate = foreignAccount && (!isTransfer || feeAmount !== null || !!errors.fee);
+  let rate: string | null = null;
+  if (needsRate) {
+    rate = normalizeRateInput(draft.rateInput);
+    if (rate === null) {
+      errors.rate =
+        draft.rateInput.trim() === ""
+          ? `請輸入匯率（1 ${account!.currency} = ? ${primaryCurrency}）`
+          : RATE_INPUT_HINT;
+    }
+  }
+
   if (Object.keys(errors).length > 0 || !account || amount === null) {
     return { errors };
   }
+  /** 外幣金額換算成主幣別；needsRate 時 rate 一定有值 */
+  const toBase = (value: number) => convertAmount(value, account.currency, rate!, primaryCurrency)!;
 
   const transaction: Transaction = {
     ...base,
@@ -385,7 +451,15 @@ export function transactionFromDraft(
   delete transaction.categoryId;
   delete transaction.note;
   delete transaction.time;
+  delete transaction.rate;
+  delete transaction.baseAmount;
+  delete transaction.toAmount;
   if (isTransfer && toAccount) transaction.toAccountId = toAccount.id;
+  if (isTransfer && crossCurrency && toAmount !== null) transaction.toAmount = toAmount;
+  if (!isTransfer && rate !== null) {
+    transaction.rate = rate;
+    transaction.baseAmount = toBase(amount);
+  }
   if (kind) transaction.categoryId = draft.categoryId;
   if (draft.time) transaction.time = draft.time;
   if (note) transaction.note = note;
@@ -410,6 +484,13 @@ export function transactionFromDraft(
     };
     delete fee.toAccountId;
     delete fee.time;
+    delete fee.toAmount;
+    delete fee.rate;
+    delete fee.baseAmount;
+    if (rate !== null) {
+      fee.rate = rate;
+      fee.baseAmount = toBase(feeAmount);
+    }
     if (transaction.time) fee.time = transaction.time;
   }
   const deleteIds = existingFee && !fee ? [existingFee.id] : [];
@@ -426,7 +507,7 @@ export interface IncomeExpenseSummary {
 /**
  * 收支加總（L01 本月收支、R01 月總覽用）。轉帳只是錢在自己帳戶之間移動，不計入收入或支出。
  * 金額是整數最小單位，只做整數加減。注意：不同幣別的金額直接相加沒有意義，
- * 呼叫端要先篩成同一幣別（T13 之後改成換算主幣別）。
+ * 這裡只給同一幣別的交易用；多幣別要換算成主幣別請用 currency.ts 的 sumIncomeExpenseInBase。
  */
 export function sumIncomeExpense(transactions: readonly Transaction[]): IncomeExpenseSummary {
   let income = 0;

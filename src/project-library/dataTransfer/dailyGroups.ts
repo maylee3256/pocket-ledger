@@ -11,6 +11,8 @@ import type {
   ISODate,
   Transaction,
 } from "../interface/ledger";
+import { transferInAmount } from "./balance";
+import { sumIncomeExpenseInBase } from "./currency";
 import { sumIncomeExpense, type IncomeExpenseSummary } from "./transactions";
 
 /** YYYY-MM */
@@ -63,10 +65,12 @@ export interface DailyGroup {
  * 依日期分組。輸入須已依日期遞減排序（listTransactions 的結果），
  * 這裡只做一次線性掃描，不重新排序，幾百筆也不會卡。
  * 若輸入不是排序好的，同一天會被分成兩組；為了穩定，遇到看過的日期仍併入原本那組。
+ * summarize 決定小計怎麼加（預設直接加 amount，只適用同一幣別；多幣別用 buildMonthlyLedger 的換算版）。
  */
 export function groupTransactionsByDay(
   transactions: readonly Transaction[],
   countsTowardTotals: (tx: Transaction) => boolean = () => true,
+  summarize: (txs: readonly Transaction[]) => IncomeExpenseSummary = sumIncomeExpense,
 ): DailyGroup[] {
   const groups: DailyGroup[] = [];
   const byDate = new Map<ISODate, { group: DailyGroup; counted: Transaction[] }>();
@@ -83,39 +87,42 @@ export function groupTransactionsByDay(
     entry.group.transactions.push(tx);
     if (countsTowardTotals(tx)) entry.counted.push(tx);
   }
-  for (const { group, counted } of byDate.values()) group.subtotal = sumIncomeExpense(counted);
+  for (const { group, counted } of byDate.values()) group.subtotal = summarize(counted);
   return groups;
 }
 
 export interface MonthlyLedger {
   groups: DailyGroup[];
-  /** 本月收入、支出、結餘（只含主幣別帳戶；轉帳不計入） */
+  /** 本月收入、支出、結餘，換算成主幣別（T13）；轉帳不計入 */
   summary: IncomeExpenseSummary;
   /** 本月全部交易筆數（含轉帳、外幣） */
   count: number;
-  /** 非主幣別帳戶的交易筆數：列表照常顯示，但不加進小計與月總計（T13 之前不換算） */
-  excludedForeignCount: number;
+  /**
+   * 外幣收支但缺匯率（T13 之前記的、沒有 baseAmount）或帳戶找不到而沒計入的筆數：
+   * 列表照常顯示，但不加進小計與月總計，畫面提示「N 筆缺匯率未計入」
+   */
+  missingRateCount: number;
 }
 
 /**
- * 本月明細：分組 + 小計 + 月總計。
- * 幣別規則沿用 T01 首頁：只有轉出帳戶是主幣別的交易計入加總，不同幣別直接相加沒有意義；
- * 帳戶找不到（例如舊備份）時也不計入，避免用錯幣別。T13 之後改成換算主幣別。
+ * 本月明細：分組 + 小計 + 月總計，全部換算成主幣別（currency.ts 的 sumIncomeExpenseInBase）：
+ * 主幣別帳戶用 amount，外幣帳戶用交易上存的 baseAmount；缺匯率或帳戶找不到的不計入，避免用錯幣別。
  */
 export function buildMonthlyLedger(
   transactions: readonly Transaction[],
   accounts: readonly Account[],
   mainCurrency: CurrencyCode,
 ): MonthlyLedger {
-  const mainIds = new Set(accounts.filter((a) => a.currency === mainCurrency).map((a) => a.id));
-  const counts = (tx: Transaction) => mainIds.has(tx.accountId);
-  const groups = groupTransactionsByDay(transactions, counts);
-  const counted = transactions.filter(counts);
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const summarize = (txs: readonly Transaction[]) =>
+    sumIncomeExpenseInBase(txs, byId, mainCurrency).summary;
+  const groups = groupTransactionsByDay(transactions, undefined, summarize);
+  const total = sumIncomeExpenseInBase(transactions, byId, mainCurrency);
   return {
     groups,
-    summary: sumIncomeExpense(counted),
+    summary: total.summary,
     count: transactions.length,
-    excludedForeignCount: transactions.length - counted.length,
+    missingRateCount: total.missingRateCount,
   };
 }
 
@@ -130,6 +137,13 @@ export interface TransactionDisplay {
   accountLabel: string;
   /** 金額的幣別（轉出帳戶） */
   currency?: CurrencyCode;
+  /**
+   * T13 列表上金額下方的小字：外幣收支是換算後的主幣別金額（approx）；跨幣別轉帳是轉入金額。
+   * 主幣別交易、同幣別轉帳、缺匯率的舊外幣交易沒有。
+   */
+  secondary?: { amount: number; currency: CurrencyCode; approx: boolean };
+  /** T13：外幣收支缺匯率（T13 之前的舊資料），不計入加總；列表標示讓使用者知道要補 */
+  missingRate?: boolean;
 }
 
 const UNKNOWN_ACCOUNT = "（帳戶已刪除）";
@@ -144,6 +158,8 @@ export function describeTransaction(
   tx: Transaction,
   accountsById: ReadonlyMap<ID, Account>,
   categoriesById: ReadonlyMap<ID, Category>,
+  /** 主幣別；給了才會算外幣收支的 secondary（換算金額） */
+  primaryCurrency?: CurrencyCode,
 ): TransactionDisplay {
   const account = accountsById.get(tx.accountId);
   const accountName = account?.name ?? UNKNOWN_ACCOUNT;
@@ -155,16 +171,26 @@ export function describeTransaction(
       icon: undefined,
       accountLabel: `${accountName} → ${to?.name ?? UNKNOWN_ACCOUNT}`,
       currency: account?.currency,
+      secondary:
+        to && tx.toAmount !== undefined && to.currency !== account?.currency
+          ? { amount: transferInAmount(tx), currency: to.currency, approx: false }
+          : undefined,
     };
   }
   const category = tx.categoryId ? categoriesById.get(tx.categoryId) : undefined;
   const parent = category?.parentId ? categoriesById.get(category.parentId) : undefined;
   const title = category?.name ?? UNKNOWN_CATEGORY;
+  const isForeign = !!account && !!primaryCurrency && account.currency !== primaryCurrency;
   return {
     title,
     fullTitle: parent ? `${parent.name} › ${title}` : title,
     icon: category?.icon ?? parent?.icon,
     accountLabel: accountName,
     currency: account?.currency,
+    secondary:
+      isForeign && primaryCurrency && tx.baseAmount !== undefined
+        ? { amount: tx.baseAmount, currency: primaryCurrency, approx: true }
+        : undefined,
+    missingRate: isForeign && tx.baseAmount === undefined,
   };
 }

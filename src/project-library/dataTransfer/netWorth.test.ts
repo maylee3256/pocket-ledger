@@ -139,6 +139,7 @@ describe("accountsSubtotal（A02 群組小計）", () => {
     const balances = accountBalances(accounts, [expense("t1", "card", 8000)]);
     expect(accountsSubtotal(accounts, balances, "TWD")).toEqual({
       primary: { currency: "TWD", total: 43000 },
+      includesConverted: false,
       foreign: [],
     });
   });
@@ -152,6 +153,7 @@ describe("accountsSubtotal（A02 群組小計）", () => {
     ];
     expect(accountsSubtotal(accounts, accountBalances(accounts, []), "TWD")).toEqual({
       primary: { currency: "TWD", total: 1000 },
+      includesConverted: false,
       foreign: [
         { currency: "JPY", total: 5000 },
         { currency: "USD", total: 9050 },
@@ -163,9 +165,14 @@ describe("accountsSubtotal（A02 群組小計）", () => {
     const accounts = [account("usd", "bank", 100, { currency: "USD" })];
     expect(accountsSubtotal(accounts, new Map(), "TWD")).toEqual({
       primary: null,
+      includesConverted: false,
       foreign: [{ currency: "USD", total: 100 }],
     });
-    expect(accountsSubtotal([], new Map(), "TWD")).toEqual({ primary: null, foreign: [] });
+    expect(accountsSubtotal([], new Map(), "TWD")).toEqual({
+      primary: null,
+      includesConverted: false,
+      foreign: [],
+    });
   });
 
   it("找不到餘額時用初始餘額", () => {

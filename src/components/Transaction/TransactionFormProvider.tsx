@@ -18,10 +18,14 @@ import {
   useLedgerRevision,
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
+import { appConfig } from "@/project-library/config/appConfig";
+import { defaultRateFor, latestRates } from "@/project-library/dataTransfer/currency";
+import type { LedgerSource } from "@/project-library/fetcher/LedgerSource";
 import { findTransferFee, transactionTypeLabel } from "@/project-library/dataTransfer/transactions";
 import type {
   Account,
   Category,
+  CurrencyCode,
   ID,
   Transaction,
   TransactionType,
@@ -51,6 +55,25 @@ interface FormState {
 interface LedgerLists {
   accounts: Account[];
   categories: Category[];
+  /** T13 外幣 → 記帳表單的預設匯率（同幣別上一次用的值） */
+  rateDefaults: Map<CurrencyCode, string>;
+}
+
+/**
+ * 預設匯率從最近一筆交易取（不另存 localStorage）：換手機、還原備份後一樣記得，
+ * 刪掉那筆交易就回到更早的一筆。沒有外幣帳戶時不讀交易，只用主幣別的人不多花查詢。
+ */
+async function loadRateDefaults(
+  source: LedgerSource,
+  accounts: readonly Account[],
+): Promise<Map<CurrencyCode, string>> {
+  const primary = appConfig.defaultCurrency;
+  const foreign = [...new Set(accounts.map((a) => a.currency))].filter((c) => c !== primary);
+  if (foreign.length === 0) return new Map();
+  const latest = latestRates(await source.listTransactions(), accounts, primary);
+  return new Map(
+    foreign.map((c) => [c, defaultRateFor(c, latest, accounts)] as const).filter(([, r]) => r),
+  );
 }
 
 /**
@@ -75,8 +98,9 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     Promise.all([source.listAccounts(), source.listCategories()])
-      .then(([accounts, categories]) => {
-        if (!cancelled) setLists({ accounts, categories });
+      .then(async ([accounts, categories]) => {
+        const rateDefaults = await loadRateDefaults(source, accounts);
+        if (!cancelled) setLists({ accounts, categories, rateDefaults });
       })
       .catch((e: unknown) => console.error("讀取帳戶與分類失敗", e));
     return () => {
@@ -172,6 +196,7 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
             feeTransaction={form.fee}
             initialType={form.options.type}
             preferredAccountId={lastAccountId}
+            rateDefaults={lists.rateDefaults}
             onSubmit={handleSubmit}
           />
         ) : (

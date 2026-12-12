@@ -34,6 +34,10 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  * - Transaction.time（T05）：不查詢、不建索引；舊交易與舊備份沒有 time 仍合法（排序規則有處理）。
  * - Transaction.feeForTransferId（T03）：只在修改／刪除轉帳時掃描找手續費，不建索引；舊資料沒有手續費。
  * - Account.group（A02）：帳戶頁在記憶體裡分組，不建索引；舊帳戶與舊備份沒有 group 即「未分組」。
+ * - Transaction.rate／baseAmount／toAmount、Account.exchangeRate（T13）：都不查詢、不建索引，不升 Dexie。
+ *   備份格式也不升：舊備份沒有這些欄位仍合法——主幣別交易本來就不需要；T13 之前的外幣收支沒有
+ *   baseAmount，報表排除並標示「缺匯率」，不猜匯率補值（補了反而是假資料）；T13 之前不允許跨幣別轉帳，
+ *   所以不會有缺 toAmount 的跨幣別轉帳。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

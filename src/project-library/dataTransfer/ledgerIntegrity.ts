@@ -1,3 +1,4 @@
+import { normalizeRateInput } from "./currency";
 import type {
   Account,
   Budget,
@@ -29,18 +30,40 @@ export function isValidTimeOfDay(value: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
-/** 交易金額：正整數，方向由 type 決定；有 time（T05）時必須是 HH:mm，同日排序才會正確 */
-export function assertValidTransaction(tx: Pick<Transaction, "id" | "amount" | "time">): void {
+function assertValidRate(rate: string | undefined, label: string): void {
+  if (rate !== undefined && (typeof rate !== "string" || normalizeRateInput(rate) === null)) {
+    throw new LedgerIntegrityError(`${label} 必須是大於 0 的十進位數字字串，收到 ${String(rate)}`);
+  }
+}
+
+/**
+ * 交易金額：正整數，方向由 type 決定；有 time（T05）時必須是 HH:mm，同日排序才會正確。
+ * T13：baseAmount 是主幣別整數（極小的外幣金額可能換算成 0，所以允許 0）；toAmount 是正整數；rate 是匯率字串。
+ */
+export function assertValidTransaction(
+  tx: Pick<Transaction, "id" | "amount" | "time"> &
+    Partial<Pick<Transaction, "rate" | "baseAmount" | "toAmount">>,
+): void {
   assertSafeInteger(tx.amount, `交易 ${tx.id} 的金額`);
   if (tx.amount <= 0) throw new LedgerIntegrityError(`交易 ${tx.id} 的金額必須大於 0`);
   if (tx.time !== undefined && !isValidTimeOfDay(tx.time)) {
     throw new LedgerIntegrityError(`交易 ${tx.id} 的時間必須是 HH:mm，收到 ${tx.time}`);
   }
+  if (tx.baseAmount !== undefined) {
+    assertSafeInteger(tx.baseAmount, `交易 ${tx.id} 的主幣別金額`);
+    if (tx.baseAmount < 0) throw new LedgerIntegrityError(`交易 ${tx.id} 的主幣別金額不可為負`);
+  }
+  if (tx.toAmount !== undefined) {
+    assertSafeInteger(tx.toAmount, `交易 ${tx.id} 的轉入金額`);
+    if (tx.toAmount <= 0) throw new LedgerIntegrityError(`交易 ${tx.id} 的轉入金額必須大於 0`);
+  }
+  assertValidRate(tx.rate, `交易 ${tx.id} 的匯率`);
 }
 
 /** 初始餘額可為負（例如信用卡帶著欠款開始記） */
 export function assertValidAccount(account: Account): void {
   assertSafeInteger(account.initialBalance, `帳戶 ${account.id} 的初始餘額`);
+  assertValidRate(account.exchangeRate, `帳戶 ${account.id} 的估值匯率`);
 }
 
 function assertValidBudget(budget: Budget): void {

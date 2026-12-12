@@ -13,7 +13,12 @@ export interface BalanceOptions {
 /**
  * 單筆交易對某帳戶餘額的影響。
  * 轉帳兩邊各記一筆：轉出帳戶減、轉入帳戶加；同一帳戶自轉兩者抵銷為 0。
+ * 跨幣別轉帳（T13）轉入帳戶加的是 toAmount（轉入帳戶幣別），沒有 toAmount 就是同幣別、加 amount。
  */
+export function transferInAmount(tx: Pick<Transaction, "amount" | "toAmount">): number {
+  return tx.toAmount ?? tx.amount;
+}
+
 export function transactionDelta(tx: Transaction, accountId: ID): number {
   switch (tx.type) {
     case "income":
@@ -23,7 +28,7 @@ export function transactionDelta(tx: Transaction, accountId: ID): number {
     case "transfer": {
       let delta = 0;
       if (tx.accountId === accountId) delta -= tx.amount;
-      if (tx.toAccountId === accountId) delta += tx.amount;
+      if (tx.toAccountId === accountId) delta += transferInAmount(tx);
       return delta;
     }
   }
@@ -75,7 +80,7 @@ export function accountBalances(
         break;
       case "transfer":
         add(tx.accountId, -tx.amount);
-        add(tx.toAccountId, tx.amount);
+        add(tx.toAccountId, transferInAmount(tx));
         break;
     }
   }

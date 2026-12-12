@@ -22,6 +22,7 @@ import {
   type AccountDraft,
   type AccountDraftErrors,
 } from "@/project-library/dataTransfer/accounts";
+import { appConfig } from "@/project-library/config/appConfig";
 import { minorDigits } from "@/project-library/dataTransfer/money";
 import type { Account } from "@/project-library/interface/ledger";
 
@@ -109,7 +110,7 @@ function AccountForm({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const result = accountFromDraft(draft, account ?? newBase);
+    const result = accountFromDraft(draft, account ?? newBase, appConfig.defaultCurrency);
     if (result.errors) {
       setErrors(result.errors);
       return;
@@ -121,6 +122,7 @@ function AccountForm({
   const isCredit = draft.type === "credit";
   const currentGroup = normalizeGroupName(draft.group);
   const allowsDecimal = minorDigits(draft.currency) > 0;
+  const isForeign = draft.currency !== appConfig.defaultCurrency;
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4 px-4">
@@ -247,6 +249,35 @@ function AccountForm({
         {allowsDecimal ? ` ${draft.currency} 最多 ${minorDigits(draft.currency)} 位小數。` : ""}
         {account && account.currency !== draft.currency ? " 變更幣別不會換算既有交易金額。" : ""}
       </p>
+
+      {isForeign && (
+        // T13：外幣帳戶的估值匯率，只影響淨資產與群組小計；每筆交易的換算存在交易上，不受影響
+        <Field label="估值匯率（選填）" error={errors.exchangeRate}>
+          {(id, describedBy) => (
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm">
+                <span className="shrink-0 text-muted-foreground">1 {draft.currency} =</span>
+                <Input
+                  id={id}
+                  value={draft.exchangeRate ?? ""}
+                  onChange={(e) => update("exchangeRate", e.target.value)}
+                  placeholder="例如 31.5"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={!!errors.exchangeRate}
+                  aria-describedby={describedBy}
+                  className="h-10 text-right tabular-nums"
+                />
+                <span className="shrink-0 text-muted-foreground">{appConfig.defaultCurrency}</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                用來把餘額換算進淨資產；沒填就用最近一筆 {draft.currency}{" "}
+                交易的匯率。不會改變已記交易的換算。
+              </p>
+            </div>
+          )}
+        </Field>
+      )}
 
       {isCredit && (
         <div className="grid grid-cols-2 gap-3">

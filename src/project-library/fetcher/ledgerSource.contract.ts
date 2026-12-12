@@ -582,6 +582,37 @@ export function runLedgerSourceContract(
         ]);
       });
 
+      it("T13：rate、baseAmount、toAmount 與帳戶 exchangeRate 匯出再還原後保留；格式錯誤拒絕", async () => {
+        const usd = account({ id: "usd", currency: "USD", exchangeRate: "32" });
+        const spend = tx({
+          id: "fx",
+          accountId: "usd",
+          amount: 1050,
+          rate: "31.5",
+          baseAmount: 331,
+        });
+        const transfer = tx({
+          id: "fx-transfer",
+          type: "transfer",
+          amount: 3150,
+          toAccountId: "usd",
+          toAmount: 10000,
+        });
+        delete transfer.categoryId;
+        await source.saveAccount(usd);
+        await source.saveTransactions([spend, transfer]);
+        const backup = await source.exportAll();
+        await source.importAll(backupV1);
+        await source.importAll(backup);
+        expect((await source.listAccounts()).find((a) => a.id === "usd")).toEqual(usd);
+        const list = await source.listTransactions();
+        expect(list.find((t) => t.id === "fx")).toEqual(spend);
+        expect(list.find((t) => t.id === "fx-transfer")).toEqual(transfer);
+        await expect(source.saveTransaction(tx({ id: "bad", baseAmount: 1.5 }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+      });
+
       it("比目前新的備份、缺少版本號的備份都拒絕，現有資料不變", async () => {
         await source.saveTransaction(tx({ id: "keep" }));
         const future = { ...sampleBackup(), formatVersion: LEDGER_BACKUP_FORMAT_VERSION + 1 };

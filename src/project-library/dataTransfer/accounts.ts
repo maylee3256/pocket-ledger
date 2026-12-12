@@ -3,6 +3,7 @@
  * 畫面只負責呼叫與存檔，規則集中在這裡才能測試，記帳表單（T01）也能直接共用。
  */
 import type { Account, AccountType, CurrencyCode, ID } from "../interface/ledger";
+import { normalizeRateInput, RATE_INPUT_HINT } from "./currency";
 import { minorDigits, parseAmount } from "./money";
 import { compareBySortOrder } from "./transactionQuery";
 
@@ -256,10 +257,12 @@ export interface AccountDraft {
   dueDay: string;
   /** A02 群組名稱；空字串為未分組 */
   group: string;
+  /** T13 估值匯率（1 單位帳戶幣別 = ? 主幣別）；空字串為未設定。主幣別帳戶忽略 */
+  exchangeRate?: string;
 }
 
 export type AccountDraftErrors = Partial<
-  Record<"name" | "initialBalance" | "statementDay" | "dueDay" | "group", string>
+  Record<"name" | "initialBalance" | "statementDay" | "dueDay" | "group" | "exchangeRate", string>
 >;
 
 export function draftFromAccount(account?: Account): AccountDraft {
@@ -282,6 +285,7 @@ export function draftFromAccount(account?: Account): AccountDraft {
     statementDay: account.statementDay?.toString() ?? "",
     dueDay: account.dueDay?.toString() ?? "",
     group: account.group ?? "",
+    ...(account.exchangeRate ? { exchangeRate: account.exchangeRate } : {}),
   };
 }
 
@@ -289,10 +293,12 @@ export function draftFromAccount(account?: Account): AccountDraft {
  * 草稿 → 帳戶。新增時 base 給 id 與 sortOrder；修改時給原帳戶，保留封存狀態與排序。
  * 原帳戶的其他欄位（之後功能加的可選欄位）原樣保留，修改時才不會被洗掉。
  * 只有信用卡保留結帳日／繳款日，改成其他類型時清掉，避免留下用不到的欄位。
+ * T13 估值匯率只有外幣帳戶（幣別 ≠ primaryCurrency）保留；空白就是未設定。
  */
 export function accountFromDraft(
   draft: AccountDraft,
   base: Pick<Account, "id" | "sortOrder"> & Partial<Account>,
+  primaryCurrency: CurrencyCode = "TWD",
 ): { account: Account; errors?: undefined } | { account?: undefined; errors: AccountDraftErrors } {
   const errors: AccountDraftErrors = {};
   const name = draft.name.trim();
@@ -317,6 +323,11 @@ export function accountFromDraft(
     errors.group = `群組名稱最多 ${ACCOUNT_GROUP_NAME_MAX_LENGTH} 個字`;
   }
 
+  const isForeign = draft.currency !== primaryCurrency;
+  const rawRate = draft.exchangeRate?.trim() ?? "";
+  const exchangeRate = isForeign && rawRate !== "" ? normalizeRateInput(rawRate) : undefined;
+  if (exchangeRate === null) errors.exchangeRate = RATE_INPUT_HINT;
+
   if (Object.keys(errors).length > 0 || initialBalance === null) return { errors };
 
   const account: Account = {
@@ -330,7 +341,9 @@ export function accountFromDraft(
   delete account.statementDay;
   delete account.dueDay;
   delete account.group;
+  delete account.exchangeRate;
   if (group) account.group = group;
+  if (exchangeRate) account.exchangeRate = exchangeRate;
   if (statementDay !== undefined && statementDay !== null) account.statementDay = statementDay;
   if (dueDay !== undefined && dueDay !== null) account.dueDay = dueDay;
   return { account };

@@ -206,6 +206,8 @@ describe("T03 轉帳手續費", () => {
       note: "",
       feeInput: "15",
       feeCategoryId: "fee",
+      rateInput: "",
+      toAmountInput: "",
     },
     { accounts: [from, to], categories: [feeCategory], base: { id: "x", createdAt: 1 }, now: 1 },
   );

@@ -32,7 +32,7 @@ interface LoadedMonth {
 /**
  * 首頁：每月明細（L01）。月份來自 LedgerUIStore（跨頁共用），
  * 資料變更（useLedgerRevision）或切換月份時重新查詢當月交易。
- * 加總只算主幣別帳戶的交易（沿用 T01 首頁做法），外幣交易照常列出但不計入，換算等 T13。
+ * 加總換算成主幣別（T13）：外幣收支用記帳時存在交易上的 baseAmount；缺匯率的舊外幣交易照常列出但不計入。
  */
 export function TransactionsHome() {
   const month = useLedgerUIStore((s) => s.month);
@@ -112,8 +112,8 @@ export function TransactionsHome() {
         </SummaryItem>
         <p className="col-span-3 text-center text-xs text-muted-foreground">
           轉帳不計入收支
-          {current?.ledger.excludedForeignCount
-            ? `・另有 ${current.ledger.excludedForeignCount} 筆外幣交易未計入`
+          {current?.ledger.missingRateCount
+            ? `・${current.ledger.missingRateCount} 筆外幣交易缺匯率未計入（點該筆補填匯率）`
             : ""}
         </p>
       </section>

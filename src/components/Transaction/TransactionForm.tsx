@@ -7,6 +7,7 @@ import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Button } from "@/libs/design-system/components/button";
 import { Input } from "@/libs/design-system/components/input";
 import { cn } from "@/libs/shared-library/utils";
+import { appConfig } from "@/project-library/config/appConfig";
 import {
   allowsDecimal,
   amountEvaluationMessage,
@@ -17,6 +18,7 @@ import {
   hasAmountOperator,
   normalizeAmountInput,
 } from "@/project-library/dataTransfer/amountInput";
+import { impliedRate } from "@/project-library/dataTransfer/currency";
 import {
   categoryKindOf,
   changeDraftType,
@@ -36,11 +38,13 @@ import {
 import type {
   Account,
   Category,
+  CurrencyCode,
   ID,
   Transaction,
   TransactionType,
 } from "@/project-library/interface/ledger";
 import { AmountKeypad, calculatorKeypadLayout, type KeypadKey } from "./AmountKeypad";
+import { ExchangeRateField } from "./ExchangeRateField";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
 const NO_DECIMAL: ReadonlySet<KeypadKey> = new Set(["."]);
@@ -52,8 +56,11 @@ export type TransactionFormSubmission = Extract<
   { transaction: Transaction }
 >;
 
-/** 自訂鍵盤正在輸入哪個金額欄位；手續費只有轉帳有 */
-type AmountField = "amountInput" | "feeInput";
+/** 自訂鍵盤正在輸入哪個金額欄位；手續費與轉入金額（T13 跨幣別）只有轉帳有 */
+type AmountField = "amountInput" | "feeInput" | "toAmountInput";
+
+const PRIMARY_CURRENCY = appConfig.defaultCurrency;
+const NO_RATES: ReadonlyMap<CurrencyCode, string> = new Map();
 
 /**
  * 記帳表單內容（放在 BottomSheet 裡）。transaction 有值是修改（L04 接上入口即可），
@@ -67,6 +74,7 @@ export function TransactionForm({
   feeTransaction,
   initialType,
   preferredAccountId,
+  rateDefaults = NO_RATES,
   onSubmit,
 }: {
   accounts: readonly Account[];
@@ -76,13 +84,28 @@ export function TransactionForm({
   initialType?: TransactionType;
   /** 新增時優先選的帳戶（例如上一次用的），不可選時改用第一個 */
   preferredAccountId?: ID;
+  /** T13 外幣 → 預設匯率（同幣別上一次用的，見 currency.ts 的 defaultRateFor） */
+  rateDefaults?: ReadonlyMap<CurrencyCode, string>;
   onSubmit: (submission: TransactionFormSubmission) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState<TransactionDraft>(() =>
-    transaction
-      ? draftFromTransaction(transaction, accounts, feeTransaction)
-      : newTransactionDraft(accounts, { type: initialType, preferredAccountId }),
-  );
+  const rateFor = (c: CurrencyCode) => rateDefaults.get(c) ?? "";
+  const [draft, setDraft] = useState<TransactionDraft>(() => {
+    if (!transaction) {
+      return newTransactionDraft(accounts, {
+        type: initialType,
+        preferredAccountId,
+        rateFor,
+        primaryCurrency: PRIMARY_CURRENCY,
+      });
+    }
+    const d = draftFromTransaction(transaction, accounts, feeTransaction);
+    // T13 之前記的外幣交易沒有匯率：帶入預設值讓使用者確認後補上（存檔一定要有匯率）
+    const currency = accounts.find((a) => a.id === d.accountId)?.currency;
+    if (d.rateInput === "" && currency && currency !== PRIMARY_CURRENCY) {
+      d.rateInput = rateFor(currency);
+    }
+    return d;
+  });
   const [activeField, setActiveField] = useState<AmountField>("amountInput");
   const [errors, setErrors] = useState<TransactionDraftErrors>({});
   const [saving, setSaving] = useState(false);
@@ -103,10 +126,20 @@ export function TransactionForm({
   );
 
   const account = accounts.find((a) => a.id === draft.accountId);
-  const currency = account?.currency ?? "TWD";
+  const accountCurrency = account?.currency ?? PRIMARY_CURRENCY;
   const isTransfer = draft.type === "transfer";
-  // 切離轉帳後手續費欄消失，鍵盤自動回到金額
-  const target: AmountField = isTransfer ? activeField : "amountInput";
+  const toAccount = isTransfer ? accounts.find((a) => a.id === draft.toAccountId) : undefined;
+  const crossCurrency = !!account && !!toAccount && toAccount.currency !== account.currency;
+  const isForeign = accountCurrency !== PRIMARY_CURRENCY;
+  // 切離轉帳後手續費、轉入金額欄消失，鍵盤自動回到金額
+  const target: AmountField =
+    !isTransfer || (activeField === "toAmountInput" && !crossCurrency)
+      ? "amountInput"
+      : activeField;
+  // 鍵盤的小數位數依正在輸入的欄位：轉入金額用轉入帳戶幣別，其他用轉出帳戶幣別
+  const currency = target === "toAmountInput" && toAccount ? toAccount.currency : accountCurrency;
+  // 外幣收支要匯率；外幣轉帳只有手續費要（轉帳本身不計入收支）
+  const showRate = isForeign && (!isTransfer || hasFeeInput(draft.feeInput));
   const pendingExpression = hasAmountOperator(draft[target]);
   const feeCategoryTree = useMemo(
     () =>
@@ -122,7 +155,16 @@ export function TransactionForm({
     setErrors((e) => {
       const next = { ...e };
       for (const key of Object.keys(patch)) {
-        const errorKey = key === "amountInput" ? "amount" : key === "feeInput" ? "fee" : key;
+        const errorKey =
+          key === "amountInput"
+            ? "amount"
+            : key === "feeInput"
+              ? "fee"
+              : key === "rateInput"
+                ? "rate"
+                : key === "toAmountInput"
+                  ? "toAmount"
+                  : key;
         delete next[errorKey as keyof TransactionDraftErrors];
       }
       return next;
@@ -130,13 +172,22 @@ export function TransactionForm({
   }
 
   function selectAccount(field: "accountId" | "toAccountId", id: ID) {
-    if (field === "toAccountId") return update({ toAccountId: id });
     const next = accounts.find((a) => a.id === id);
+    if (field === "toAccountId") {
+      return update({
+        toAccountId: id,
+        toAmountInput: next ? normalizeAmountInput(draft.toAmountInput, next.currency) : "",
+      });
+    }
     const patch: Partial<TransactionDraft> = { accountId: id };
     // 幣別變了就截掉新幣別不允許的小數，避免畫面上的數字存不進去
     if (next) {
       patch.amountInput = normalizeAmountInput(draft.amountInput, next.currency);
       patch.feeInput = normalizeAmountInput(draft.feeInput, next.currency);
+      // T13：匯率是跟幣別綁的，換到別的幣別就改帶該幣別的預設匯率
+      if (next.currency !== accountCurrency) {
+        patch.rateInput = next.currency === PRIMARY_CURRENCY ? "" : rateFor(next.currency);
+      }
     }
     // 轉出改成跟轉入一樣時，把轉入換成原本的轉出（等於互換）
     if (isTransfer && id === draft.toAccountId) patch.toAccountId = draft.accountId;
@@ -150,6 +201,7 @@ export function TransactionForm({
       categories,
       base: transaction ?? newBase,
       existingFee: feeTransaction,
+      primaryCurrency: PRIMARY_CURRENCY,
     });
     if (result.errors) {
       setErrors(result.errors);
@@ -175,7 +227,11 @@ export function TransactionForm({
     if (result.error) {
       const message = amountEvaluationMessage(result.error, currency);
       setErrors((e) =>
-        target === "feeInput" ? { ...e, fee: `手續費：${message}` } : { ...e, amount: message },
+        target === "feeInput"
+          ? { ...e, fee: `手續費：${message}` }
+          : target === "toAmountInput"
+            ? { ...e, toAmount: `轉入金額：${message}` }
+            : { ...e, amount: message },
       );
       return;
     }
@@ -207,8 +263,9 @@ export function TransactionForm({
   const selectedCategory = categories.find((c) => c.id === draft.categoryId);
   const selectedRootId = selectedCategory?.parentId ?? selectedCategory?.id;
   const selectedNode = categoryTree.find((n) => n.category.id === selectedRootId);
-  const summaryErrors = [errors.amount, errors.accountId, errors.toAccountId, errors.categoryId]
-    .concat(errors.fee, errors.feeCategoryId, errors.date, errors.time, errors.note, saveError)
+  const summaryErrors = [errors.amount, errors.accountId, errors.toAccountId, errors.toAmount]
+    .concat(errors.categoryId, errors.rate, errors.fee, errors.feeCategoryId, errors.date)
+    .concat(errors.time, errors.note, saveError)
     .filter(Boolean);
   // 手續費分類：目前選中的排第一個，不必在一長串裡找
   const feeCategoryChoices = feeCategoryTree
@@ -248,14 +305,14 @@ export function TransactionForm({
         <button
           type="button"
           onClick={() => focusAmountField("amountInput")}
-          aria-label={`金額 ${displayAmountInput(draft.amountInput)} ${currency}，點一下用數字鍵盤輸入`}
+          aria-label={`金額 ${displayAmountInput(draft.amountInput)} ${accountCurrency}，點一下用數字鍵盤輸入`}
           className={cn(
             "flex w-full items-baseline justify-end gap-2 rounded-lg border-2 border-transparent px-3 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
             !editingText && target === "amountInput" && "border-primary/40",
             errors.amount && "border-destructive/60",
           )}
         >
-          <span className="text-sm text-muted-foreground">{currency}</span>
+          <span className="text-sm text-muted-foreground">{accountCurrency}</span>
           <span
             className={cn(
               // 算式比單一金額長，字級縮小；太長時從左邊截掉，保留正在輸入的結尾
@@ -288,33 +345,45 @@ export function TransactionForm({
               error={errors.toAccountId}
               hint={accountOptions.length < 2 ? "轉帳需要至少兩個帳戶" : undefined}
             />
+            {crossCurrency && toAccount && (
+              <section aria-labelledby="tx-to-amount-label" className="space-y-2">
+                <h3 id="tx-to-amount-label" className="text-sm font-medium">
+                  轉入金額（{toAccount.currency}）
+                </h3>
+                <div className="flex">
+                  <AmountFieldButton
+                    label="轉入金額"
+                    currency={toAccount.currency}
+                    input={draft.toAmountInput}
+                    placeholder="必填"
+                    active={!editingText && target === "toAmountInput"}
+                    invalid={!!errors.toAmount}
+                    onClick={() => focusAmountField("toAmountInput")}
+                  />
+                </div>
+                <FieldError message={errors.toAmount} />
+                <ImpliedRateHint
+                  from={account}
+                  fromInput={draft.amountInput}
+                  to={toAccount}
+                  toInput={draft.toAmountInput}
+                />
+              </section>
+            )}
             <section aria-labelledby="tx-fee-label" className="space-y-2">
               <h3 id="tx-fee-label" className="text-sm font-medium">
                 手續費
               </h3>
               <div className="flex gap-1">
-                <button
-                  type="button"
+                <AmountFieldButton
+                  label="手續費"
+                  currency={accountCurrency}
+                  input={draft.feeInput}
+                  placeholder="選填"
+                  active={!editingText && target === "feeInput"}
+                  invalid={!!errors.fee}
                   onClick={() => focusAmountField("feeInput")}
-                  aria-label={`手續費 ${draft.feeInput === "" ? "未填" : displayAmountInput(draft.feeInput)} ${currency}，點一下用數字鍵盤輸入`}
-                  className={cn(
-                    "flex h-10 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                    !editingText && target === "feeInput" && "border-primary",
-                    errors.fee && "border-destructive/60",
-                  )}
-                >
-                  <span className="text-xs text-muted-foreground">{currency}</span>
-                  <span
-                    className={cn(
-                      "min-w-0 truncate text-base tabular-nums [direction:rtl]",
-                      draft.feeInput === "" && "text-muted-foreground",
-                    )}
-                  >
-                    <bdi dir="ltr">
-                      {draft.feeInput === "" ? "選填" : displayAmountInput(draft.feeInput)}
-                    </bdi>
-                  </span>
-                </button>
+                />
                 {draft.feeInput !== "" && (
                   <button
                     type="button"
@@ -368,6 +437,20 @@ export function TransactionForm({
             value={draft.accountId}
             onChange={(id) => selectAccount("accountId", id)}
             error={errors.accountId}
+          />
+        )}
+
+        {showRate && (
+          <ExchangeRateField
+            label={isTransfer ? "手續費的匯率" : "匯率"}
+            currency={accountCurrency}
+            primaryCurrency={PRIMARY_CURRENCY}
+            value={draft.rateInput}
+            onChange={(rateInput) => update({ rateInput })}
+            amountInput={isTransfer ? draft.feeInput : draft.amountInput}
+            error={errors.rate}
+            onFocus={() => setEditingText(true)}
+            onBlur={() => setEditingText(false)}
           />
         )}
 
@@ -514,6 +597,79 @@ export function TransactionForm({
         )}
       </BottomSheetFooter>
     </form>
+  );
+}
+
+/** 手續費、轉入金額這類次要金額欄：點了改由自訂鍵盤輸入 */
+function AmountFieldButton({
+  label,
+  currency,
+  input,
+  placeholder,
+  active,
+  invalid,
+  onClick,
+}: {
+  label: string;
+  currency: CurrencyCode;
+  input: string;
+  placeholder: string;
+  active: boolean;
+  invalid: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${label} ${input === "" ? "未填" : displayAmountInput(input)} ${currency}，點一下用數字鍵盤輸入`}
+      className={cn(
+        "flex h-10 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        active && "border-primary",
+        invalid && "border-destructive/60",
+      )}
+    >
+      <span className="text-xs text-muted-foreground">{currency}</span>
+      <span
+        className={cn(
+          "min-w-0 truncate text-base tabular-nums [direction:rtl]",
+          input === "" && "text-muted-foreground",
+        )}
+      >
+        <bdi dir="ltr">{input === "" ? placeholder : displayAmountInput(input)}</bdi>
+      </span>
+    </button>
+  );
+}
+
+/** 跨幣別轉帳：由兩邊金額算出隱含匯率給使用者核對，例如「1 USD ≈ 31.343284 TWD」 */
+function ImpliedRateHint({
+  from,
+  fromInput,
+  to,
+  toInput,
+}: {
+  from: Account;
+  fromInput: string;
+  to: Account;
+  toInput: string;
+}) {
+  const fromAmount = evaluateAmountInput(fromInput, from.currency).amount;
+  const toAmount = evaluateAmountInput(toInput, to.currency).amount;
+  // 以「1 外幣 = ? 主幣別」的方向顯示，跟匯率欄一致；兩邊都不是主幣別就用轉出 → 轉入
+  const reversed = from.currency === PRIMARY_CURRENCY;
+  const rate =
+    fromAmount !== undefined && toAmount !== undefined
+      ? reversed
+        ? impliedRate(toAmount, to.currency, fromAmount, from.currency)
+        : impliedRate(fromAmount, from.currency, toAmount, to.currency)
+      : null;
+  return (
+    <p className="text-xs text-muted-foreground" aria-live="polite">
+      {rate
+        ? `約 1 ${reversed ? to.currency : from.currency} = ${rate} ${reversed ? from.currency : to.currency}`
+        : `${from.name}扣 ${from.currency}、${to.name}收 ${to.currency}，兩邊各自記實際金額`}
+    </p>
   );
 }
 

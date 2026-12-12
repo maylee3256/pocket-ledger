@@ -162,7 +162,7 @@ function TransactionRow({
   onSelect?: (tx: Transaction) => void;
   renderAmount?: (tx: Transaction) => ReactNode;
 }) {
-  const d = describeTransaction(tx, accountsById, categoriesById);
+  const d = describeTransaction(tx, accountsById, categoriesById, appConfig.defaultCurrency);
   const isTransfer = tx.type === "transfer";
   const content = (
     <>
@@ -191,13 +191,23 @@ function TransactionRow({
       {renderAmount ? (
         renderAmount(tx)
       ) : (
-        <Money
-          amount={tx.amount}
-          currency={d.currency ?? appConfig.defaultCurrency}
-          tone={tx.type}
-          showPlus={tx.type === "income"}
-          className="shrink-0 text-sm font-medium"
-        />
+        <span className="flex shrink-0 flex-col items-end">
+          <Money
+            amount={tx.amount}
+            currency={d.currency ?? appConfig.defaultCurrency}
+            tone={tx.type}
+            showPlus={tx.type === "income"}
+            className="text-sm font-medium"
+          />
+          {d.secondary && (
+            // T13：外幣收支下方是換算的主幣別（約），跨幣別轉帳是轉入金額
+            <span className="text-xs text-muted-foreground">
+              {d.secondary.approx ? "≈ " : "→ "}
+              <Money amount={d.secondary.amount} currency={d.secondary.currency} />
+            </span>
+          )}
+          {d.missingRate && <span className="text-xs text-muted-foreground">缺匯率・未計入</span>}
+        </span>
       )}
     </>
   );

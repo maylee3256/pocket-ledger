@@ -25,6 +25,11 @@ import {
   placeSavedAccount,
 } from "@/project-library/dataTransfer/accounts";
 import { accountBalances } from "@/project-library/dataTransfer/balance";
+import {
+  convertAmount,
+  latestRates,
+  valuationRates,
+} from "@/project-library/dataTransfer/currency";
 import { accountsSubtotal, netWorthSummary } from "@/project-library/dataTransfer/netWorth";
 import type { Account, ID, Transaction } from "@/project-library/interface/ledger";
 import { AccountFormSheet } from "./AccountFormSheet";
@@ -81,9 +86,19 @@ export function AccountsManager() {
     () => accountBalances(accounts, data?.transactions ?? []),
     [accounts, data],
   );
+  // T13 目前匯率：帳戶上設定的估值匯率 → 該幣別最近一筆交易的匯率；都沒有就不換算（缺匯率）
+  const rates = useMemo(
+    () =>
+      valuationRates(
+        accounts,
+        latestRates(data?.transactions ?? [], accounts, appConfig.defaultCurrency),
+        appConfig.defaultCurrency,
+      ),
+    [accounts, data],
+  );
   const netWorth = useMemo(
-    () => netWorthSummary(accounts, balances, appConfig.defaultCurrency),
-    [accounts, balances],
+    () => netWorthSummary(accounts, balances, appConfig.defaultCurrency, rates),
+    [accounts, balances, rates],
   );
 
   const editing = form.mode === "edit" ? accounts.find((a) => a.id === form.id) : undefined;
@@ -191,7 +206,12 @@ export function AccountsManager() {
                   <AccountGroupHeader
                     name={name}
                     count={group.accounts.length}
-                    subtotal={accountsSubtotal(group.accounts, balances, appConfig.defaultCurrency)}
+                    subtotal={accountsSubtotal(
+                      group.accounts,
+                      balances,
+                      appConfig.defaultCurrency,
+                      rates,
+                    )}
                     collapsed={isCollapsed}
                     controlsId={listId}
                     onToggle={() => toggleGroup(group.key)}
@@ -236,6 +256,7 @@ export function AccountsManager() {
                   key={account.id}
                   account={account}
                   balance={balances.get(account.id) ?? account.initialBalance}
+                  rate={rates.get(account.currency)}
                   onEdit={() => openEdit(account.id)}
                   muted
                 />
@@ -264,6 +285,7 @@ export function AccountsManager() {
         key={account.id}
         account={account}
         balance={balances.get(account.id) ?? account.initialBalance}
+        rate={rates.get(account.currency)}
         onEdit={() => openEdit(account.id)}
       >
         <div className="flex shrink-0 flex-col">
@@ -294,12 +316,15 @@ export function AccountsManager() {
 function AccountRow({
   account,
   balance,
+  rate,
   onEdit,
   muted,
   children,
 }: {
   account: Account;
   balance: number;
+  /** T13 外幣帳戶的目前匯率；有值時餘額下方顯示約當主幣別 */
+  rate?: string;
   onEdit: () => void;
   muted?: boolean;
   children?: ReactNode;
@@ -310,6 +335,10 @@ function AccountRow({
   if (account.type === "credit" && account.statementDay)
     subtitle.push(`${account.statementDay} 日結帳`);
   if (account.type === "credit" && account.dueDay) subtitle.push(`${account.dueDay} 日繳款`);
+  const converted =
+    rate && account.currency !== appConfig.defaultCurrency
+      ? convertAmount(balance, account.currency, rate, appConfig.defaultCurrency)
+      : null;
 
   return (
     <li className={cn("flex items-center gap-1 bg-card pr-2", muted && "text-muted-foreground")}>
@@ -324,12 +353,19 @@ function AccountRow({
             {subtitle.join(" · ")}
           </span>
         </span>
-        <Money
-          amount={balance}
-          currency={account.currency}
-          tone={muted ? "plain" : "signed"}
-          className="shrink-0 font-medium"
-        />
+        <span className="flex shrink-0 flex-col items-end">
+          <Money
+            amount={balance}
+            currency={account.currency}
+            tone={muted ? "plain" : "signed"}
+            className="font-medium"
+          />
+          {converted !== null && (
+            <span className="text-xs text-muted-foreground">
+              ≈ <Money amount={converted} currency={appConfig.defaultCurrency} />
+            </span>
+          )}
+        </span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>
       {/* A06：點進帳戶明細；帳戶 id 用 query string（靜態輸出不支援動態路由） */}
