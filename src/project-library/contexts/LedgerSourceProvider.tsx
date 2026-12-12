@@ -1,7 +1,16 @@
 "use client";
 
-import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { appConfig } from "../config/appConfig";
 import { createDexieSource } from "../fetcher/dexieSource";
+import { ensureDefaultLedgerData } from "../fetcher/ensureDefaultLedgerData";
 import type { LedgerSource } from "../fetcher/LedgerSource";
 
 /**
@@ -46,6 +55,23 @@ export function LedgerSourceProvider({
   source?: LedgerSource;
 }) {
   const [value] = useState(() => createContextValue(source ?? createDexieSource()));
+
+  // 第一次開啟（或資料庫被清空）時建立預設分類與「現金」帳戶（F04）。
+  // 放在 effect 裡：只在瀏覽器執行，靜態輸出階段不會碰到 IndexedDB。
+  useEffect(() => {
+    let active = true;
+    ensureDefaultLedgerData(value.source, appConfig.defaultCurrency)
+      .then((created) => {
+        if (created && active) value.notifyChanged();
+      })
+      .catch((error: unknown) => {
+        console.error("建立預設資料失敗", error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [value]);
+
   return <LedgerSourceContext.Provider value={value}>{children}</LedgerSourceContext.Provider>;
 }
 
