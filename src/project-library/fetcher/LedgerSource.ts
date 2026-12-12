@@ -1,4 +1,12 @@
-import type { Account, Category, ID, LedgerBackup, Transaction } from "../interface/ledger";
+import type {
+  Account,
+  Category,
+  ID,
+  ISODate,
+  LedgerBackup,
+  Transaction,
+  TransactionType,
+} from "../interface/ledger";
 
 /**
  * 帳務資料來源介面。畫面與 store 只依賴這個介面，不直接碰 IndexedDB。
@@ -47,10 +55,29 @@ export interface SaveTransactionsOptions {
   deleteIds?: readonly ID[];
 }
 
+/**
+ * 交易查詢條件，規則實作在 dataTransfer/transactionQuery.ts（兩種資料來源共用）。
+ * 每個欄位都可省略；給了的條件之間是「且」，陣列內的多個值是「或」，空陣列等同不限。
+ */
 export interface TransactionQuery {
-  from?: string;
-  to?: string;
+  /** 含頭含尾 */
+  from?: ISODate;
+  to?: ISODate;
+  /** 單一帳戶（L01 起）；轉出或轉入帳戶相符都算。跟 accountIds 同時給時兩者都要符合 */
   accountId?: ID;
+  /** L02 多選帳戶：符合任一即可，規則同 accountId（轉入帳戶也算） */
+  accountIds?: readonly ID[];
+  /**
+   * L02 多選分類：符合任一即可。選主分類時含其子分類（資料來源依分類資料展開）。
+   * 轉帳沒有分類，有這個條件時不會出現。
+   */
+  categoryIds?: readonly ID[];
+  /** L02 交易類型（支出／收入／轉帳），符合任一即可 */
+  types?: readonly TransactionType[];
+  /**
+   * 關鍵字，不分大小寫、前後空白忽略。比對備註；L02 起也比對分類名稱（含主分類）
+   * 與帳戶名稱（含轉入帳戶）。
+   */
   keyword?: string;
 }
 

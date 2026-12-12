@@ -385,6 +385,102 @@ export function runLedgerSourceContract(
           expect(await ids({})).toHaveLength(5);
           expect(await ids({ keyword: "" })).toHaveLength(5);
         });
+
+        describe("L02 多條件組合", () => {
+          beforeEach(async () => {
+            await source.saveAccount(account({ id: "cash", name: "現金" }));
+            await source.saveAccount(account({ id: "bank", name: "Bank 銀行", sortOrder: 1 }));
+            await source.saveAccount(account({ id: "card", name: "信用卡", sortOrder: 2 }));
+            await source.saveCategory(category({ id: "food", name: "飲食" }));
+            await source.saveCategory(category({ id: "lunch", name: "午餐", parentId: "food" }));
+            await source.saveCategory(category({ id: "traffic", name: "交通", sortOrder: 1 }));
+            await source.saveCategory(category({ id: "salary", name: "薪水", kind: "income" }));
+            await source.saveTransaction(
+              tx({ id: "dec20", date: "2026-12-20", accountId: "card", categoryId: "lunch" }),
+            );
+            await source.saveTransaction(
+              tx({
+                id: "jan02",
+                date: "2027-01-02",
+                accountId: "cash",
+                categoryId: "traffic",
+                note: "公車",
+              }),
+            );
+            await source.saveTransaction(
+              tx({
+                id: "pay",
+                type: "income",
+                date: "2026-12-25",
+                accountId: "bank",
+                categoryId: "salary",
+              }),
+            );
+          });
+
+          it("帳戶多選，轉入帳戶也算", async () => {
+            expect(await ids({ accountIds: ["cash", "card"] })).toEqual([
+              "jan02",
+              "jan01",
+              "dec31",
+              "dec20",
+              "move",
+              "nov30",
+            ]);
+          });
+
+          it("選主分類含子分類；轉帳沒有分類", async () => {
+            expect(await ids({ categoryIds: ["food"] })).toEqual([
+              "jan01",
+              "dec31",
+              "dec20",
+              "dec01",
+              "nov30",
+            ]);
+            expect(await ids({ categoryIds: ["lunch", "salary"] })).toEqual(["pay", "dec20"]);
+          });
+
+          it("類型", async () => {
+            expect(await ids({ types: ["income", "transfer"] })).toEqual(["pay", "move"]);
+          });
+
+          it("關鍵字也比對分類與帳戶名稱", async () => {
+            expect(await ids({ keyword: "交通" })).toEqual(["jan02"]);
+            expect(await ids({ keyword: "飲食", accountIds: ["card"] })).toEqual([
+              "dec31",
+              "dec20",
+            ]);
+            expect(await ids({ keyword: "BANK" })).toEqual(["pay", "move", "dec01"]);
+          });
+
+          it("跨年期間 + 帳戶 + 分類 + 關鍵字", async () => {
+            const period = { from: "2026-12-20", to: "2027-01-05" };
+            expect(await ids({ ...period, accountIds: ["cash", "card"] })).toEqual([
+              "jan02",
+              "jan01",
+              "dec31",
+              "dec20",
+            ]);
+            expect(
+              await ids({ ...period, accountIds: ["cash", "card"], categoryIds: ["food"] }),
+            ).toEqual(["jan01", "dec31", "dec20"]);
+            expect(
+              await ids({
+                ...period,
+                accountIds: ["cash", "card"],
+                categoryIds: ["food"],
+                keyword: "晚餐",
+                types: ["expense"],
+              }),
+            ).toEqual(["dec31"]);
+          });
+
+          it("條件互斥時是空結果", async () => {
+            expect(await ids({ types: ["transfer"], categoryIds: ["food"] })).toEqual([]);
+            expect(await ids({ from: "2027-02-01", to: "2027-02-28" })).toEqual([]);
+            expect(await ids({ accountIds: ["card"], keyword: "公車" })).toEqual([]);
+          });
+        });
       });
     });
 

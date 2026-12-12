@@ -10,7 +10,11 @@ import {
   remapBudgetCategory,
   remapRecurringCategory,
 } from "../dataTransfer/categoryMerge";
-import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
+import {
+  compareBySortOrder,
+  filterAndSortTransactions,
+  queryNeedsContext,
+} from "../dataTransfer/transactionQuery";
 import type {
   Account,
   Budget,
@@ -100,7 +104,11 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
     },
 
     async listTransactions(query?: TransactionQuery) {
-      return filterAndSortTransactions(values(transactions), query);
+      // 分類展開與名稱比對要用到的資料只在需要時才複製
+      const context = queryNeedsContext(query)
+        ? { accounts: [...accounts.values()], categories: [...categories.values()] }
+        : undefined;
+      return filterAndSortTransactions(values(transactions), query, context);
     },
     async saveTransaction(tx) {
       assertValidTransaction(tx);
