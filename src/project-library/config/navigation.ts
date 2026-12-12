@@ -14,7 +14,7 @@ export type NavItem = {
  */
 export const NAV_ITEMS = [
   { href: "/", label: "明細", icon: ReceiptText },
-  { href: "/reports", label: "報表", icon: ChartPie },
   { href: "/accounts", label: "帳戶", icon: WalletCards },
+  { href: "/reports", label: "報表", icon: ChartPie },
   { href: "/settings", label: "設定", icon: Settings },
 ] as const satisfies readonly NavItem[];

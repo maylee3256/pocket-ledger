@@ -14,7 +14,7 @@ import type {
   Transaction,
   TransactionType,
 } from "../interface/ledger";
-import { selectableAccounts } from "./accounts";
+import { isDebtAccount, selectableAccounts } from "./accounts";
 import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./amountInput";
 import { convertAmount, normalizeRateInput, RATE_INPUT_HINT } from "./currency";
 import { buildCategoryTree, isCategoryArchived, type CategoryNode } from "./categories";
@@ -106,15 +106,17 @@ export function isValidISODate(value: string): boolean {
 }
 
 /**
- * 記帳時可選的帳戶。編輯既有交易時把原本的轉出、轉入帳戶都當成 keepId，
- * 已封存也仍顯示，表單才選得回原值。
+ * 記帳時可選的帳戶（排除已封存與 X03 往來對象）。編輯既有交易時把原本的轉出、轉入帳戶都當成 keepId，
+ * 已封存或是往來對象（在明細點開一筆借還款）也仍顯示，表單才選得回原值。
  */
 export function transactionAccountOptions(
   accounts: readonly Account[],
   keepIds: readonly (ID | undefined)[] = [],
 ): Account[] {
   const keep = new Set(keepIds.filter((id): id is ID => !!id));
-  return accounts.filter((a) => !a.archived || keep.has(a.id)).sort(compareBySortOrder);
+  return accounts
+    .filter((a) => (!a.archived && !isDebtAccount(a)) || keep.has(a.id))
+    .sort(compareBySortOrder);
 }
 
 /**

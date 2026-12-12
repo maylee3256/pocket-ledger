@@ -81,6 +81,12 @@ export interface LedgerSource {
   /** 刪除預算；不影響任何交易。刪除不存在的 id 不報錯 */
   deleteBudget(id: ID): Promise<void>;
 
+  /**
+   * D04 匯入：一次新增帳戶、分類、專案與交易（同 id 覆蓋），全部在同一個交易內完成；
+   * 任何一筆不合法（LedgerIntegrityError）或寫入失敗，都不改任何資料。跟 importAll 不同，不會清掉現有資料。
+   */
+  importRecords(records: LedgerImportRecords): Promise<void>;
+
   exportAll(): Promise<LedgerBackup>;
   /**
    * 還原會覆蓋現有資料。收 unknown 是因為備份檔可能是舊版格式（JSON.parse 的結果），
@@ -96,6 +102,13 @@ export interface RunRecurringOptions {
   primaryCurrency: CurrencyCode;
   /** 產生的交易的 createdAt；省略用 Date.now() */
   now?: number;
+}
+
+export interface LedgerImportRecords {
+  accounts: readonly Account[];
+  categories: readonly Category[];
+  projects: readonly Project[];
+  transactions: readonly Transaction[];
 }
 
 export interface SaveTransactionsOptions {

@@ -4,6 +4,8 @@ import { AccentColorSelect } from "./_components/AccentColorSelect";
 import { BackupSection } from "./_components/BackupSection";
 import { CategoriesLink } from "./_components/CategoriesLink";
 import { FeatureLink } from "./_components/FeatureLink";
+import { CsvImportLink } from "./_components/CsvImportLink";
+import { DebtsLink } from "./_components/DebtsLink";
 import { ProjectsLink } from "./_components/ProjectsLink";
 import { SettingsPlaceholder } from "./_components/SettingsPlaceholder";
 import { StorageStatus } from "./_components/StorageStatus";
@@ -31,6 +33,8 @@ export default function Page() {
         label="預算"
         description="每月總預算或分類、專案預算，接近上限時提示"
       />
+      <DebtsLink />
+      <CsvImportLink />
       <SettingsPlaceholder />
     </>
   );

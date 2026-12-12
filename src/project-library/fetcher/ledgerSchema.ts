@@ -44,6 +44,10 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   備份格式也不升：沒有 anchorDate 的規則以 nextDate 起算、第一次補產生時寫入；沒有 endDate 就是不結束。
  * - Budget.alertPercent（X05）與預算的讀寫方法：budgets 表 v1 就有、備份也一直包含 budgets；
  *   預算在記憶體裡計算，不建索引。舊資料沒有 alertPercent 就用 80%。
+ * - AccountType 加 "debt"（X03 往來對象）：只是帳戶類型多一個值，借還款存成一般轉帳，不查詢、不建索引；
+ *   舊資料與舊備份沒有這種帳戶仍合法，所以不升 Dexie 也不升備份格式。
+ * - Transaction.importKey（D04 匯入指紋）：匯入時把現有交易整批讀出比對，不建索引；手動記的交易與舊備份
+ *   沒有這欄仍合法，不升 Dexie 也不升備份格式。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

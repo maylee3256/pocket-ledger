@@ -10,7 +10,14 @@ export type ISODate = string;
 export type TimeOfDay = string;
 export type CurrencyCode = "TWD" | "USD" | "JPY" | (string & {});
 
-export type AccountType = "cash" | "bank" | "credit" | "e-wallet" | "investment" | "other";
+/**
+ * "debt"（X03 應收應付）：不是真的帳戶，而是一個往來對象（某人、某單位）在某幣別的未結金額。
+ * 借出、借入、還款都記成「一般帳戶 ⇄ 對象」的轉帳，所以不計入收支、兩邊餘額自動正確；
+ * 對象的餘額就是未結金額：正數＝對方欠我（應收），負數＝我欠對方（應付）。
+ * 對象不出現在帳戶頁列表與記帳選單（accounts.ts 的 isDebtAccount），只在 /debts 管理；
+ * 淨資產照樣計入（應收是資產、應付是負債）。規則見 dataTransfer/debts.ts。
+ */
+export type AccountType = "cash" | "bank" | "credit" | "e-wallet" | "investment" | "other" | "debt";
 
 export interface Account {
   id: ID;
@@ -94,6 +101,12 @@ export interface Transaction {
    * 同幣別轉帳不存，轉入帳戶增加 amount（balance.ts）。
    */
   toAmount?: number;
+  /**
+   * D04：CSV 匯入時由來源列內容算出的指紋（例如 "moze:1a2b3c#0"）。再匯入同一份或更新的匯出檔時，
+   * 指紋已存在的列就略過，避免重複匯入（dataTransfer/mozeImport.ts）。手動記的交易沒有這欄。
+   * 匯入後修改交易不會改指紋，所以改過的那筆也不會被重新匯入。不查詢、不建索引（匯入時整批比對）。
+   */
+  importKey?: string;
   createdAt: number;
   updatedAt: number;
 }

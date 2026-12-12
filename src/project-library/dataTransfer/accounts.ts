@@ -18,7 +18,19 @@ export const ACCOUNT_TYPE_OPTIONS: readonly { value: AccountType; label: string 
 ];
 
 export function accountTypeLabel(type: AccountType): string {
+  if (type === "debt") return DEBT_ACCOUNT_TYPE_LABEL;
   return ACCOUNT_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
+}
+
+/** X03 往來對象的類型名稱；不在 ACCOUNT_TYPE_OPTIONS（帳戶表單不能把一般帳戶改成對象） */
+export const DEBT_ACCOUNT_TYPE_LABEL = "應收應付對象";
+
+/**
+ * X03 應收應付的往來對象（type "debt"，見 interface/ledger.ts）。
+ * 不出現在帳戶頁列表、記帳與批次改帳戶的選單；只在 /debts 管理。
+ */
+export function isDebtAccount(account: Pick<Account, "type">): boolean {
+  return account.type === "debt";
 }
 
 /** 帳戶可選的幣別；第一個是預設值 */
@@ -32,11 +44,13 @@ export const ACCOUNT_CURRENCY_OPTIONS: readonly CurrencyCode[] = [
 ];
 
 /**
- * 記帳時可選的帳戶：排除已封存，依 sortOrder 排序（同值依 id，順序才穩定）。
- * 編輯舊交易時若原帳戶已封存，呼叫端可用 keepId 讓它仍出現在選單，避免表單選不回原值。
+ * 記帳時可選的帳戶：排除已封存與 X03 往來對象，依 sortOrder 排序（同值依 id，順序才穩定）。
+ * 編輯舊交易時若原帳戶已封存（或是往來對象），呼叫端可用 keepId 讓它仍出現在選單，避免表單選不回原值。
  */
 export function selectableAccounts(accounts: readonly Account[], keepId?: ID): Account[] {
-  return accounts.filter((a) => !a.archived || a.id === keepId).sort(compareBySortOrder);
+  return accounts
+    .filter((a) => (!a.archived && !isDebtAccount(a)) || a.id === keepId)
+    .sort(compareBySortOrder);
 }
 
 /** 帳戶頁用：分成使用中與已封存兩組，各自依 sortOrder 排序 */
