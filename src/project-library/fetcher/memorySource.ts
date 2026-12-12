@@ -5,6 +5,7 @@ import {
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { assertCanDeleteCategory } from "../dataTransfer/categories";
+import { assertCanDeleteProject, compareProjects } from "../dataTransfer/projects";
 import {
   planCategoryMerge,
   remapBudgetCategory,
@@ -101,6 +102,20 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       nextBudgets.forEach((b) => budgets.set(b.id, b));
       nextRecurring.forEach((r) => recurring.set(r.id, r));
       return { movedTransactions: txs.length, movedChildIds: plan.movedChildIds };
+    },
+
+    async listProjects() {
+      return values(projects).sort(compareProjects);
+    },
+    async saveProject(project) {
+      projects.set(project.id, structuredClone(project));
+    },
+    async countProjectTransactions(projectId) {
+      return [...transactions.values()].filter((t) => t.projectId === projectId).length;
+    },
+    async deleteProject(id) {
+      assertCanDeleteProject(id, await source.countProjectTransactions(id));
+      projects.delete(id);
     },
 
     async listTransactions(query?: TransactionQuery) {

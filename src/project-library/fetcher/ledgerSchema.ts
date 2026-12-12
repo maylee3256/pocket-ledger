@@ -34,6 +34,8 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  * - Transaction.time（T05）：不查詢、不建索引；舊交易與舊備份沒有 time 仍合法（排序規則有處理）。
  * - Transaction.feeForTransferId（T03）：只在修改／刪除轉帳時掃描找手續費，不建索引；舊資料沒有手續費。
  * - Account.group（A02）：帳戶頁在記憶體裡分組，不建索引；舊帳戶與舊備份沒有 group 即「未分組」。
+ * - Transaction.projectId、projects 表（X04）：v1 就已建好 projectId 索引與 projects 表，備份也一直包含 projects，
+ *   所以加上專案的讀寫方法不必升 Dexie 版本或備份格式；舊交易沒有 projectId 就是「不屬於專案」。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

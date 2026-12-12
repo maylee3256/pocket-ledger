@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { BackupFormatError } from "../dataTransfer/backupMigration";
 import backupV1 from "../dataTransfer/fixtures/ledgerBackup.v1.json";
 import { CategoryInUseError, CategoryRuleError } from "../dataTransfer/categories";
+import { ProjectInUseError } from "../dataTransfer/projects";
 import { LedgerIntegrityError } from "../dataTransfer/ledgerIntegrity";
-import type { Account, Category, LedgerBackup, Transaction } from "../interface/ledger";
+import type { Account, Category, LedgerBackup, Project, Transaction } from "../interface/ledger";
 import type { LedgerSource } from "./LedgerSource";
 import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
 
@@ -224,6 +225,108 @@ export function runLedgerSourceContract(
           await expect(source.mergeCategory(from, to)).rejects.toThrow(CategoryRuleError);
           expect(await snapshot()).toEqual(before);
         });
+      });
+    });
+
+    describe("專案（X04）", () => {
+      it("新資料來源沒有專案；存入後可讀回，可選欄位原樣保存", async () => {
+        expect(await source.listProjects()).toEqual([]);
+        const trip = project({ id: "trip", startDate: "2026-12-01", endDate: "2026-12-05" });
+        await source.saveProject(trip);
+        expect(await source.listProjects()).toEqual([trip]);
+      });
+
+      it("未封存在前，同組依開始日期新的在前，沒填日期的排後面", async () => {
+        await source.saveProject(project({ id: "old", startDate: "2025-01-01", archived: true }));
+        await source.saveProject(project({ id: "nodate", name: "無日期" }));
+        await source.saveProject(project({ id: "a", startDate: "2026-01-01" }));
+        await source.saveProject(project({ id: "b", startDate: "2026-06-01" }));
+        expect((await source.listProjects()).map((p) => p.id)).toEqual(["b", "a", "nodate", "old"]);
+      });
+
+      it("同 id 再存一次是更新（改名、封存）；改到回傳物件不影響已存資料", async () => {
+        await source.saveProject(project({ id: "trip", name: "東京" }));
+        await source.saveProject(project({ id: "trip", name: "東京五日", archived: true }));
+        const list = await source.listProjects();
+        expect(list).toEqual([project({ id: "trip", name: "東京五日", archived: true })]);
+        list[0].name = "被改掉";
+        expect((await source.listProjects())[0].name).toBe("東京五日");
+      });
+
+      it("計算專案的交易筆數，只算 projectId 相符的（轉帳也算）", async () => {
+        await source.saveTransaction(tx({ id: "t1", projectId: "trip" }));
+        await source.saveTransaction(
+          tx({
+            id: "t2",
+            type: "transfer",
+            toAccountId: "bank",
+            categoryId: undefined,
+            projectId: "trip",
+          }),
+        );
+        await source.saveTransaction(tx({ id: "t3", projectId: "home" }));
+        await source.saveTransaction(tx({ id: "t4" }));
+        expect(await source.countProjectTransactions("trip")).toBe(2);
+        expect(await source.countProjectTransactions("home")).toBe(1);
+        expect(await source.countProjectTransactions("none")).toBe(0);
+      });
+
+      it("沒有交易的專案可以刪除；刪除不存在的 id 不報錯", async () => {
+        await source.saveProject(project({ id: "trip" }));
+        await source.saveProject(project({ id: "home", name: "裝修" }));
+        await source.deleteProject("trip");
+        await source.deleteProject("missing");
+        expect((await source.listProjects()).map((p) => p.id)).toEqual(["home"]);
+      });
+
+      it("有交易的專案刪除會拒絕，專案與交易的 projectId 都保留", async () => {
+        await source.saveProject(project({ id: "trip" }));
+        await source.saveTransaction(tx({ id: "t1", projectId: "trip" }));
+        await expect(source.deleteProject("trip")).rejects.toThrow(ProjectInUseError);
+        await expect(source.deleteProject("trip")).rejects.toThrow(/只能封存/);
+        expect((await source.listProjects()).map((p) => p.id)).toEqual(["trip"]);
+        expect((await source.listTransactions())[0].projectId).toBe("trip");
+      });
+
+      it("查詢 projectId 只回傳該專案的交易，可跟期間、類型組合", async () => {
+        await source.saveTransaction(tx({ id: "a", projectId: "trip", date: "2026-12-01" }));
+        await source.saveTransaction(
+          tx({
+            id: "b",
+            projectId: "trip",
+            date: "2026-12-03",
+            type: "income",
+            categoryId: "salary",
+          }),
+        );
+        await source.saveTransaction(tx({ id: "c", projectId: "home", date: "2026-12-02" }));
+        await source.saveTransaction(tx({ id: "d", date: "2026-12-02" }));
+        expect((await source.listTransactions({ projectId: "trip" })).map((t) => t.id)).toEqual([
+          "b",
+          "a",
+        ]);
+        expect(
+          (await source.listTransactions({ projectId: "trip", to: "2026-12-02" })).map((t) => t.id),
+        ).toEqual(["a"]);
+        expect(
+          (await source.listTransactions({ projectId: "trip", types: ["income"] })).map(
+            (t) => t.id,
+          ),
+        ).toEqual(["b"]);
+        expect(await source.listTransactions({ projectId: "none" })).toEqual([]);
+      });
+
+      it("專案匯出再還原後完整保留", async () => {
+        await source.saveProject(project({ id: "trip", startDate: "2026-12-01" }));
+        await source.saveTransaction(tx({ id: "t1", projectId: "trip" }));
+        const backup = await source.exportAll();
+        await source.importAll(emptyBackup());
+        expect(await source.listProjects()).toEqual([]);
+        await source.importAll(backup);
+        expect(await source.listProjects()).toEqual([
+          project({ id: "trip", startDate: "2026-12-01" }),
+        ]);
+        expect(await source.countProjectTransactions("trip")).toBe(1);
       });
     });
 
@@ -613,6 +716,10 @@ function account(overrides: Partial<Account> = {}): Account {
 
 function category(overrides: Partial<Category> = {}): Category {
   return { id: "food", name: "飲食", kind: "expense", archived: false, sortOrder: 0, ...overrides };
+}
+
+function project(overrides: Partial<Project> = {}): Project {
+  return { id: "trip", name: overrides.id ?? "trip", archived: false, ...overrides };
 }
 
 function tx(overrides: Partial<Transaction> = {}): Transaction {
