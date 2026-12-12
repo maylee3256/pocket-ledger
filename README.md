@@ -65,6 +65,7 @@ app ──► components ──► libs/design-system
 ## 慣例
 
 - 金額一律存整數最小單位，顯示才換算（`dataTransfer/money.ts`）。
+- 畫面上的金額一律用 `components/Money`；toast、aria-label、title、圖表軸與 tooltip 用 `useAmountFormatter()`（`contexts/HideAmountsProvider`），隱藏金額（S03）才會一起生效。`src/app`、`src/components` 直接呼叫 `formatAmount` 會被 `Money/moneyUsage.test.ts` 擋下，細節見 `Money.tsx` 開頭註解。
 - 新增選單：改 `project-library/config/navigation.ts`，href 打錯會在型別檢查時報錯。
 - 新增環境變數：在 `config/env.ts` 的 schema 與 parse 物件各加一行，並補到 `.env.example`。
 - 新增 UI 元件：`npx shadcn@latest add <name>`，會輸出到 `libs/design-system/components/`。

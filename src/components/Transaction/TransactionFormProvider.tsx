@@ -11,11 +11,11 @@ import {
 } from "react";
 import { BottomSheet } from "@/components/BottomSheet/BottomSheet";
 import { useToast } from "@/components/Toast/ToastProvider";
+import { useAmountFormatter } from "@/project-library/contexts/HideAmountsProvider";
 import {
   useLedgerRevision,
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
-import { formatAmount } from "@/project-library/dataTransfer/money";
 import { findTransferFee, transactionTypeLabel } from "@/project-library/dataTransfer/transactions";
 import type {
   Account,
@@ -60,6 +60,7 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   const { source, notifyChanged } = useLedgerSource();
   const revision = useLedgerRevision();
   const { show: showToast, dismiss: dismissToast } = useToast();
+  const formatForDisplay = useAmountFormatter();
   const [lists, setLists] = useState<LedgerLists>();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<FormState>({ key: 0, options: {}, loading: false });
@@ -114,12 +115,13 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
       setOpen(false);
       const currency = lists?.accounts.find((a) => a.id === tx.accountId)?.currency;
       const verb = form.options.transaction ? "已更新" : "已記錄";
-      const feeText = fee ? `（手續費 ${formatAmount(fee.amount, currency)}）` : "";
+      // 隱藏金額（S03）時 toast 也只顯示 $***
+      const feeText = fee ? `（手續費 ${formatForDisplay(fee.amount, currency)}）` : "";
       showToast({
-        message: `${verb}${transactionTypeLabel(tx.type)} ${formatAmount(tx.amount, currency)}${feeText}`,
+        message: `${verb}${transactionTypeLabel(tx.type)} ${formatForDisplay(tx.amount, currency)}${feeText}`,
       });
     },
-    [source, notifyChanged, lists, form.options.transaction, showToast],
+    [source, notifyChanged, lists, form.options.transaction, showToast, formatForDisplay],
   );
 
   const editing = form.options.transaction;

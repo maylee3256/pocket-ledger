@@ -3,4 +3,6 @@ export const LOCAL_STORAGE_KEYS = {
   themeMode: "pocket-ledger:theme-mode",
   accentColor: "pocket-ledger:accent-color",
   lastBackupAt: "pocket-ledger:last-backup-at",
+  /** S03 隱藏金額；"1" 為隱藏，其他（含沒設）為顯示 */
+  hideAmounts: "pocket-ledger:hide-amounts",
 } as const;
