@@ -493,7 +493,16 @@ export function TransactionForm({
           </p>
         )}
         {editingText ? (
-          <Button type="submit" size="lg" className="h-11 w-full" disabled={saving}>
+          <Button
+            type="submit"
+            size="lg"
+            className="h-11 w-full"
+            disabled={saving}
+            // 這顆按鈕只在備註有焦點時存在；按下時若讓焦點離開輸入框，
+            // onBlur 會先把按鈕換回數字鍵盤，click 就落空。擋掉預設的焦點轉移即可。
+            onPointerDown={(e) => e.preventDefault()}
+            onMouseDown={(e) => e.preventDefault()}
+          >
             儲存
           </Button>
         ) : (
