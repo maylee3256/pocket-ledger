@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AppShell } from "@/components/Layout/AppShell";
+import { PwaRegistrar } from "@/components/Pwa/PwaRegistrar";
 import { appConfig, withBasePath } from "@/project-library/config/appConfig";
 import { AppProvider } from "@/project-library/contexts";
 import { accentInitScript } from "@/project-library/contexts/AccentColorProvider";
@@ -52,6 +53,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: accentInitScript }} />
       </head>
       <body className="min-h-full">
+        <PwaRegistrar />
         <AppProvider>
           <AppShell>{children}</AppShell>
         </AppProvider>
