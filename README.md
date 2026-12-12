@@ -72,3 +72,15 @@ app ──► components ──► libs/design-system
 - 改資料模型（`interface/ledger.ts`）：新欄位一律可選；要加索引或補舊資料就在 `fetcher/ledgerSchema.ts` 尾端加 Dexie 版本（可帶 `upgrade`）；舊備份還原後不合新規則就把 `LEDGER_BACKUP_FORMAT_VERSION` 加 1、在 `dataTransfer/backupMigration.ts` 加 vN → vN+1 升級函式、存一份新版 fixture 到 `dataTransfer/fixtures/`。完整步驟見 `ledgerSchema.ts` 開頭註解。
 - 測試與被測檔同層：`xxx.test.ts`。
 - 註解用繁體中文，說明「為什麼」。
+
+## 跟公司專案架構指引的差異
+
+| 指引做法                             | 本專案                             | 原因                       |
+| ------------------------------------ | ---------------------------------- | -------------------------- |
+| `public/routes.json` + `library.add` | `navigation.ts` + typedRoutes      | 型別安全，icon 直接 import |
+| `check-app-config.js`                | `env.ts` 用 zod 驗證               | 變數少，schema 驗證更直接  |
+| 三個 submodule                       | `src/libs/` 一般資料夾             | 個人專案，先不拆 repo      |
+| antd + FontAwesome                   | shadcn/ui + lucide-react           | 手機 UI、元件原始碼可改    |
+| Tailwind 3 preset                    | Tailwind v4 `@theme`（tokens.css） | v4 CSS-first               |
+| `strict: false`                      | `strict: true`                     | 帳務靠型別抓錯             |
+| zip + ps1/pl 伺服器                  | GitHub Pages                       | 免費 HTTPS 靜態託管        |

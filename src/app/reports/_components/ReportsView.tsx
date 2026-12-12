@@ -7,7 +7,8 @@ import {
 } from "@/project-library/contexts/LedgerSourceProvider";
 import { useLedgerUIStore } from "@/project-library/contexts/zustand/LedgerUIStoreContext";
 import { monthRange, type MonthKey } from "@/project-library/dataTransfer/dailyGroups";
-import type { Account, Transaction } from "@/project-library/interface/ledger";
+import type { Account, Category, Transaction } from "@/project-library/interface/ledger";
+import { CategoryPieSection } from "./CategoryPieSection";
 import { MonthlyOverviewSection } from "./MonthlyOverviewSection";
 import { ReportMonthSwitcher } from "./ReportMonthSwitcher";
 
@@ -19,14 +20,15 @@ export interface MonthReportData {
   month: MonthKey;
   transactions: Transaction[];
   accounts: Account[];
+  /** 全部分類（含封存），R02 分類圓餅用 */
+  categories: Category[];
 }
 
 /**
  * 報表頁（R01 起）：上方月份切換（跟首頁共用 LedgerUIStore 的月份），下方由上而下排區塊。
  *
  * 之後的區塊照這個位置加，不必改資料讀取：
- * - R02 分類圓餅：吃 MonthReportData（需要分類時在下面 Promise.all 加 listCategories），
- *   放在 MonthlyOverviewSection 下面。
+ * - R02 分類圓餅（CategoryPieSection）：吃 MonthReportData，放在 MonthlyOverviewSection 下面。
  * - R03 收支趨勢：看的是近 6／12 個月，範圍跟單月不同，元件自己查、只拿 month 當終點，
  *   放在 R02 下面。
  */
@@ -38,9 +40,13 @@ export function ReportsView() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([source.listAccounts(), source.listTransactions(monthRange(month))])
-      .then(([accounts, transactions]) => {
-        if (!cancelled) setLoaded({ month, transactions, accounts });
+    Promise.all([
+      source.listAccounts(),
+      source.listTransactions(monthRange(month)),
+      source.listCategories(),
+    ])
+      .then(([accounts, transactions, categories]) => {
+        if (!cancelled) setLoaded({ month, transactions, accounts, categories });
       })
       .catch((e: unknown) => console.error("讀取報表資料失敗", e));
     return () => {
@@ -55,7 +61,8 @@ export function ReportsView() {
     <div className="space-y-4 p-4">
       <ReportMonthSwitcher />
       <MonthlyOverviewSection data={current} />
-      {/* R02 分類圓餅、R03 收支趨勢的區塊接在這裡（見上方註解） */}
+      <CategoryPieSection data={current} />
+      {/* R03 收支趨勢的區塊接在這裡（見上方註解） */}
     </div>
   );
 }
