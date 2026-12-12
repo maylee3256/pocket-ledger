@@ -1,4 +1,4 @@
-import type { Category, CategoryKind, ID } from "../interface/ledger";
+import type { Budget, Category, CategoryKind, ID, RecurringRule } from "../interface/ledger";
 import { LedgerIntegrityError } from "./ledgerIntegrity";
 import { compareBySortOrder } from "./transactionQuery";
 
@@ -23,20 +23,35 @@ export class CategoryRuleError extends LedgerIntegrityError {
   }
 }
 
-export type CategoryDeleteBlocker = "has-transactions" | "has-children";
+export type CategoryDeleteBlocker =
+  | "has-transactions"
+  | "has-children"
+  /** X01：週期規則的範本用這個分類 */
+  | "has-recurring"
+  /** X05：預算的分類範圍含這個分類 */
+  | "has-budgets";
 
-/** 刪除被擋下：有交易只能封存；有子分類要先刪除或移走子分類 */
+const DELETE_BLOCKER_MESSAGE: Record<CategoryDeleteBlocker, (id: ID, count: number) => string> = {
+  "has-transactions": (id, n) => `分類 ${id} 有 ${n} 筆交易，只能封存不能刪除`,
+  "has-children": (id, n) => `分類 ${id} 底下還有 ${n} 個子分類，請先刪除或移走子分類`,
+  // 規則與預算不能默默改掉（刪掉後會指向不存在的分類），請使用者自己決定：改、刪，或用合併一次改到別的分類
+  "has-recurring": (_, n) =>
+    `有 ${n} 個週期規則使用這個分類，請先修改或刪除規則，或用「合併」改到其他分類`,
+  "has-budgets": (_, n) =>
+    `有 ${n} 個預算包含這個分類，請先修改或刪除預算，或用「合併」改到其他分類`,
+};
+
+/**
+ * 刪除被擋下：有交易只能封存；有子分類要先刪除或移走子分類；
+ * 被週期規則或預算引用時要先改掉引用（否則留下指向不存在分類的懸空參照）。
+ */
 export class CategoryInUseError extends LedgerIntegrityError {
   constructor(
     readonly categoryId: ID,
     readonly reason: CategoryDeleteBlocker,
     readonly count: number,
   ) {
-    super(
-      reason === "has-transactions"
-        ? `分類 ${categoryId} 有 ${count} 筆交易，只能封存不能刪除`
-        : `分類 ${categoryId} 底下還有 ${count} 個子分類，請先刪除或移走子分類`,
-    );
+    super(DELETE_BLOCKER_MESSAGE[reason](categoryId, count));
     this.name = "CategoryInUseError";
   }
 }
@@ -150,14 +165,35 @@ export function moveCategory(
 }
 
 /** 刪除前的判斷；資料來源的 deleteCategory 與畫面共用同一套規則 */
-export function assertCanDeleteCategory(
-  categoryId: ID,
-  usage: { transactionCount: number; childCount: number },
-): void {
+export function assertCanDeleteCategory(categoryId: ID, usage: CategoryUsage): void {
   if (usage.transactionCount > 0) {
     throw new CategoryInUseError(categoryId, "has-transactions", usage.transactionCount);
   }
   if (usage.childCount > 0) {
     throw new CategoryInUseError(categoryId, "has-children", usage.childCount);
   }
+  if ((usage.recurringCount ?? 0) > 0) {
+    throw new CategoryInUseError(categoryId, "has-recurring", usage.recurringCount!);
+  }
+  if ((usage.budgetCount ?? 0) > 0) {
+    throw new CategoryInUseError(categoryId, "has-budgets", usage.budgetCount!);
+  }
+}
+
+export interface CategoryUsage {
+  transactionCount: number;
+  childCount: number;
+  recurringCount?: number;
+  budgetCount?: number;
+}
+
+/** 引用這個分類的週期規則與預算數（刪除前檢查用；兩種資料來源共用） */
+export function countCategoryReferences(
+  categoryId: ID,
+  data: { recurring: readonly RecurringRule[]; budgets: readonly Budget[] },
+): Pick<CategoryUsage, "recurringCount" | "budgetCount"> {
+  return {
+    recurringCount: data.recurring.filter((r) => r.template.categoryId === categoryId).length,
+    budgetCount: data.budgets.filter((b) => b.categoryIds?.includes(categoryId)).length,
+  };
 }

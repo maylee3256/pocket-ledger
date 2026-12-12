@@ -115,11 +115,31 @@ export interface Budget {
   projectId?: ID;
 }
 
+export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";
+
+/**
+ * X01 週期交易規則。開啟 App 時把 nextDate ≤ 今天的每一期補產生成交易（dataTransfer/recurring.ts）。
+ * 週期日期一律由 anchorDate 起算（第 k 期 = anchorDate + k × interval 個單位），不由上一期往後推：
+ * 31 日的月規則遇到 2 月記在月底，3 月又回到 31 日，不會一路漂到 28 日。
+ */
 export interface RecurringRule {
   id: ID;
-  frequency: "daily" | "weekly" | "monthly" | "yearly";
+  frequency: RecurringFrequency;
+  /** 每幾個單位一次（正整數），例如 frequency=weekly、interval=2 是每兩週 */
   interval: number;
+  /** 下一次要產生的日期；補產生後在同一個資料庫交易內往後推 */
   nextDate: ISODate;
+  /**
+   * X01：週期的起算日（第一期）。可選：沒有時以 nextDate 當起算日，第一次補產生就會寫入。
+   * 不查詢、不建索引，所以沒有升 Dexie 版本。
+   */
+  anchorDate?: ISODate;
+  /** X01：最後一期不晚於這天（含）；沒有代表不結束。不建索引 */
+  endDate?: ISODate;
+  /**
+   * 產生交易用的範本。外幣帳戶的收支存 rate，每期用這個匯率重算 baseAmount（不自動抓匯率）；
+   * time 不使用（週期交易沒有時間）。
+   */
   template: Omit<Transaction, "id" | "date" | "createdAt" | "updatedAt">;
 }
 

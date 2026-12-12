@@ -4,8 +4,17 @@ import {
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
-import { assertCanDeleteCategory } from "../dataTransfer/categories";
-import { assertCanDeleteProject, compareProjects } from "../dataTransfer/projects";
+import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
+import {
+  assertCanDeleteProject,
+  compareProjects,
+  countProjectReferences,
+} from "../dataTransfer/projects";
+import {
+  compareRecurringRules,
+  planRecurringRun,
+  validateRecurringRule,
+} from "../dataTransfer/recurring";
 import {
   planCategoryMerge,
   remapBudgetCategory,
@@ -80,6 +89,10 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       assertCanDeleteCategory(id, {
         transactionCount: await source.countCategoryTransactions(id),
         childCount: [...categories.values()].filter((c) => c.parentId === id).length,
+        ...countCategoryReferences(id, {
+          recurring: [...recurring.values()],
+          budgets: [...budgets.values()],
+        }),
       });
       categories.delete(id);
     },
@@ -114,7 +127,14 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       return [...transactions.values()].filter((t) => t.projectId === projectId).length;
     },
     async deleteProject(id) {
-      assertCanDeleteProject(id, await source.countProjectTransactions(id));
+      assertCanDeleteProject(
+        id,
+        await source.countProjectTransactions(id),
+        countProjectReferences(id, {
+          recurring: [...recurring.values()],
+          budgets: [...budgets.values()],
+        }),
+      );
       projects.delete(id);
     },
 
@@ -138,6 +158,35 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
     },
     async deleteTransaction(id) {
       transactions.delete(id);
+    },
+
+    async listRecurringRules() {
+      return values(recurring).sort(compareRecurringRules);
+    },
+    async saveRecurringRule(rule) {
+      validateRecurringRule(rule);
+      recurring.set(rule.id, structuredClone(rule));
+    },
+    async deleteRecurringRule(id) {
+      recurring.delete(id);
+    },
+    async runRecurringRules({ today, primaryCurrency, now = Date.now() }) {
+      // 跟 Dexie 版同一套：先算完、全部驗證過才寫入；已存在的 id 略過不覆蓋
+      const due = values(recurring).filter((r) => r.nextDate <= today);
+      const accountsById = new Map([...accounts.values()].map((a) => [a.id, a]));
+      const plans = planRecurringRun(due, { today, now, accountsById, primaryCurrency });
+      const candidates = plans.flatMap((p) => p.transactions);
+      candidates.forEach(assertValidTransaction);
+      const fresh = candidates.filter((t) => !transactions.has(t.id));
+      fresh.forEach((t) => transactions.set(t.id, structuredClone(t)));
+      plans.forEach((p) => recurring.set(p.rule.id, structuredClone(p.rule)));
+      const freshIds = new Set(fresh.map((t) => t.id));
+      return {
+        created: fresh.length,
+        ruleIds: plans
+          .filter((p) => p.transactions.some((t) => freshIds.has(t.id)))
+          .map((p) => p.rule.id),
+      };
     },
 
     async exportAll() {

@@ -1,10 +1,13 @@
+import type { RecurringRunResult } from "../dataTransfer/recurring";
 import type {
   Account,
   Category,
+  CurrencyCode,
   ID,
   ISODate,
   LedgerBackup,
   Project,
+  RecurringRule,
   Transaction,
   TransactionType,
 } from "../interface/ledger";
@@ -23,7 +26,8 @@ export interface LedgerSource {
   /** 使用這個分類的交易筆數（categoryId 相符）；有交易的分類只能封存不能刪 */
   countCategoryTransactions(categoryId: ID): Promise<number>;
   /**
-   * 刪除分類。有交易或底下還有子分類時丟 CategoryInUseError（dataTransfer/categories.ts），不刪任何資料。
+   * 刪除分類。有交易、底下還有子分類，或被週期規則（X01）、預算（X05）引用時
+   * 丟 CategoryInUseError（dataTransfer/categories.ts），不刪任何資料。
    * 刪除不存在的 id 不報錯。
    */
   deleteCategory(id: ID): Promise<void>;
@@ -41,7 +45,7 @@ export interface LedgerSource {
   /** 使用這個專案的交易筆數（projectId 相符）；有交易的專案只能封存不能刪 */
   countProjectTransactions(projectId: ID): Promise<number>;
   /**
-   * 刪除專案。有交易時丟 ProjectInUseError（dataTransfer/projects.ts），不刪任何資料；
+   * 刪除專案。有交易，或被週期規則、預算引用時丟 ProjectInUseError（dataTransfer/projects.ts），不刪任何資料；
    * 不會去改交易的 projectId。刪除不存在的 id 不報錯。
    */
   deleteProject(id: ID): Promise<void>;
@@ -56,12 +60,34 @@ export interface LedgerSource {
   saveTransactions(txs: readonly Transaction[], options?: SaveTransactionsOptions): Promise<void>;
   deleteTransaction(id: ID): Promise<void>;
 
+  /** X01 週期規則；依 compareRecurringRules 排序（進行中依下一次日期，已結束的在後） */
+  listRecurringRules(): Promise<RecurringRule[]>;
+  /** 新增或更新（同 id 覆蓋）；不合法丟 RecurringRuleError（dataTransfer/recurring.ts 的 validateRecurringRule） */
+  saveRecurringRule(rule: RecurringRule): Promise<void>;
+  /** 刪除規則；已產生的交易保留（它們就是一般交易）。刪除不存在的 id 不報錯 */
+  deleteRecurringRule(id: ID): Promise<void>;
+  /**
+   * 補產生到期的週期交易（nextDate ≤ today 的規則），規則見 dataTransfer/recurring.ts。
+   * 讀規則、寫交易、推進 nextDate 都在同一個讀寫交易內：任何一步失敗都不改任何資料。
+   * 已存在的交易 id 略過不覆蓋，所以重跑、同時跑兩次都不會重複產生。
+   */
+  runRecurringRules(options: RunRecurringOptions): Promise<RecurringRunResult>;
+
   exportAll(): Promise<LedgerBackup>;
   /**
    * 還原會覆蓋現有資料。收 unknown 是因為備份檔可能是舊版格式（JSON.parse 的結果），
    * 實作要先經過 migrateBackup 升到目前版本，再驗證、寫入；格式不對丟 BackupFormatError。
    */
   importAll(backup: unknown): Promise<void>;
+}
+
+export interface RunRecurringOptions {
+  /** 補產生到這天（含），當地日期 */
+  today: ISODate;
+  /** 外幣範本換算 baseAmount 用的主幣別（appConfig.defaultCurrency） */
+  primaryCurrency: CurrencyCode;
+  /** 產生的交易的 createdAt；省略用 Date.now() */
+  now?: number;
 }
 
 export interface SaveTransactionsOptions {

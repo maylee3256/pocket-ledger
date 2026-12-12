@@ -132,3 +132,53 @@ describe("Dexie 分類合併", () => {
     expect(await source.countCategoryTransactions("a")).toBe(1);
   });
 });
+
+describe("Dexie 週期交易（X01）", () => {
+  const rent = {
+    id: "rent",
+    frequency: "monthly" as const,
+    interval: 1,
+    nextDate: "2026-01-31",
+    template: { type: "expense" as const, amount: 20000, accountId: "cash" },
+  };
+  const options = { today: "2026-03-31", primaryCurrency: "TWD", now: 1 };
+
+  it("推進 nextDate 時失敗：交易也不寫入，下次重跑結果完整且不重複", async () => {
+    const source = newSource();
+    await source.saveRecurringRule(rent);
+    const fail = () => {
+      throw new Error("模擬寫入失敗");
+    };
+    source.db.recurring.hook("updating", fail);
+    await expect(source.runRecurringRules(options)).rejects.toThrow("模擬寫入失敗");
+    source.db.recurring.hook("updating").unsubscribe(fail);
+
+    expect(await source.listTransactions()).toEqual([]);
+    expect((await source.listRecurringRules())[0].nextDate).toBe("2026-01-31");
+
+    expect((await source.runRecurringRules(options)).created).toBe(3);
+    expect((await source.runRecurringRules(options)).created).toBe(0);
+    expect(await source.listTransactions()).toHaveLength(3);
+  });
+
+  it("App 同時開兩次（兩個連線開同一個資料庫）同時補產生，不重複", async () => {
+    const name = `${LEDGER_DB_NAME}-two-tabs-${++counter}`;
+    const dbOptions = { dbName: name, dexieOptions: { indexedDB, IDBKeyRange } };
+    const tabA = createDexieSource(dbOptions);
+    const tabB = createDexieSource(dbOptions);
+    opened.push(tabA.db, tabB.db);
+    await tabA.saveRecurringRule(rent);
+
+    const [a, b] = await Promise.all([
+      tabA.runRecurringRules(options),
+      tabB.runRecurringRules(options),
+    ]);
+    expect(a.created + b.created).toBe(3);
+    expect((await tabB.listTransactions()).map((t) => t.date)).toEqual([
+      "2026-03-31",
+      "2026-02-28",
+      "2026-01-31",
+    ]);
+    expect((await tabA.listRecurringRules())[0].nextDate).toBe("2026-04-30");
+  });
+});

@@ -5,6 +5,7 @@ import {
   buildCategoryTree,
   CategoryInUseError,
   CategoryRuleError,
+  countCategoryReferences,
   isCategoryArchived,
   moveCategory,
   nextSortOrder,
@@ -175,5 +176,48 @@ describe("assertCanDeleteCategory", () => {
     expect(() =>
       assertCanDeleteCategory("food", { transactionCount: 0, childCount: 0 }),
     ).not.toThrow();
+  });
+
+  it("被週期規則或預算引用時拒絕，訊息提示可以用合併", () => {
+    const usage = { transactionCount: 0, childCount: 0 };
+    expect(() => assertCanDeleteCategory("food", { ...usage, recurringCount: 1 })).toThrow(
+      /1 個週期規則.*合併/,
+    );
+    expect(() => assertCanDeleteCategory("food", { ...usage, budgetCount: 2 })).toThrow(
+      /2 個預算.*合併/,
+    );
+    expect(() =>
+      assertCanDeleteCategory("food", { ...usage, recurringCount: 0, budgetCount: 0 }),
+    ).not.toThrow();
+  });
+});
+
+describe("countCategoryReferences", () => {
+  it("數範本 categoryId 相符的規則、categoryIds 包含的預算", () => {
+    const template = { type: "expense" as const, amount: 1, accountId: "cash" };
+    expect(
+      countCategoryReferences("food", {
+        recurring: [
+          {
+            id: "r1",
+            frequency: "monthly",
+            interval: 1,
+            nextDate: "2027-01-01",
+            template: { ...template, categoryId: "food" },
+          },
+          {
+            id: "r2",
+            frequency: "monthly",
+            interval: 1,
+            nextDate: "2027-01-01",
+            template: { ...template, categoryId: "other" },
+          },
+        ],
+        budgets: [
+          { id: "b1", name: "a", period: "monthly", limit: 1, categoryIds: ["other", "food"] },
+          { id: "b2", name: "b", period: "monthly", limit: 1 },
+        ],
+      }),
+    ).toEqual({ recurringCount: 1, budgetCount: 1 });
   });
 });

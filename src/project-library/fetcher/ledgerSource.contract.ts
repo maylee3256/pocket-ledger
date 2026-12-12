@@ -4,7 +4,14 @@ import backupV1 from "../dataTransfer/fixtures/ledgerBackup.v1.json";
 import { CategoryInUseError, CategoryRuleError } from "../dataTransfer/categories";
 import { ProjectInUseError } from "../dataTransfer/projects";
 import { LedgerIntegrityError } from "../dataTransfer/ledgerIntegrity";
-import type { Account, Category, LedgerBackup, Project, Transaction } from "../interface/ledger";
+import type {
+  Account,
+  Category,
+  LedgerBackup,
+  Project,
+  RecurringRule,
+  Transaction,
+} from "../interface/ledger";
 import type { LedgerSource } from "./LedgerSource";
 import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
 
@@ -327,6 +334,177 @@ export function runLedgerSourceContract(
           project({ id: "trip", startDate: "2026-12-01" }),
         ]);
         expect(await source.countProjectTransactions("trip")).toBe(1);
+      });
+    });
+
+    describe("刪除時的引用檢查（X01、X05）", () => {
+      const rule = (o: Partial<RecurringRule> = {}): RecurringRule => ({
+        id: "r1",
+        frequency: "monthly",
+        interval: 1,
+        nextDate: "2027-01-01",
+        template: { type: "expense", amount: 100, accountId: "cash", categoryId: "food" },
+        ...o,
+      });
+
+      it("被週期規則使用的分類不能刪；刪掉規則後可以刪", async () => {
+        await source.saveCategory(category({ id: "food" }));
+        await source.saveRecurringRule(rule());
+        await expect(source.deleteCategory("food")).rejects.toMatchObject({
+          name: "CategoryInUseError",
+          reason: "has-recurring",
+          count: 1,
+        });
+        expect(await source.listCategories()).toHaveLength(1);
+        await source.deleteRecurringRule("r1");
+        await source.deleteCategory("food");
+        expect(await source.listCategories()).toEqual([]);
+      });
+
+      it("被預算包含的分類不能刪，預算不變", async () => {
+        await source.importAll({
+          ...emptyBackup(),
+          categories: [category({ id: "food" })],
+          budgets: [
+            { id: "b1", name: "餐費", period: "monthly", limit: 5000, categoryIds: ["food"] },
+          ],
+        });
+        await expect(source.deleteCategory("food")).rejects.toMatchObject({
+          reason: "has-budgets",
+        });
+        expect((await source.exportAll()).budgets[0].categoryIds).toEqual(["food"]);
+      });
+
+      it("被週期規則或預算使用的專案不能刪", async () => {
+        await source.saveProject(project({ id: "trip" }));
+        await source.saveRecurringRule(
+          rule({ template: { type: "expense", amount: 1, accountId: "cash", projectId: "trip" } }),
+        );
+        await expect(source.deleteProject("trip")).rejects.toMatchObject({
+          name: "ProjectInUseError",
+          reason: "has-recurring",
+        });
+        await source.deleteRecurringRule("r1");
+        await source.importAll({
+          ...(await source.exportAll()),
+          budgets: [{ id: "b1", name: "旅費", period: "custom", limit: 1, projectId: "trip" }],
+        });
+        await expect(source.deleteProject("trip")).rejects.toMatchObject({ reason: "has-budgets" });
+        expect(await source.listProjects()).toHaveLength(1);
+      });
+    });
+
+    describe("週期交易（X01）", () => {
+      const rent = (o: Partial<RecurringRule> = {}): RecurringRule => ({
+        id: "rent",
+        frequency: "monthly",
+        interval: 1,
+        nextDate: "2026-01-31",
+        template: { type: "expense", amount: 20000, accountId: "cash", categoryId: "rent" },
+        ...o,
+      });
+      const run = (today: string) =>
+        source.runRecurringRules({ today, primaryCurrency: "TWD", now: 5 });
+
+      beforeEach(async () => {
+        await source.saveAccount(account({ id: "cash" }));
+      });
+
+      it("存入後可讀回，依下一次日期排序；可刪除，刪除不存在的 id 不報錯", async () => {
+        await source.saveRecurringRule(rent({ id: "b", nextDate: "2027-02-01" }));
+        await source.saveRecurringRule(
+          rent({ id: "a", nextDate: "2027-01-01", endDate: "2027-12-31" }),
+        );
+        expect((await source.listRecurringRules()).map((r) => r.id)).toEqual(["a", "b"]);
+        expect((await source.listRecurringRules())[0].endDate).toBe("2027-12-31");
+        await source.deleteRecurringRule("a");
+        await source.deleteRecurringRule("missing");
+        expect((await source.listRecurringRules()).map((r) => r.id)).toEqual(["b"]);
+      });
+
+      it("不合法的規則拒絕寫入", async () => {
+        await expect(source.saveRecurringRule(rent({ interval: 0 }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+        expect(await source.listRecurringRules()).toEqual([]);
+      });
+
+      it("補產生到今天，月底日期正確，nextDate 同時推進", async () => {
+        await source.saveRecurringRule(rent());
+        const result = await run("2026-03-31");
+        expect(result).toEqual({ created: 3, ruleIds: ["rent"] });
+        const txs = await source.listTransactions();
+        expect(txs.map((t) => t.date)).toEqual(["2026-03-31", "2026-02-28", "2026-01-31"]);
+        expect(txs.every((t) => t.amount === 20000 && t.categoryId === "rent")).toBe(true);
+        expect((await source.listRecurringRules())[0]).toMatchObject({
+          anchorDate: "2026-01-31",
+          nextDate: "2026-04-30",
+        });
+      });
+
+      it("同一天跑兩次、同時跑兩次都不重複", async () => {
+        await source.saveRecurringRule(rent());
+        await run("2026-02-28");
+        expect(await run("2026-02-28")).toEqual({ created: 0, ruleIds: [] });
+        await Promise.all([run("2026-04-30"), run("2026-04-30")]);
+        expect((await source.listTransactions()).map((t) => t.date)).toEqual([
+          "2026-04-30",
+          "2026-03-31",
+          "2026-02-28",
+          "2026-01-31",
+        ]);
+      });
+
+      it("nextDate 被還原成舊值（例如上次寫到一半）時，已存在的期數略過、不覆蓋使用者改過的交易", async () => {
+        await source.saveRecurringRule(rent());
+        await run("2026-02-28");
+        const [feb] = await source.listTransactions();
+        await source.saveTransaction({ ...feb, amount: 19000 });
+        // 模擬 nextDate 沒推進：規則回到最初狀態
+        await source.saveRecurringRule(rent());
+        const result = await run("2026-03-31");
+        expect(result.created).toBe(1);
+        const txs = await source.listTransactions();
+        expect(txs.map((t) => [t.date, t.amount])).toEqual([
+          ["2026-03-31", 20000],
+          ["2026-02-28", 19000],
+          ["2026-01-31", 20000],
+        ]);
+      });
+
+      it("刪掉某一期的交易後不會再補回來", async () => {
+        await source.saveRecurringRule(rent());
+        await run("2026-02-28");
+        const [feb] = await source.listTransactions();
+        await source.deleteTransaction(feb.id);
+        await run("2026-02-28");
+        expect((await source.listTransactions()).map((t) => t.date)).toEqual(["2026-01-31"]);
+      });
+
+      it("外幣範本用範本匯率算 baseAmount", async () => {
+        await source.saveAccount(account({ id: "usd", currency: "USD", sortOrder: 1 }));
+        await source.saveRecurringRule(
+          rent({
+            id: "sub",
+            nextDate: "2026-12-05",
+            template: { type: "expense", amount: 1099, accountId: "usd", rate: "31.5" },
+          }),
+        );
+        await run("2026-12-05");
+        expect((await source.listTransactions())[0]).toMatchObject({
+          accountId: "usd",
+          rate: "31.5",
+          baseAmount: 346,
+        });
+      });
+
+      it("還沒到期的規則不產生；規則匯出再還原後保留", async () => {
+        await source.saveRecurringRule(rent({ nextDate: "2027-01-31" }));
+        expect(await run("2026-12-31")).toEqual({ created: 0, ruleIds: [] });
+        const backup = await source.exportAll();
+        await source.importAll(emptyBackup());
+        await source.importAll(backup);
+        expect(await source.listRecurringRules()).toEqual(backup.recurring);
       });
     });
 

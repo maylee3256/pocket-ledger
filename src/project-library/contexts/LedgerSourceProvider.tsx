@@ -10,8 +10,10 @@ import {
 } from "react";
 import { appConfig } from "../config/appConfig";
 import { createDexieSource } from "../fetcher/dexieSource";
+import { todayISO } from "../dataTransfer/transactions";
 import { ensureDefaultLedgerData } from "../fetcher/ensureDefaultLedgerData";
 import type { LedgerSource } from "../fetcher/LedgerSource";
+import { runDueRecurring } from "../fetcher/runDueRecurring";
 
 /**
  * 全 App 共用的帳務資料來源。畫面一律透過 useLedgerSource() 取得，不直接 import dexieSource，
@@ -58,17 +60,37 @@ export function LedgerSourceProvider({
 
   // 第一次開啟（或資料庫被清空）時建立預設分類與「現金」帳戶（F04）。
   // 放在 effect 裡：只在瀏覽器執行，靜態輸出階段不會碰到 IndexedDB。
+  //
+  // X01：接著補產生到今天為止的週期交易。iOS 主畫面 App 常常整天停在背景、隔天直接回到前景
+  // 而不重新載入，所以回到前景（visibilitychange）時也補一次；不重複由 runRecurringRules 保證。
   useEffect(() => {
     let active = true;
+    const runRecurring = () =>
+      runDueRecurring(value.source, {
+        today: todayISO(),
+        primaryCurrency: appConfig.defaultCurrency,
+      })
+        .then(({ created }) => {
+          if (created > 0 && active) value.notifyChanged();
+        })
+        .catch((error: unknown) => {
+          console.error("補產生週期交易失敗", error);
+        });
     ensureDefaultLedgerData(value.source, appConfig.defaultCurrency)
       .then((created) => {
         if (created && active) value.notifyChanged();
       })
       .catch((error: unknown) => {
         console.error("建立預設資料失敗", error);
-      });
+      })
+      .then(runRecurring);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void runRecurring();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [value]);
 
