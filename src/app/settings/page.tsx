@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { AccentColorSelect } from "./_components/AccentColorSelect";
+import { BackupSection } from "./_components/BackupSection";
 import { CategoriesLink } from "./_components/CategoriesLink";
 import { SettingsPlaceholder } from "./_components/SettingsPlaceholder";
 import { StorageStatus } from "./_components/StorageStatus";
@@ -12,6 +13,7 @@ export default function Page() {
       <ThemeModeSelect />
       <AccentColorSelect />
       <StorageStatus />
+      <BackupSection />
       <CategoriesLink />
       <SettingsPlaceholder />
     </>
