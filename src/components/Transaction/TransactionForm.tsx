@@ -91,9 +91,19 @@ export function TransactionForm({
   rateDefaults?: ReadonlyMap<CurrencyCode, string>;
   /**
    * X01 週期規則的範本也用這張表單（app/recurring）：日期欄改名（下一次的日期）、隱藏時間（存範本時不帶），
-   * 並在專案欄後面加上頻率等欄位。省略就是一般記帳。
+   * 並在專案欄後面加上頻率等欄位。X02 分期（app/installments）也用這個模式：金額是總額、日期是第一期。
+   * 省略就是一般記帳。
    */
-  recurring?: { dateLabel: string; extraFields: (date: ISODate) => ReactNode };
+  recurring?: {
+    dateLabel: string;
+    /** amountInput 是金額欄目前的輸入（可能是算式），currency 是帳戶幣別；X02 分期用來預覽每期金額 */
+    extraFields: (
+      date: ISODate,
+      amount: { amountInput: string; currency: CurrencyCode },
+    ) => ReactNode;
+    /** X02 分期只能是收支：類型選單不列轉帳 */
+    hideTransfer?: boolean;
+  };
   onSubmit: (submission: TransactionFormSubmission) => Promise<void>;
 }) {
   const rateFor = (c: CurrencyCode) => rateDefaults.get(c) ?? "";
@@ -291,9 +301,14 @@ export function TransactionForm({
         <div
           role="radiogroup"
           aria-label="類型"
-          className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1"
+          className={cn(
+            "grid gap-1 rounded-lg bg-muted p-1",
+            recurring?.hideTransfer ? "grid-cols-2" : "grid-cols-3",
+          )}
         >
-          {TRANSACTION_TYPE_OPTIONS.map((o) => (
+          {TRANSACTION_TYPE_OPTIONS.filter(
+            (o) => !(recurring?.hideTransfer && o.value === "transfer"),
+          ).map((o) => (
             <button
               key={o.value}
               type="button"
@@ -581,7 +596,10 @@ export function TransactionForm({
           keepId={transaction?.projectId}
           onChange={(projectId) => update({ projectId })}
         />
-        {recurring?.extraFields(draft.date)}
+        {recurring?.extraFields(draft.date, {
+          amountInput: draft.amountInput,
+          currency: accountCurrency,
+        })}
       </BottomSheetBody>
 
       <BottomSheetFooter>

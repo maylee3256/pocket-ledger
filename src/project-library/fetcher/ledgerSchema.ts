@@ -51,6 +51,8 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   沒有這種帳戶仍合法——之前匯入的餘額調整是收支，不必改寫，所以不升 Dexie 也不升備份格式。
  * - Transaction.importKey（D04 匯入指紋）：匯入時把現有交易整批讀出比對，不建索引；手動記的交易與舊備份
  *   沒有這欄仍合法，不升 Dexie 也不升備份格式。
+ * - Transaction.installment（X02 分期）：分期頁把交易整批讀出來依 groupId 分組，不建索引；每期都是完整的
+ *   一般收支，舊交易與舊備份沒有這欄就是「不是分期」，不升 Dexie 也不升備份格式。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

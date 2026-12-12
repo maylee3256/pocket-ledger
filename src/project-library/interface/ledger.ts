@@ -23,14 +23,7 @@ export type CurrencyCode = "TWD" | "USD" | "JPY" | (string & {});
  * （accounts.ts 的 isAdjustmentAccount、isRegularAccount）。
  */
 export type AccountType =
-  | "cash"
-  | "bank"
-  | "credit"
-  | "e-wallet"
-  | "investment"
-  | "other"
-  | "debt"
-  | "adjustment";
+  "cash" | "bank" | "credit" | "e-wallet" | "investment" | "other" | "debt" | "adjustment";
 
 export interface Account {
   id: ID;
@@ -120,8 +113,21 @@ export interface Transaction {
    * 匯入後修改交易不會改指紋，所以改過的那筆也不會被重新匯入。不查詢、不建索引（匯入時整批比對）。
    */
   importKey?: string;
+  /**
+   * X02 分期：這筆是哪一組分期的第幾期。一組分期在建立時一次產生全部期數（dataTransfer/installments.ts），
+   * 每期都是一般的收支，可個別修改或刪除；整組修改、刪除時依 groupId 找回同組的交易。
+   * 不查詢、不建索引（分期頁把交易整批讀出來分組），所以沒有升 Dexie 版本。
+   */
+  installment?: TransactionInstallment;
   createdAt: number;
   updatedAt: number;
+}
+
+/** X02：分期資訊；index 從 1 起算，count 是這組的總期數 */
+export interface TransactionInstallment {
+  groupId: ID;
+  index: number;
+  count: number;
 }
 
 export interface Project {
