@@ -20,6 +20,7 @@ import {
 } from "@/project-library/dataTransfer/dailyGroups";
 import type { Account, Category, ID } from "@/project-library/interface/ledger";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
+import { BackupReminder } from "./BackupReminder";
 
 interface LoadedMonth {
   month: string;
@@ -72,6 +73,7 @@ export function TransactionsHome() {
 
   return (
     <div className="space-y-4 p-4">
+      <BackupReminder />
       <div className="flex items-center justify-between">
         <Button variant="ghost" size="icon" aria-label="上個月" onClick={() => shiftMonth(-1)}>
           <ChevronLeft />

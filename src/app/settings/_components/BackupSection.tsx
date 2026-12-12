@@ -58,7 +58,8 @@ export function BackupSection() {
   }
 
   return (
-    <section className="space-y-2 p-4">
+    // id 給首頁備份提醒（D02）的「立即備份」錨點；scroll-mt 避開 sticky 標題列
+    <section id="backup" className="scroll-mt-[calc(4rem+env(safe-area-inset-top))] space-y-2 p-4">
       <h2 className="text-sm font-medium">備份與匯出</h2>
       <div className="divide-y rounded-lg border text-sm">
         <Row

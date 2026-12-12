@@ -7,4 +7,6 @@ export const LOCAL_STORAGE_KEYS = {
   hideAmounts: "pocket-ledger:hide-amounts",
   /** A02 帳戶頁收合中的群組 key（JSON 字串陣列；未分組為空字串） */
   collapsedAccountGroups: "pocket-ledger:collapsed-account-groups",
+  /** D02「稍後提醒」隱藏到的時間（epoch 毫秒） */
+  backupReminderSnoozeUntil: "pocket-ledger:backup-reminder-snooze-until",
 } as const;
