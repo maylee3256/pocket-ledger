@@ -40,6 +40,8 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   所以不會有缺 toAmount 的跨幣別轉帳。
  * - Transaction.projectId、projects 表（X04）：v1 就已建好 projectId 索引與 projects 表，備份也一直包含 projects，
  *   所以加上專案的讀寫方法不必升 Dexie 版本或備份格式；舊交易沒有 projectId 就是「不屬於專案」。
+ * - AccountType 加 "debt"（X03 往來對象）：只是帳戶類型多一個值，借還款存成一般轉帳，不查詢、不建索引；
+ *   舊資料與舊備份沒有這種帳戶仍合法，所以不升 Dexie 也不升備份格式。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

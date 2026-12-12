@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, ChevronRight, Plus, ReceiptText } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, HandCoins, Plus, ReceiptText } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
@@ -19,6 +19,7 @@ import {
   groupAccounts,
   groupActiveAccounts,
   hasAccountGroups,
+  isDebtAccount,
   moveAccount,
   moveAccountGroup,
   nextSortOrder,
@@ -76,35 +77,38 @@ export function AccountsManager() {
     };
   }, [source, revision]);
 
-  const accounts = useMemo(() => data?.accounts ?? [], [data]);
+  // X03 往來對象不列在帳戶頁（在 /debts 管理），但淨資產照樣計入：應收是資產、應付是負債
+  const allAccounts = useMemo(() => data?.accounts ?? [], [data]);
+  const accounts = useMemo(() => allAccounts.filter((a) => !isDebtAccount(a)), [allAccounts]);
+  const debtCount = allAccounts.length - accounts.length;
   const { active, archived } = useMemo(() => groupAccounts(accounts), [accounts]);
   const groups = useMemo(() => groupActiveAccounts(accounts), [accounts]);
   const showGroups = useMemo(() => hasAccountGroups(accounts), [accounts]);
   const groupNames = useMemo(() => accountGroupNames(accounts), [accounts]);
   const { collapsed, toggle: toggleGroup } = useCollapsedAccountGroups();
   const balances = useMemo(
-    () => accountBalances(accounts, data?.transactions ?? []),
-    [accounts, data],
+    () => accountBalances(allAccounts, data?.transactions ?? []),
+    [allAccounts, data],
   );
   // T13 目前匯率：帳戶上設定的估值匯率 → 該幣別最近一筆交易的匯率；都沒有就不換算（缺匯率）
   const rates = useMemo(
     () =>
       valuationRates(
-        accounts,
-        latestRates(data?.transactions ?? [], accounts, appConfig.defaultCurrency),
+        allAccounts,
+        latestRates(data?.transactions ?? [], allAccounts, appConfig.defaultCurrency),
         appConfig.defaultCurrency,
       ),
-    [accounts, data],
+    [allAccounts, data],
   );
   const netWorth = useMemo(
-    () => netWorthSummary(accounts, balances, appConfig.defaultCurrency, rates),
-    [accounts, balances, rates],
+    () => netWorthSummary(allAccounts, balances, appConfig.defaultCurrency, rates),
+    [allAccounts, balances, rates],
   );
 
   const editing = form.mode === "edit" ? accounts.find((a) => a.id === form.id) : undefined;
   const newBase = {
     id: form.mode === "create" ? form.id : "",
-    sortOrder: nextSortOrder(accounts),
+    sortOrder: nextSortOrder(allAccounts),
   };
 
   function openCreate() {
@@ -149,7 +153,7 @@ export function AccountsManager() {
     const changed = changedSortOrders(accounts, reordered);
     if (changed.length === 0) return;
     // 先更新畫面，連按時順序才不會跳回去；寫入完成後再通知重新查詢
-    setData({ ...data, accounts: reordered });
+    setData({ ...data, accounts: [...reordered, ...allAccounts.filter(isDebtAccount)] });
     setMoving(true);
     try {
       await Promise.all(changed.map((a) => source.saveAccount(a)));
@@ -177,7 +181,7 @@ export function AccountsManager() {
           </p>
         )}
 
-        {data && accounts.length > 0 && <NetWorthOverview summary={netWorth} />}
+        {data && allAccounts.length > 0 && <NetWorthOverview summary={netWorth} />}
 
         {data && active.length === 0 && (
           <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -243,6 +247,22 @@ export function AccountsManager() {
               );
             })}
           </div>
+        )}
+
+        {debtCount > 0 && (
+          <Link
+            href="/debts"
+            className="flex items-center gap-3 rounded-xl border px-3 py-3 text-sm hover:bg-muted"
+          >
+            <HandCoins className="size-5 text-primary" aria-hidden />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="font-medium">應收應付</span>
+              <span className="text-xs text-muted-foreground">
+                {debtCount} 個往來對象・未結金額已計入淨資產
+              </span>
+            </span>
+            <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+          </Link>
         )}
 
         {archived.length > 0 && (

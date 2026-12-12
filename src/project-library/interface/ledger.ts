@@ -10,7 +10,14 @@ export type ISODate = string;
 export type TimeOfDay = string;
 export type CurrencyCode = "TWD" | "USD" | "JPY" | (string & {});
 
-export type AccountType = "cash" | "bank" | "credit" | "e-wallet" | "investment" | "other";
+/**
+ * "debt"（X03 應收應付）：不是真的帳戶，而是一個往來對象（某人、某單位）在某幣別的未結金額。
+ * 借出、借入、還款都記成「一般帳戶 ⇄ 對象」的轉帳，所以不計入收支、兩邊餘額自動正確；
+ * 對象的餘額就是未結金額：正數＝對方欠我（應收），負數＝我欠對方（應付）。
+ * 對象不出現在帳戶頁列表與記帳選單（accounts.ts 的 isDebtAccount），只在 /debts 管理；
+ * 淨資產照樣計入（應收是資產、應付是負債）。規則見 dataTransfer/debts.ts。
+ */
+export type AccountType = "cash" | "bank" | "credit" | "e-wallet" | "investment" | "other" | "debt";
 
 export interface Account {
   id: ID;
