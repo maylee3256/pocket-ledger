@@ -26,7 +26,8 @@ const eslintConfig = defineConfig([
     files: ["src/libs/**"],
     rules: noImport("@/app/*", "@/components/*", "@/project-library/*"),
   },
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
+  // .claude/worktrees 是 Agent 的 git worktree（各自有 .next、out），不屬於本專案原始碼
+  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts", ".claude/**"]),
 ]);
 
 export default eslintConfig;
