@@ -1,11 +1,11 @@
 import { PageHeader } from "@/components/Layout/PageHeader";
-import { ReportsPlaceholder } from "./_components/ReportsPlaceholder";
+import { ReportsView } from "./_components/ReportsView";
 
 export default function Page() {
   return (
     <>
       <PageHeader title="報表" />
-      <ReportsPlaceholder />
+      <ReportsView />
     </>
   );
 }
