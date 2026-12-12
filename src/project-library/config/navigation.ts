@@ -9,7 +9,7 @@ export type NavItem = {
 };
 
 /**
- * 底部分頁列的選單：
+ * 底部分頁列的選單。取代舊專案的 public/routes.json：
  * icon 直接 import 元件，不必另外註冊；路由有型別檢查。
  */
 export const NAV_ITEMS = [

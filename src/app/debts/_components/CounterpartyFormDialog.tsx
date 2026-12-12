@@ -103,7 +103,7 @@ export function CounterpartyFormDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={COUNTERPARTY_NAME_MAX_LENGTH}
-              placeholder="例如：小明、房東"
+              placeholder="例如：小明、公司報帳"
               className="h-10 text-base"
               required
             />
