@@ -106,6 +106,13 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       assertValidTransaction(tx);
       transactions.set(tx.id, structuredClone(tx));
     },
+    async saveTransactions(txs, options = {}) {
+      // 先全部驗證完才寫，任何一筆不合法都不動資料，跟 Dexie 版回滾的結果一致
+      txs.forEach(assertValidTransaction);
+      const saving = new Set(txs.map((t) => t.id));
+      for (const id of options.deleteIds ?? []) if (!saving.has(id)) transactions.delete(id);
+      for (const t of txs) transactions.set(t.id, structuredClone(t));
+    },
     async deleteTransaction(id) {
       transactions.delete(id);
     },

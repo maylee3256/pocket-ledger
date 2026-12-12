@@ -58,6 +58,12 @@ export interface Transaction {
    */
   time?: TimeOfDay;
   note?: string;
+  /**
+   * T03：這筆支出是哪一筆轉帳的手續費（指向轉帳的 id）。只有轉帳表單產生的手續費支出有值，
+   * 修改／刪除轉帳時用它找回手續費一起處理（dataTransfer/transactions.ts 的 findTransferFee）。
+   * 手續費本身是一般的支出：計入支出、扣轉出帳戶餘額，不需要特別處理。
+   */
+  feeForTransferId?: ID;
   createdAt: number;
   updatedAt: number;
 }

@@ -4,9 +4,11 @@ import {
   buildDefaultAccounts,
   buildDefaultCategories,
   DEFAULT_CASH_ACCOUNT_ID,
+  DEFAULT_FEE_CATEGORY_ID,
   DEFAULT_ID_PREFIX,
   shouldCreateDefaultData,
 } from "./defaultLedgerData";
+import { defaultFeeCategoryId } from "./transactions";
 
 const categories = buildDefaultCategories();
 
@@ -53,6 +55,14 @@ describe("buildDefaultCategories", () => {
       // iconNames 是 lucide-react 官方的 kebab-case 名稱清單，DynamicIcon 也吃這個名稱
       expect(iconNames, c.name).toContain(c.icon);
     }
+  });
+});
+
+describe("T03 手續費預設分類", () => {
+  it("預設分類有「手續費」支出分類，defaultFeeCategoryId 找得到", () => {
+    const fee = categories.find((c) => c.id === DEFAULT_FEE_CATEGORY_ID);
+    expect(fee).toMatchObject({ name: "手續費", kind: "expense", archived: false });
+    expect(defaultFeeCategoryId(categories)).toBe(DEFAULT_FEE_CATEGORY_ID);
   });
 });
 

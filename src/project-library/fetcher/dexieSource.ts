@@ -141,6 +141,16 @@ export function createDexieSource(
       assertValidTransaction(tx);
       await db.transactions.put(tx);
     },
+    async saveTransactions(txs, options = {}) {
+      txs.forEach(assertValidTransaction);
+      const saving = new Set(txs.map((t) => t.id));
+      const deleteIds = (options.deleteIds ?? []).filter((id) => !saving.has(id));
+      // 刪除與寫入在同一個讀寫交易：任何一步失敗 Dexie 會整個回滾，不會只寫了轉帳沒寫手續費
+      await db.transaction("rw", db.transactions, async () => {
+        await db.transactions.bulkDelete(deleteIds);
+        await db.transactions.bulkPut([...txs]);
+      });
+    },
     async deleteTransaction(id) {
       await db.transactions.delete(id);
     },

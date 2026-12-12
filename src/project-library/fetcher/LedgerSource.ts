@@ -27,6 +27,12 @@ export interface LedgerSource {
 
   listTransactions(query?: TransactionQuery): Promise<Transaction[]>;
   saveTransaction(tx: Transaction): Promise<void>;
+  /**
+   * 一次寫入多筆交易、並刪除 deleteIds（T03：轉帳 + 手續費支出、清掉手續費時刪舊的那筆）。
+   * 全部在同一個交易內完成：任何一筆不合法（LedgerIntegrityError）或寫入失敗，都不改任何資料。
+   * 刪除不存在的 id 不報錯；同一個 id 同時在 txs 與 deleteIds 時以寫入為準。
+   */
+  saveTransactions(txs: readonly Transaction[], options?: SaveTransactionsOptions): Promise<void>;
   deleteTransaction(id: ID): Promise<void>;
 
   exportAll(): Promise<LedgerBackup>;
@@ -35,6 +41,10 @@ export interface LedgerSource {
    * 實作要先經過 migrateBackup 升到目前版本，再驗證、寫入；格式不對丟 BackupFormatError。
    */
   importAll(backup: unknown): Promise<void>;
+}
+
+export interface SaveTransactionsOptions {
+  deleteIds?: readonly ID[];
 }
 
 export interface TransactionQuery {
