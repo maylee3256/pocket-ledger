@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ArrowLeftRight } from "lucide-react";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
@@ -16,6 +17,11 @@ export interface DailyTransactionListProps {
   categoriesById: ReadonlyMap<ID, Category>;
   /** 點一筆交易；L04 傳入後開啟編輯，省略時列項目不可點 */
   onSelect?: (tx: Transaction) => void;
+  /**
+   * 取代每列右側的金額（A06 帳戶明細：帶正負號的帳戶異動 + 該筆之後的餘額）。
+   * 省略時照舊顯示交易金額。
+   */
+  renderAmount?: (tx: Transaction) => ReactNode;
 }
 
 /**
@@ -27,6 +33,7 @@ export function DailyTransactionList({
   accountsById,
   categoriesById,
   onSelect,
+  renderAmount,
 }: DailyTransactionListProps) {
   return (
     <div className="space-y-4">
@@ -46,6 +53,7 @@ export function DailyTransactionList({
                   accountsById={accountsById}
                   categoriesById={categoriesById}
                   onSelect={onSelect}
+                  renderAmount={renderAmount}
                 />
               </li>
             ))}
@@ -83,11 +91,13 @@ function TransactionRow({
   accountsById,
   categoriesById,
   onSelect,
+  renderAmount,
 }: {
   tx: Transaction;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
   onSelect?: (tx: Transaction) => void;
+  renderAmount?: (tx: Transaction) => ReactNode;
 }) {
   const d = describeTransaction(tx, accountsById, categoriesById);
   const isTransfer = tx.type === "transfer";
@@ -115,13 +125,17 @@ function TransactionRow({
           {tx.note ? `・${tx.note}` : ""}
         </span>
       </span>
-      <Money
-        amount={tx.amount}
-        currency={d.currency ?? appConfig.defaultCurrency}
-        tone={tx.type}
-        showPlus={tx.type === "income"}
-        className="shrink-0 text-sm font-medium"
-      />
+      {renderAmount ? (
+        renderAmount(tx)
+      ) : (
+        <Money
+          amount={tx.amount}
+          currency={d.currency ?? appConfig.defaultCurrency}
+          tone={tx.type}
+          showPlus={tx.type === "income"}
+          className="shrink-0 text-sm font-medium"
+        />
+      )}
     </>
   );
   const rowClass = "flex w-full items-center gap-3 px-3 py-2.5 text-left";

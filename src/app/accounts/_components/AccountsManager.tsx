@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, Plus } from "lucide-react";
+import Link from "next/link";
+import { ArrowDown, ArrowUp, ChevronRight, Plus, ReceiptText } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
@@ -252,6 +253,15 @@ function AccountRow({
         />
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>
+      {/* A06：點進帳戶明細；帳戶 id 用 query string（靜態輸出不支援動態路由） */}
+      <Button variant="ghost" size="icon-sm" asChild>
+        <Link
+          href={`/accounts/detail?id=${encodeURIComponent(account.id)}`}
+          aria-label={`${account.name} 明細`}
+        >
+          <ReceiptText />
+        </Link>
+      </Button>
       {children}
     </li>
   );
