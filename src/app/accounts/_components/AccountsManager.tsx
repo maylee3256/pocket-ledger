@@ -20,6 +20,7 @@ import {
   groupActiveAccounts,
   hasAccountGroups,
   isDebtAccount,
+  isRegularAccount,
   moveAccount,
   moveAccountGroup,
   nextSortOrder,
@@ -77,10 +78,11 @@ export function AccountsManager() {
     };
   }, [source, revision]);
 
-  // X03 往來對象不列在帳戶頁（在 /debts 管理），但淨資產照樣計入：應收是資產、應付是負債
+  // X03 往來對象不列在帳戶頁（在 /debts 管理），但淨資產照樣計入：應收是資產、應付是負債。
+  // D04 餘額調整帳戶也不列，淨資產與小計也不計入（netWorth.ts 自己排除）
   const allAccounts = useMemo(() => data?.accounts ?? [], [data]);
-  const accounts = useMemo(() => allAccounts.filter((a) => !isDebtAccount(a)), [allAccounts]);
-  const debtCount = allAccounts.length - accounts.length;
+  const accounts = useMemo(() => allAccounts.filter(isRegularAccount), [allAccounts]);
+  const debtCount = useMemo(() => allAccounts.filter(isDebtAccount).length, [allAccounts]);
   const { active, archived } = useMemo(() => groupAccounts(accounts), [accounts]);
   const groups = useMemo(() => groupActiveAccounts(accounts), [accounts]);
   const showGroups = useMemo(() => hasAccountGroups(accounts), [accounts]);
@@ -153,7 +155,7 @@ export function AccountsManager() {
     const changed = changedSortOrders(accounts, reordered);
     if (changed.length === 0) return;
     // 先更新畫面，連按時順序才不會跳回去；寫入完成後再通知重新查詢
-    setData({ ...data, accounts: [...reordered, ...allAccounts.filter(isDebtAccount)] });
+    setData({ ...data, accounts: [...reordered, ...allAccounts.filter((a) => !isRegularAccount(a))] });
     setMoving(true);
     try {
       await Promise.all(changed.map((a) => source.saveAccount(a)));

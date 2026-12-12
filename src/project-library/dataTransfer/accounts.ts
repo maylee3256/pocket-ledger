@@ -19,6 +19,7 @@ export const ACCOUNT_TYPE_OPTIONS: readonly { value: AccountType; label: string 
 
 export function accountTypeLabel(type: AccountType): string {
   if (type === "debt") return DEBT_ACCOUNT_TYPE_LABEL;
+  if (type === "adjustment") return ADJUSTMENT_ACCOUNT_TYPE_LABEL;
   return ACCOUNT_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
 }
 
@@ -33,6 +34,22 @@ export function isDebtAccount(account: Pick<Account, "type">): boolean {
   return account.type === "debt";
 }
 
+/** D04 餘額調整帳戶的類型名稱；同樣不在 ACCOUNT_TYPE_OPTIONS */
+export const ADJUSTMENT_ACCOUNT_TYPE_LABEL = "餘額調整";
+
+/**
+ * D04 匯入的餘額調整帳戶（type "adjustment"，見 interface/ledger.ts）：只是對沖用，
+ * 不出現在帳戶頁、記帳與批次改帳戶選單、往來對象頁，也不計入淨資產。
+ */
+export function isAdjustmentAccount(account: Pick<Account, "type">): boolean {
+  return account.type === "adjustment";
+}
+
+/** 一般帳戶：不是往來對象、也不是餘額調整帳戶。帳戶頁與各種選單只列這種 */
+export function isRegularAccount(account: Pick<Account, "type">): boolean {
+  return !isDebtAccount(account) && !isAdjustmentAccount(account);
+}
+
 /** 帳戶可選的幣別；第一個是預設值 */
 export const ACCOUNT_CURRENCY_OPTIONS: readonly CurrencyCode[] = [
   "TWD",
@@ -44,12 +61,12 @@ export const ACCOUNT_CURRENCY_OPTIONS: readonly CurrencyCode[] = [
 ];
 
 /**
- * 記帳時可選的帳戶：排除已封存與 X03 往來對象，依 sortOrder 排序（同值依 id，順序才穩定）。
+ * 記帳時可選的帳戶：排除已封存、X03 往來對象與 D04 餘額調整帳戶，依 sortOrder 排序（同值依 id，順序才穩定）。
  * 編輯舊交易時若原帳戶已封存（或是往來對象），呼叫端可用 keepId 讓它仍出現在選單，避免表單選不回原值。
  */
 export function selectableAccounts(accounts: readonly Account[], keepId?: ID): Account[] {
   return accounts
-    .filter((a) => (!a.archived && !isDebtAccount(a)) || a.id === keepId)
+    .filter((a) => (!a.archived && isRegularAccount(a)) || a.id === keepId)
     .sort(compareBySortOrder);
 }
 

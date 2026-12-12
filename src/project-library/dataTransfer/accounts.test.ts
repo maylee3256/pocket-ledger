@@ -68,6 +68,16 @@ describe("selectableAccounts（記帳選單）", () => {
     expect(ids(selectableAccounts(accounts, "old"))).toEqual(["old", "bank", "cash", "card"]);
   });
 
+  it("往來對象與 D04 餘額調整帳戶不出現", () => {
+    const withHidden = [
+      ...accounts,
+      account({ id: "friend", type: "debt" }),
+      account({ id: "adj", type: "adjustment" }),
+    ];
+    expect(ids(selectableAccounts(withHidden))).toEqual(["bank", "cash", "card"]);
+    expect(accountTypeLabel("adjustment")).toBe("餘額調整");
+  });
+
   it("不改動傳入的陣列", () => {
     const copy = [...accounts];
     selectableAccounts(accounts);

@@ -47,6 +47,8 @@ export function CsvImport() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rateInputs, setRateInputs] = useState<Map<CurrencyCode, string>>(new Map());
+  /** 檔案裡有換匯紀錄、拿得到預設匯率的幣別；沒有的（例如只刷卡沒換匯的 KRW）提示怎麼自己算 */
+  const [suggestedRates, setSuggestedRates] = useState<ReadonlySet<CurrencyCode>>(new Set());
 
   async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -62,7 +64,9 @@ export function CsvImport() {
         source.listProjects(),
         source.listTransactions(),
       ]);
-      setRateInputs(suggestMozeRates(rows, appConfig.defaultCurrency));
+      const suggested = suggestMozeRates(rows, appConfig.defaultCurrency);
+      setRateInputs(suggested);
+      setSuggestedRates(new Set(suggested.keys()));
       setStage({
         kind: "preview",
         selected: {
@@ -189,8 +193,23 @@ export function CsvImport() {
                   {plan.summary.transactionCounts.income}、轉帳{" "}
                   {plan.summary.transactionCounts.transfer}、 應收應付{" "}
                   {plan.summary.transactionCounts.debt}、手續費 {plan.summary.transactionCounts.fee}
+                  {plan.summary.transactionCounts.adjustment > 0 &&
+                    `、餘額調整 ${plan.summary.transactionCounts.adjustment}`}
                   ）
                 </li>
+                {plan.summary.transactionCounts.adjustment > 0 && (
+                  <li className="text-xs text-muted-foreground">
+                    餘額調整記成跟隱藏的「餘額調整」帳戶之間的轉帳，不計入收支與淨資產
+                  </li>
+                )}
+                {plan.summary.convertedRows.length > 0 && (
+                  <li>
+                    外幣列換算回原帳戶：
+                    {plan.summary.convertedRows
+                      .map((c) => `${c.currency} ${c.count} 列（× ${c.rate}）`)
+                      .join("、")}
+                  </li>
+                )}
                 <li>分類 {plan.summary.newCategories.length} 個</li>
                 {plan.summary.newProjects.length > 0 && (
                   <li>專案：{plan.summary.newProjects.map((p) => p.name).join("、")}</li>
@@ -224,11 +243,20 @@ export function CsvImport() {
 
           {foreignCurrencies.length > 0 && !isEmptyMozeImport(plan) && (
             <Section title="外幣匯率（選填）">
-              <p className="text-xs text-muted-foreground">
-                1 單位外幣 = 多少 {appConfig.defaultCurrency}
-                。會套用到這次匯入的所有外幣收支（報表換算用），之後可逐筆修改；
-                留空就不換算，報表標示缺匯率。預設值取自檔案中最近一次換匯。
-              </p>
+              <div className="space-y-1 text-xs text-muted-foreground">
+                <p>1 單位外幣 = 多少 {appConfig.defaultCurrency}，會用在：</p>
+                <ul className="list-disc space-y-1 pl-4">
+                  <li>
+                    {appConfig.defaultCurrency}{" "}
+                    帳戶裡的外幣列（例如台幣信用卡刷港幣）：換算成台幣記在原帳戶，備註寫原始金額與匯率。
+                    留空就另建一個外幣帳戶。
+                  </li>
+                  <li>
+                    外幣帳戶的收支：存匯率給報表換算，之後可逐筆修改。留空就不換算，報表標示缺匯率。
+                  </li>
+                </ul>
+                <p>預設值取自檔案中最近一次換匯。</p>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 {foreignCurrencies.map((c) => (
                   <label key={c} className="block space-y-1">
@@ -246,6 +274,13 @@ export function CsvImport() {
                   </label>
                 ))}
               </div>
+              {foreignCurrencies.some((c) => !suggestedRates.has(c)) && (
+                <p className="text-xs text-muted-foreground">
+                  {foreignCurrencies.filter((c) => !suggestedRates.has(c)).join("、")}{" "}
+                  在檔案裡沒有換匯紀錄可當預設值：可以用信用卡帳單上的實際{" "}
+                  {appConfig.defaultCurrency} 金額 ÷ 外幣金額來算。
+                </p>
+              )}
               {invalidRates.length > 0 && (
                 <p className="text-xs text-destructive">
                   {invalidRates.join("、")}：{RATE_INPUT_HINT}

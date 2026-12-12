@@ -15,7 +15,11 @@ import { Input } from "@/libs/design-system/components/input";
 import { newId } from "@/libs/shared-library/newId";
 import { appConfig } from "@/project-library/config/appConfig";
 import { useLedgerSource } from "@/project-library/contexts/LedgerSourceProvider";
-import { ACCOUNT_CURRENCY_OPTIONS, nextSortOrder } from "@/project-library/dataTransfer/accounts";
+import {
+  ACCOUNT_CURRENCY_OPTIONS,
+  isRegularAccount,
+  nextSortOrder,
+} from "@/project-library/dataTransfer/accounts";
 import {
   COUNTERPARTY_NAME_MAX_LENGTH,
   newCounterparty,
@@ -51,7 +55,7 @@ export function CounterpartyFormDialog({
   const currencies = [
     ...new Set([
       appConfig.defaultCurrency,
-      ...accounts.filter((a) => a.type !== "debt").map((a) => a.currency),
+      ...accounts.filter(isRegularAccount).map((a) => a.currency),
       ...ACCOUNT_CURRENCY_OPTIONS,
     ]),
   ];

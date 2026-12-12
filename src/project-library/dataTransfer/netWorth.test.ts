@@ -27,6 +27,45 @@ function summarize(accounts: Account[], transactions: Transaction[] = []) {
 }
 
 describe("netWorthSummary", () => {
+  it("D04 餘額調整帳戶不計入淨資產（往來對象照樣計入）", () => {
+    const bank = account("bank", "bank", 1000);
+    const adjustment = account("adj", "adjustment", 0);
+    const debt = account("friend", "debt", 0);
+    const tx: Transaction[] = [
+      {
+        id: "t1",
+        type: "transfer",
+        amount: 300,
+        accountId: "bank",
+        toAccountId: "adj",
+        date: "2025-08-01",
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      {
+        id: "t2",
+        type: "transfer",
+        amount: 200,
+        accountId: "bank",
+        toAccountId: "friend",
+        date: "2025-08-02",
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ];
+    expect(summarize([bank, adjustment, debt], tx).primary).toEqual({
+      currency: "TWD",
+      assets: 700,
+      liabilities: 0,
+      netWorth: 700,
+    });
+    const accounts = [bank, adjustment];
+    expect(accountsSubtotal(accounts, accountBalances(accounts, tx), "TWD").primary).toEqual({
+      currency: "TWD",
+      total: 500,
+    });
+  });
+
   it("沒有帳戶：主幣別三個數字都是 0、沒有外幣", () => {
     expect(summarize([])).toEqual({
       primary: { currency: "TWD", assets: 0, liabilities: 0, netWorth: 0 },
