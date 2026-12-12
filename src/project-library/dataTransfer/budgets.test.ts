@@ -3,6 +3,7 @@ import type { Account, Budget, Category, Transaction } from "../interface/ledger
 import {
   budgetAlertKey,
   budgetAlerts,
+  budgetCarryOver,
   budgetLevel,
   budgetPeriodRange,
   budgetProjectIdsWithoutPeriod,
@@ -263,5 +264,121 @@ describe("首頁提示的「知道了」", () => {
     expect(undismissedBudgetAlerts([warn], "2027-01", dismissed)).toEqual([warn]);
     const over = evaluateBudget(budget({ limit: 1000 }), [tx({ id: "a", amount: 1100 })], ctx());
     expect(undismissedBudgetAlerts([over], "2026-12", dismissed)).toEqual([over]);
+  });
+});
+
+describe("X06 結轉：連續三個月", () => {
+  // 每月 10,000，從 1 月開始結轉
+  const rolling = budget({ rolloverSince: "2026-01" });
+  const txs = [
+    tx({ id: "jan", amount: 7000, date: "2026-01-20" }), // 1 月剩 3,000
+    tx({ id: "feb1", amount: 9000, date: "2026-02-03" }),
+    tx({ id: "feb2", amount: 6000, date: "2026-02-28" }), // 2 月用 15,000，可用 13,000 → 超支 2,000
+    tx({ id: "mar", amount: 9000, date: "2026-03-10" }), // 3 月可用 8,000 → 超支 1,000
+    tx({ id: "dec-prev", amount: 99999, date: "2025-12-31" }), // 起始月之前，不算
+    tx({ id: "income", type: "income", amount: 50000, date: "2026-01-05" }), // 收入不算
+  ];
+
+  it("1 月是起始月：沒有結轉，可用額度就是上限", () => {
+    const s = evaluateBudget(rolling, txs, ctx("2026-01"));
+    expect(s).toMatchObject({ spent: 7000, carryOver: 0, available: 10000, remaining: 3000 });
+    expect(s.level).toBe("ok");
+  });
+
+  it("2 月：上月剩餘帶入（+3,000），用 15,000 超支 2,000", () => {
+    const s = evaluateBudget(rolling, txs, ctx("2026-02"));
+    expect(s).toMatchObject({
+      spent: 15000,
+      carryOver: 3000,
+      available: 13000,
+      remaining: -2000,
+      percent: 115,
+      level: "over",
+    });
+  });
+
+  it("3 月：上月超支扣減（−2,000），可用 8,000，用 9,000 超支 1,000", () => {
+    const s = evaluateBudget(rolling, txs, ctx("2026-03"));
+    expect(s).toMatchObject({
+      spent: 9000,
+      carryOver: -2000,
+      available: 8000,
+      remaining: -1000,
+      level: "over",
+    });
+    // 4 月沒有支出：帶入 −1,000
+    expect(budgetCarryOver(rolling, txs, ctx("2026-04"))).toBe(-1000);
+  });
+
+  it("跨月重新計算：改了 1 月的交易，2、3 月的結轉一起變", () => {
+    const edited = txs.map((t) => (t.id === "jan" ? { ...t, amount: 4000 } : t));
+    expect(evaluateBudget(rolling, edited, ctx("2026-02"))).toMatchObject({
+      carryOver: 6000,
+      available: 16000,
+      remaining: 1000,
+      level: "warning",
+    });
+    expect(evaluateBudget(rolling, edited, ctx("2026-03"))).toMatchObject({
+      carryOver: 1000,
+      available: 11000,
+      remaining: 2000,
+    });
+    // 刪掉 2 月的一筆，3 月的結轉也跟著回升
+    const deleted = txs.filter((t) => t.id !== "feb2");
+    expect(budgetCarryOver(rolling, deleted, ctx("2026-03"))).toBe(4000);
+  });
+
+  it("沒開結轉（含舊預算）每月各自計算；起始月之前的月份也不結轉", () => {
+    const plain = budget();
+    expect(evaluateBudget(plain, txs, ctx("2026-03"))).toMatchObject({
+      carryOver: 0,
+      available: 10000,
+      remaining: 1000,
+    });
+    expect(budgetCarryOver(rolling, txs, ctx("2025-12"))).toBe(0);
+  });
+
+  it("超支扣到額度 ≤ 0：任何支出都算超支，百分比 100", () => {
+    const b = budget({ rolloverSince: "2026-01" });
+    const s = evaluateBudget(
+      b,
+      [tx({ id: "big", amount: 25000, date: "2026-01-02" })],
+      ctx("2026-02"),
+    );
+    expect(s).toMatchObject({
+      carryOver: -15000,
+      available: -5000,
+      remaining: -5000,
+      percent: 100,
+    });
+    expect(s.level).toBe("over");
+  });
+
+  it("分類預算的結轉只算範圍內的支出", () => {
+    const food = budget({ id: "food", categoryIds: ["food"], rolloverSince: "2026-01" });
+    const list = [
+      tx({ id: "l", amount: 2000, categoryId: "lunch", date: "2026-01-02" }),
+      tx({ id: "t", amount: 5000, categoryId: "traffic", date: "2026-01-03" }),
+    ];
+    expect(budgetCarryOver(food, list, ctx("2026-02"))).toBe(8000);
+  });
+
+  it("讀交易的期間從結轉起始月開始", () => {
+    expect(budgetQueryRange([rolling], "2026-03")).toEqual({
+      from: "2026-01-01",
+      to: "2026-03-31",
+    });
+    expect(budgetQueryRange([rolling], "2026-01")).toEqual({
+      from: "2026-01-01",
+      to: "2026-01-31",
+    });
+  });
+
+  it("驗證：只能用在每月預算、月份格式要正確", () => {
+    expect(() => validateBudget(budget({ rolloverSince: "2026-01" }))).not.toThrow();
+    expect(() => validateBudget(budget({ period: "yearly", rolloverSince: "2026-01" }))).toThrow(
+      BudgetRuleError,
+    );
+    expect(() => validateBudget(budget({ rolloverSince: "2026-13" }))).toThrow(/結轉/);
   });
 });

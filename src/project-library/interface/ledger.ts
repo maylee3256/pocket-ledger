@@ -23,14 +23,7 @@ export type CurrencyCode = "TWD" | "USD" | "JPY" | (string & {});
  * （accounts.ts 的 isAdjustmentAccount、isRegularAccount）。
  */
 export type AccountType =
-  | "cash"
-  | "bank"
-  | "credit"
-  | "e-wallet"
-  | "investment"
-  | "other"
-  | "debt"
-  | "adjustment";
+  "cash" | "bank" | "credit" | "e-wallet" | "investment" | "other" | "debt" | "adjustment";
 
 export interface Account {
   id: ID;
@@ -125,8 +118,21 @@ export interface Transaction {
    * 轉帳只有這一個旗標，轉出、轉入兩邊的帳戶明細頁看到同一個狀態。
    */
   reconciled?: boolean;
+  /**
+   * X02 分期：這筆是哪一組分期的第幾期。一組分期在建立時一次產生全部期數（dataTransfer/installments.ts），
+   * 每期都是一般的收支，可個別修改或刪除；整組修改、刪除時依 groupId 找回同組的交易。
+   * 不查詢、不建索引（分期頁把交易整批讀出來分組），所以沒有升 Dexie 版本。
+   */
+  installment?: TransactionInstallment;
   createdAt: number;
   updatedAt: number;
+}
+
+/** X02：分期資訊；index 從 1 起算，count 是這組的總期數 */
+export interface TransactionInstallment {
+  groupId: ID;
+  index: number;
+  count: number;
 }
 
 export interface Project {
@@ -152,6 +158,12 @@ export interface Budget {
   projectId?: ID;
   /** X05：用到幾 % 開始提示（1–100 的整數）；沒有用 80。不建索引，沒有升 Dexie 版本 */
   alertPercent?: number;
+  /**
+   * X06 結轉：從這個月份（YYYY-MM）開始，每月的剩餘或超支帶到下個月（dataTransfer/budgets.ts 的 budgetCarryOver）。
+   * 有值＝開啟結轉；沒有值（含 X06 之前的舊預算）＝不結轉。只用在每月預算。
+   * 開啟時記下當月，避免把開啟之前好幾個月的剩餘一次帶進來。不建索引，沒有升 Dexie 版本。
+   */
+  rolloverSince?: string;
 }
 
 export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";

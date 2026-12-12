@@ -14,6 +14,7 @@ import type {
 import { isAdjustmentAccount, isDebtAccount } from "./accounts";
 import { transferInAmount } from "./balance";
 import { sumIncomeExpenseInBase } from "./currency";
+import { installmentLabel } from "./installments";
 import { sumIncomeExpense, type IncomeExpenseSummary } from "./transactions";
 
 /** YYYY-MM */
@@ -195,7 +196,8 @@ export function describeTransaction(
     title,
     fullTitle: parent ? `${parent.name} › ${title}` : title,
     icon: category?.icon ?? parent?.icon,
-    accountLabel: accountName,
+    // X02：分期的每一期在帳戶後面標「分期 2/6」，列表上才看得出是哪一期
+    accountLabel: tx.installment ? `${accountName}・${installmentLabel(tx)}` : accountName,
     currency: account?.currency,
     secondary:
       isForeign && primaryCurrency && tx.baseAmount !== undefined

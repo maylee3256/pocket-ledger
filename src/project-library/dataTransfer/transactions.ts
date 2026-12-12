@@ -478,6 +478,8 @@ export function transactionFromDraft(
   if (draft.projectId) transaction.projectId = draft.projectId;
   // 手續費支出被改成收入或轉帳後就不再是手續費，不留關聯
   if (draft.type !== "expense") delete transaction.feeForTransferId;
+  // X02：分期只用在收支，改成轉帳後就不再屬於那一組
+  if (isTransfer) delete transaction.installment;
 
   const { existingFee } = ctx;
   let fee: Transaction | undefined;

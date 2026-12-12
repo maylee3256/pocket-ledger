@@ -28,7 +28,7 @@ import { loadBudgetStatuses } from "@/project-library/fetcher/budgetStatus";
 
 /**
  * X05 首頁預算提示：本月（今天所在的月份，不跟著首頁切換的月份）接近或超過上限的預算。
- * 「知道了」只隱藏目前這幾個提示；同一個預算從接近變成超支、或下個月又接近時會再出現。
+ * 開啟結轉（X06）的預算用「上限 + 結轉」的額度判斷。「知道了」只隱藏目前這幾個提示；同一個預算從接近變成超支、或下個月又接近時會再出現。
  * 規則見 dataTransfer/budgets.ts。
  */
 export function BudgetAlerts() {
@@ -92,6 +92,12 @@ export function BudgetAlerts() {
                   {" "}
                   已用 {a.percent}%，剩 <Money amount={a.remaining} currency={currency} />
                 </>
+              )}
+              {/* X06：額度含結轉時註明，數字才對得上預算頁的上限 */}
+              {a.carryOver !== 0 && (
+                <span className="text-muted-foreground">
+                  （含{a.carryOver > 0 ? "上月剩餘" : "上月超支"}）
+                </span>
               )}
             </li>
           ))}

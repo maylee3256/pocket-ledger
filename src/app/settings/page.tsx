@@ -1,4 +1,4 @@
-import { PiggyBank, Repeat } from "lucide-react";
+import { CalendarRange, PiggyBank, Repeat } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { AccentColorSelect } from "./_components/AccentColorSelect";
 import { BackupSection } from "./_components/BackupSection";
@@ -26,6 +26,12 @@ export default function Page() {
         icon={Repeat}
         label="週期交易"
         description="房租、訂閱等，開啟 App 時自動記到今天"
+      />
+      <FeatureLink
+        href="/installments"
+        icon={CalendarRange}
+        label="分期"
+        description="信用卡分期等，輸入總額與期數，一次記好每一期"
       />
       <FeatureLink
         href="/budgets"

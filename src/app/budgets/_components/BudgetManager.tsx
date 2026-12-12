@@ -129,7 +129,7 @@ export function BudgetManager() {
 
       <p className="text-xs text-muted-foreground">
         只計支出，收入（含退款）與轉帳不計入；外幣支出以記帳時的匯率換算成{" "}
-        {appConfig.defaultCurrency}。
+        {appConfig.defaultCurrency}。開啟結轉的預算，上個月的剩餘或超支會加減到本月的額度。
       </p>
 
       <Button
@@ -161,7 +161,8 @@ function describeScope(
   projectsById: ReadonlyMap<ID, Project>,
 ): string {
   const period =
-    budget.period === "monthly" ? "每月" : budget.period === "yearly" ? "每年" : "整個專案";
+    (budget.period === "monthly" ? "每月" : budget.period === "yearly" ? "每年" : "整個專案") +
+    (budget.rolloverSince ? "結轉" : "");
   switch (budgetScope(budget)) {
     case "total":
       return `${period}・全部支出`;
@@ -181,7 +182,8 @@ function BudgetRow({
   scopeLabel: string;
   onEdit: () => void;
 }) {
-  const { budget, spent, remaining, percent, level, missingRateCount } = status;
+  const { budget, spent, carryOver, available, remaining, percent, level, missingRateCount } =
+    status;
   const currency = appConfig.defaultCurrency;
   const alertAt = budgetAlertPercent(budget);
   return (
@@ -233,13 +235,20 @@ function BudgetRow({
       <div className="flex items-baseline justify-between gap-2 text-sm">
         <span className="text-muted-foreground">
           已用 <Money amount={spent} currency={currency} /> /{" "}
-          <Money amount={budget.limit} currency={currency} />
+          <Money amount={available} currency={currency} />
         </span>
         <span className={cn("shrink-0", level === "over" && "text-destructive")}>
           {remaining >= 0 ? "剩 " : "超支 "}
           <Money amount={Math.abs(remaining)} currency={currency} />
         </span>
       </div>
+      {carryOver !== 0 && (
+        <p className="text-xs text-muted-foreground">
+          上限 <Money amount={budget.limit} currency={currency} />
+          {carryOver > 0 ? "，加上之前剩餘 " : "，扣掉之前超支 "}
+          <Money amount={Math.abs(carryOver)} currency={currency} />
+        </p>
+      )}
       {missingRateCount > 0 && (
         <p className="text-xs text-muted-foreground">
           {missingRateCount} 筆外幣支出缺匯率未計入（點該筆交易補填匯率）
