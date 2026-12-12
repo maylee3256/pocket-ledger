@@ -24,10 +24,18 @@ function assertSafeInteger(value: number, label: string): void {
   }
 }
 
-/** 交易金額：正整數，方向由 type 決定 */
-export function assertValidTransaction(tx: Pick<Transaction, "id" | "amount">): void {
+/** 24 小時制 HH:mm；排序直接比字串，所以一定要補零（"9:05" 不合法） */
+export function isValidTimeOfDay(value: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+/** 交易金額：正整數，方向由 type 決定；有 time（T05）時必須是 HH:mm，同日排序才會正確 */
+export function assertValidTransaction(tx: Pick<Transaction, "id" | "amount" | "time">): void {
   assertSafeInteger(tx.amount, `交易 ${tx.id} 的金額`);
   if (tx.amount <= 0) throw new LedgerIntegrityError(`交易 ${tx.id} 的金額必須大於 0`);
+  if (tx.time !== undefined && !isValidTimeOfDay(tx.time)) {
+    throw new LedgerIntegrityError(`交易 ${tx.id} 的時間必須是 HH:mm，收到 ${tx.time}`);
+  }
 }
 
 /** 初始餘額可為負（例如信用卡帶著欠款開始記） */

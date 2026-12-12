@@ -9,12 +9,14 @@ import type {
   CategoryKind,
   ID,
   ISODate,
+  TimeOfDay,
   Transaction,
   TransactionType,
 } from "../interface/ledger";
 import { selectableAccounts } from "./accounts";
 import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./amountInput";
 import { buildCategoryTree, isCategoryArchived, type CategoryNode } from "./categories";
+import { isValidTimeOfDay } from "./ledgerIntegrity";
 import { compareBySortOrder } from "./transactionQuery";
 
 export const TRANSACTION_TYPE_OPTIONS: readonly { value: TransactionType; label: string }[] = [
@@ -44,15 +46,22 @@ export interface TransactionDraft {
   /** 只有收支使用；可以是主分類或子分類 */
   categoryId: ID | "";
   date: ISODate;
+  /** HH:mm；空字串代表不記時間（T05） */
+  time: TimeOfDay | "";
   note: string;
 }
 
 export type TransactionDraftErrors = Partial<
-  Record<"amount" | "accountId" | "toAccountId" | "categoryId" | "date" | "note", string>
+  Record<"amount" | "accountId" | "toAccountId" | "categoryId" | "date" | "time" | "note", string>
 >;
 
 export function todayISO(now: Date = new Date()): ISODate {
   return dayjs(now).format("YYYY-MM-DD");
+}
+
+/** 目前的當地時間 HH:mm */
+export function currentTimeOfDay(now: Date = new Date()): TimeOfDay {
+  return dayjs(now).format("HH:mm");
 }
 
 export function isValidISODate(value: string): boolean {
@@ -98,13 +107,22 @@ export function transactionCategoryOptions(
 }
 
 /**
- * 新增時的草稿：預設今天、第一個可選帳戶（preferredAccountId 可選時優先，例如上一次用的帳戶），
+ * 新增時的草稿：預設今天、現在的時間（T05：大多數人是當下記帳，帶現在時間同日排序才自然；
+ * 補記以前的帳可以改或清空）、第一個可選帳戶（preferredAccountId 可選時優先，例如上一次用的帳戶），
  * 轉帳的轉入預設為另一個可選帳戶。
  */
 export function newTransactionDraft(
   accounts: readonly Account[],
-  options: { type?: TransactionType; today?: ISODate; preferredAccountId?: ID } = {},
+  options: {
+    type?: TransactionType;
+    /** 測試可固定；today / time 沒給時由它推算 */
+    now?: Date;
+    today?: ISODate;
+    time?: TimeOfDay | "";
+    preferredAccountId?: ID;
+  } = {},
 ): TransactionDraft {
+  const now = options.now ?? new Date();
   const selectable = selectableAccounts(accounts);
   const accountId =
     selectable.find((a) => a.id === options.preferredAccountId)?.id ?? selectable[0]?.id ?? "";
@@ -114,7 +132,8 @@ export function newTransactionDraft(
     accountId,
     toAccountId: selectable.find((a) => a.id !== accountId)?.id ?? "",
     categoryId: "",
-    date: options.today ?? todayISO(),
+    date: options.today ?? todayISO(now),
+    time: options.time ?? currentTimeOfDay(now),
     note: "",
   };
 }
@@ -132,6 +151,8 @@ export function draftFromTransaction(
     toAccountId: tx.toAccountId ?? "",
     categoryId: tx.categoryId ?? "",
     date: tx.date,
+    // 舊資料沒有時間就維持空白，不自動補上現在時間
+    time: tx.time ?? "",
     note: tx.note ?? "",
   };
 }
@@ -177,6 +198,7 @@ export interface TransactionFromDraftContext {
  *   結果必須是正的安全整數，運算元的小數位數不能超過該幣別，除以 0 也是錯誤。
  * - 帳戶、分類必須存在且可選（未封存）；編輯時原本的值例外。
  * - 收支必須有同 kind 的分類；轉帳的轉出與轉入不可相同，且（T13 之前）必須同幣別。
+ * - 時間（T05）可留空；有填必須是 HH:mm。空白時不存 time 欄位（比照備註），修改時清空就刪掉。
  */
 export function transactionFromDraft(
   draft: TransactionDraft,
@@ -234,6 +256,7 @@ export function transactionFromDraft(
   }
 
   if (!isValidISODate(draft.date)) errors.date = "請選擇日期";
+  if (draft.time !== "" && !isValidTimeOfDay(draft.time)) errors.time = "時間格式不正確";
 
   const note = draft.note.trim();
   if (note.length > TRANSACTION_NOTE_MAX_LENGTH) {
@@ -257,8 +280,10 @@ export function transactionFromDraft(
   delete transaction.toAccountId;
   delete transaction.categoryId;
   delete transaction.note;
+  delete transaction.time;
   if (isTransfer && toAccount) transaction.toAccountId = toAccount.id;
   if (kind) transaction.categoryId = draft.categoryId;
+  if (draft.time) transaction.time = draft.time;
   if (note) transaction.note = note;
   return { transaction };
 }

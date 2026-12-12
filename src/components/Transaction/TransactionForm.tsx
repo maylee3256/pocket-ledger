@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { X } from "lucide-react";
 import { BottomSheetBody, BottomSheetFooter } from "@/components/BottomSheet/BottomSheet";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Button } from "@/libs/design-system/components/button";
@@ -168,7 +169,7 @@ export function TransactionForm({
   const selectedRootId = selectedCategory?.parentId ?? selectedCategory?.id;
   const selectedNode = categoryTree.find((n) => n.category.id === selectedRootId);
   const summaryErrors = [errors.amount, errors.accountId, errors.toAccountId, errors.categoryId]
-    .concat(errors.date, errors.note, saveError)
+    .concat(errors.date, errors.time, errors.note, saveError)
     .filter(Boolean);
 
   return (
@@ -326,7 +327,31 @@ export function TransactionForm({
               />
             )}
           </TextField>
-          <TextField label="備註" error={errors.note}>
+          <TextField label="時間" error={errors.time}>
+            {(id) => (
+              <div className="flex gap-1">
+                <Input
+                  id={id}
+                  type="time"
+                  value={draft.time}
+                  // 新增時預設現在時間；不想記時間可以按旁邊的 × 清空，存檔時就不帶 time
+                  onChange={(e) => update({ time: e.target.value })}
+                  className="h-10 min-w-0 flex-1 text-base"
+                />
+                {draft.time !== "" && (
+                  <button
+                    type="button"
+                    aria-label="清除時間"
+                    onClick={() => update({ time: "" })}
+                    className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-accent"
+                  >
+                    <X className="size-4" aria-hidden />
+                  </button>
+                )}
+              </div>
+            )}
+          </TextField>
+          <TextField label="備註" error={errors.note} className="col-span-2">
             {(id) => (
               <Input
                 id={id}
@@ -441,15 +466,17 @@ function Chip({
 function TextField({
   label,
   error,
+  className,
   children,
 }: {
   label: string;
   error?: string;
+  className?: string;
   children: (id: string) => ReactNode;
 }) {
   const id = useId();
   return (
-    <div className="min-w-0 space-y-2">
+    <div className={cn("min-w-0 space-y-2", className)}>
       <label htmlFor={id} className="block text-sm font-medium">
         {label}
       </label>

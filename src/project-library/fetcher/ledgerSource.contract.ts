@@ -235,6 +235,25 @@ export function runLedgerSourceContract(
         expect((await source.listTransactions()).map((t) => t.id)).toEqual(["b", "a", "old"]);
       });
 
+      it("T05：time 原樣保存；同日有時間的依時間遞減，沒時間的（舊資料）排在後面", async () => {
+        await source.saveTransaction(tx({ id: "old", createdAt: 9 }));
+        await source.saveTransaction(tx({ id: "lunch", time: "12:15", createdAt: 1 }));
+        await source.saveTransaction(tx({ id: "dinner", time: "19:40", createdAt: 2 }));
+        const list = await source.listTransactions();
+        expect(list.map((t) => t.id)).toEqual(["dinner", "lunch", "old"]);
+        expect(list[0].time).toBe("19:40");
+        expect(list[2]).not.toHaveProperty("time");
+      });
+
+      it("T05：time 不是 HH:mm 時拒絕，且不寫入", async () => {
+        for (const time of ["9:30", "25:00", "12:00:00", ""]) {
+          await expect(source.saveTransaction(tx({ id: `bad-${time}`, time }))).rejects.toThrow(
+            LedgerIntegrityError,
+          );
+        }
+        expect(await source.listTransactions()).toEqual([]);
+      });
+
       it("同 id 再存一次是更新", async () => {
         await source.saveTransaction(tx({ id: "t1", amount: 100 }));
         await source.saveTransaction(tx({ id: "t1", amount: 250 }));
@@ -398,6 +417,20 @@ export function runLedgerSourceContract(
         expect(exported.projects).toHaveLength(1);
         expect(exported.budgets).toHaveLength(1);
         expect(exported.recurring).toHaveLength(1);
+      });
+
+      it("T05：有 time 的交易匯出再還原後保留；v1 舊備份沒有 time 也是合法資料", async () => {
+        await source.saveTransaction(tx({ id: "timed", time: "07:30" }));
+        await source.saveTransaction(tx({ id: "untimed" }));
+        const backup = await source.exportAll();
+        await source.importAll(backupV1);
+        expect((await source.listTransactions()).every((t) => t.time === undefined)).toBe(true);
+        await source.importAll(backup);
+        const list = await source.listTransactions();
+        expect(list.map((t) => [t.id, t.time])).toEqual([
+          ["timed", "07:30"],
+          ["untimed", undefined],
+        ]);
       });
 
       it("比目前新的備份、缺少版本號的備份都拒絕，現有資料不變", async () => {

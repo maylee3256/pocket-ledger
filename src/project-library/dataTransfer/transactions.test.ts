@@ -60,6 +60,7 @@ function draft(overrides: Partial<TransactionDraft> = {}): TransactionDraft {
     toAccountId: "",
     categoryId: "lunch",
     date: "2026-12-12",
+    time: "",
     note: "",
     ...overrides,
   };
@@ -272,6 +273,73 @@ describe("transactionFromDraft：修改既有交易", () => {
   it("draftFromTransaction 依幣別換回鍵盤字串", () => {
     const usdTx: Transaction = { ...existing, accountId: "usd", amount: 1250 };
     expect(draftFromTransaction(usdTx, accounts).amountInput).toBe("12.5");
+  });
+});
+
+describe("T05 時間", () => {
+  it("有填時間就存 HH:mm", () => {
+    const { transaction } = transactionFromDraft(draft({ time: "08:05" }), ctx());
+    expect(transaction?.time).toBe("08:05");
+    expect(() => assertValidTransaction(transaction!)).not.toThrow();
+  });
+
+  it("空白時不存 time 欄位", () => {
+    const { transaction } = transactionFromDraft(draft({ time: "" }), ctx());
+    expect(transaction).not.toHaveProperty("time");
+  });
+
+  it("修改時清空時間會刪掉原本的 time", () => {
+    const base: Transaction = {
+      id: "t9",
+      type: "expense",
+      amount: 50,
+      accountId: "cash",
+      categoryId: "lunch",
+      date: "2026-12-01",
+      time: "12:30",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const cleared = transactionFromDraft(
+      { ...draftFromTransaction(base, accounts), time: "" },
+      ctx(base),
+    );
+    expect(cleared.transaction).not.toHaveProperty("time");
+  });
+
+  it("格式不對時回錯誤", () => {
+    for (const time of ["9:05", "24:00", "12:60", "12:5", "noon"]) {
+      expect(transactionFromDraft(draft({ time }), ctx()).errors?.time).toBe("時間格式不正確");
+    }
+    expect(transactionFromDraft(draft({ time: "23:59" }), ctx()).transaction?.time).toBe("23:59");
+    expect(transactionFromDraft(draft({ time: "00:00" }), ctx()).transaction?.time).toBe("00:00");
+  });
+
+  it("draftFromTransaction 帶回時間；舊資料沒有時間就是空白，不補現在時間", () => {
+    const old: Transaction = {
+      id: "old-tx",
+      type: "expense",
+      amount: 50,
+      accountId: "cash",
+      categoryId: "lunch",
+      date: "2026-01-01",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    expect(draftFromTransaction(old, accounts).time).toBe("");
+    expect(draftFromTransaction({ ...old, time: "07:45" }, accounts).time).toBe("07:45");
+    // 舊資料原樣再存一次，仍然沒有 time
+    const resaved = transactionFromDraft(draftFromTransaction(old, accounts), ctx(old));
+    expect(resaved.transaction).not.toHaveProperty("time");
+  });
+
+  it("新增草稿預設現在的當地時間", () => {
+    const now = new Date(2026, 11, 12, 9, 7);
+    expect(newTransactionDraft(accounts, { now })).toMatchObject({
+      date: "2026-12-12",
+      time: "09:07",
+    });
+    expect(newTransactionDraft(accounts, { now, time: "" }).time).toBe("");
   });
 });
 

@@ -6,6 +6,8 @@
 export type ID = string;
 /** ISO 日期 YYYY-MM-DD；不存時區，記帳以當地日期為準 */
 export type ISODate = string;
+/** 24 小時制時間 HH:mm（00:00–23:59）；跟 ISODate 一樣是當地時間，不存時區 */
+export type TimeOfDay = string;
 export type CurrencyCode = "TWD" | "USD" | "JPY" | (string & {});
 
 export type AccountType = "cash" | "bank" | "credit" | "e-wallet" | "investment" | "other";
@@ -50,6 +52,11 @@ export interface Transaction {
   categoryId?: ID;
   projectId?: ID;
   date: ISODate;
+  /**
+   * 交易發生的時間（T05）。可選：T05 之前的舊資料、使用者清空時間的交易都沒有這欄，
+   * 同日排序規則見 dataTransfer/transactionQuery.ts。不需要索引，所以沒有升 Dexie 版本。
+   */
+  time?: TimeOfDay;
   note?: string;
   createdAt: number;
   updatedAt: number;
