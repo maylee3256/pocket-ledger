@@ -1,5 +1,6 @@
 import dayjs from "dayjs";
 import { createStore } from "zustand/vanilla";
+import { addMonths } from "../../dataTransfer/dailyGroups";
 import { createZustandContext } from "./createZustandContext";
 
 /** 跨頁共用的 UI 狀態（目前檢視的月份等）。帳目資料之後另建 LedgerDataStore。 */
@@ -14,7 +15,7 @@ export const [LedgerUIStoreProvider, useLedgerUIStore] = createZustandContext(()
   createStore<LedgerUIState>()((set) => ({
     month: dayjs().format("YYYY-MM"),
     setMonth: (month) => set({ month }),
-    shiftMonth: (delta) =>
-      set((s) => ({ month: dayjs(`${s.month}-01`).add(delta, "month").format("YYYY-MM") })),
+    // 跨年（12 月 → 1 月）的規則在 addMonths，有單元測試
+    shiftMonth: (delta) => set((s) => ({ month: addMonths(s.month, delta) })),
   })),
 );
