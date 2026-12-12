@@ -5,6 +5,8 @@ export const LOCAL_STORAGE_KEYS = {
   lastBackupAt: "pocket-ledger:last-backup-at",
   /** S03 隱藏金額；"1" 為隱藏，其他（含沒設）為顯示 */
   hideAmounts: "pocket-ledger:hide-amounts",
+  /** L03 首頁「列表／日曆」上次的選擇："calendar" 為日曆，其他（含沒設）為列表 */
+  homeViewMode: "pocket-ledger:home-view-mode",
   /** A02 帳戶頁收合中的群組 key（JSON 字串陣列；未分組為空字串） */
   collapsedAccountGroups: "pocket-ledger:collapsed-account-groups",
   /** D02「稍後提醒」隱藏到的時間（epoch 毫秒） */

@@ -2,7 +2,10 @@
 
 import { cn } from "@/libs/shared-library/utils";
 import { useHideAmounts } from "@/project-library/contexts/HideAmountsProvider";
-import { formatAmountForDisplay } from "@/project-library/dataTransfer/money";
+import {
+  formatAmountForDisplay,
+  formatCompactAmountForDisplay,
+} from "@/project-library/dataTransfer/money";
 
 /**
  * 畫面上所有金額都經過這個元件顯示（L01 起的約定）。
@@ -38,6 +41,11 @@ export interface MoneyProps {
   tone?: MoneyTone;
   /** 在正數前加「+」，例如收入列表 */
   showPlus?: boolean;
+  /**
+   * 窄格子用的縮寫（L03 月曆）：不帶幣別符號，1 萬起寫成「1.2萬」，規則見 money.ts 的 formatCompactAmount。
+   * 縮寫看不出完整金額，外層請用 useAmountFormatter() 在 aria-label 補上完整金額。
+   */
+  compact?: boolean;
   className?: string;
 }
 
@@ -53,10 +61,13 @@ export function Money({
   currency = "TWD",
   tone = "plain",
   showPlus,
+  compact,
   className,
 }: MoneyProps) {
   const { hidden } = useHideAmounts();
-  const text = formatAmountForDisplay(amount, currency, hidden);
+  const text = compact
+    ? formatCompactAmountForDisplay(amount, currency, hidden)
+    : formatAmountForDisplay(amount, currency, hidden);
   const color =
     tone === "signed" ? (!hidden && amount < 0 ? "text-destructive" : "") : toneClass[tone];
   return (
