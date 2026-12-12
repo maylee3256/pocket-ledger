@@ -329,12 +329,14 @@ function AccountRow({
   muted?: boolean;
   children?: ReactNode;
 }) {
-  // 主幣別不另外標示，手機寬度才放得下信用卡的結帳日與繳款日
+  // 主幣別不另外標示。信用卡的結帳日、繳款日另起一行：
+  // 與類型、幣別擠同一行時 390 寬會被 truncate 截掉「20 日繳款」（A04 修正），下方改成分段換行
   const subtitle = [accountTypeLabel(account.type)];
   if (account.currency !== appConfig.defaultCurrency) subtitle.push(account.currency);
+  const billing: string[] = [];
   if (account.type === "credit" && account.statementDay)
-    subtitle.push(`${account.statementDay} 日結帳`);
-  if (account.type === "credit" && account.dueDay) subtitle.push(`${account.dueDay} 日繳款`);
+    billing.push(`${account.statementDay} 日結帳`);
+  if (account.type === "credit" && account.dueDay) billing.push(`${account.dueDay} 日繳款`);
   const converted =
     rate && account.currency !== appConfig.defaultCurrency
       ? convertAmount(balance, account.currency, rate, appConfig.defaultCurrency)
@@ -352,6 +354,17 @@ function AccountRow({
           <span className="block truncate text-xs text-muted-foreground">
             {subtitle.join(" · ")}
           </span>
+          {billing.length > 0 && (
+            // 每段不斷行、段與段之間可換行：餘額很長（外幣、大額）時寧可折成兩行也不截斷
+            <span className="flex flex-wrap gap-x-1 text-xs text-muted-foreground">
+              {billing.map((text, i) => (
+                <span key={text} className="whitespace-nowrap">
+                  {text}
+                  {i < billing.length - 1 && " ·"}
+                </span>
+              ))}
+            </span>
+          )}
         </span>
         <span className="flex shrink-0 flex-col items-end">
           <Money
