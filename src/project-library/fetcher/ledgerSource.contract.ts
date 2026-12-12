@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { BackupFormatError } from "../dataTransfer/backupMigration";
 import backupV1 from "../dataTransfer/fixtures/ledgerBackup.v1.json";
+import { CategoryInUseError } from "../dataTransfer/categories";
 import { LedgerIntegrityError } from "../dataTransfer/ledgerIntegrity";
 import type { Account, Category, LedgerBackup, Transaction } from "../interface/ledger";
 import type { LedgerSource } from "./LedgerSource";
@@ -74,6 +75,65 @@ export function runLedgerSourceContract(
         await source.saveCategory(category({ id: "food", archived: false }));
         await source.saveCategory(category({ id: "food", archived: true }));
         expect(await source.listCategories()).toEqual([category({ id: "food", archived: true })]);
+      });
+
+      it("可選欄位 icon 原樣保存", async () => {
+        const c = category({ id: "food", icon: "utensils" });
+        await source.saveCategory(c);
+        expect(await source.listCategories()).toEqual([c]);
+      });
+
+      it("計算分類的交易筆數，只算 categoryId 相符的", async () => {
+        await source.saveTransaction(tx({ id: "t1", categoryId: "food" }));
+        await source.saveTransaction(tx({ id: "t2", categoryId: "food" }));
+        await source.saveTransaction(tx({ id: "t3", categoryId: "lunch" }));
+        await source.saveTransaction(
+          tx({ id: "t4", type: "transfer", toAccountId: "bank", categoryId: undefined }),
+        );
+        expect(await source.countCategoryTransactions("food")).toBe(2);
+        expect(await source.countCategoryTransactions("lunch")).toBe(1);
+        expect(await source.countCategoryTransactions("none")).toBe(0);
+      });
+
+      it("沒有交易的分類可以刪除；刪除不存在的 id 不報錯", async () => {
+        await source.saveCategory(category({ id: "food" }));
+        await source.saveCategory(category({ id: "other", sortOrder: 1 }));
+        await source.deleteCategory("food");
+        await source.deleteCategory("missing");
+        expect((await source.listCategories()).map((c) => c.id)).toEqual(["other"]);
+      });
+
+      it("有交易的分類刪除會拒絕，分類與交易都保留", async () => {
+        await source.saveCategory(category({ id: "food" }));
+        await source.saveTransaction(tx({ id: "t1", categoryId: "food" }));
+        await expect(source.deleteCategory("food")).rejects.toThrow(CategoryInUseError);
+        await expect(source.deleteCategory("food")).rejects.toThrow(/只能封存/);
+        expect((await source.listCategories()).map((c) => c.id)).toEqual(["food"]);
+        expect(await source.countCategoryTransactions("food")).toBe(1);
+      });
+
+      it("有子分類的主分類刪除會拒絕；子分類刪除後才可刪主分類", async () => {
+        await source.saveCategory(category({ id: "food" }));
+        await source.saveCategory(category({ id: "lunch", parentId: "food", sortOrder: 1 }));
+        await expect(source.deleteCategory("food")).rejects.toMatchObject({
+          name: "CategoryInUseError",
+          reason: "has-children",
+        });
+        await source.deleteCategory("lunch");
+        await source.deleteCategory("food");
+        expect(await source.listCategories()).toEqual([]);
+      });
+
+      it("子分類有交易時，子分類與其主分類都不能刪", async () => {
+        await source.saveCategory(category({ id: "food" }));
+        await source.saveCategory(category({ id: "lunch", parentId: "food", sortOrder: 1 }));
+        await source.saveTransaction(tx({ id: "t1", categoryId: "lunch" }));
+        await expect(source.deleteCategory("lunch")).rejects.toMatchObject({
+          reason: "has-transactions",
+          count: 1,
+        });
+        await expect(source.deleteCategory("food")).rejects.toThrow(CategoryInUseError);
+        expect(await source.listCategories()).toHaveLength(2);
       });
     });
 

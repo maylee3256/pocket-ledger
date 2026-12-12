@@ -4,3 +4,4 @@ export * from "./components/card";
 export * from "./components/input";
 export * from "./components/label";
 export * from "./components/sheet";
+export * from "./components/dialog";

@@ -11,6 +11,13 @@ export interface LedgerSource {
 
   listCategories(): Promise<Category[]>;
   saveCategory(category: Category): Promise<void>;
+  /** 使用這個分類的交易筆數（categoryId 相符）；有交易的分類只能封存不能刪 */
+  countCategoryTransactions(categoryId: ID): Promise<number>;
+  /**
+   * 刪除分類。有交易或底下還有子分類時丟 CategoryInUseError（dataTransfer/categories.ts），不刪任何資料。
+   * 刪除不存在的 id 不報錯。
+   */
+  deleteCategory(id: ID): Promise<void>;
 
   listTransactions(query?: TransactionQuery): Promise<Transaction[]>;
   saveTransaction(tx: Transaction): Promise<void>;

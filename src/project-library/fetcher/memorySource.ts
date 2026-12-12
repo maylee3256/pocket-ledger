@@ -4,6 +4,7 @@ import {
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
+import { assertCanDeleteCategory } from "../dataTransfer/categories";
 import { compareBySortOrder, filterAndSortTransactions } from "../dataTransfer/transactionQuery";
 import type {
   Account,
@@ -61,6 +62,16 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
     },
     async saveCategory(category) {
       categories.set(category.id, structuredClone(category));
+    },
+    async countCategoryTransactions(categoryId) {
+      return [...transactions.values()].filter((t) => t.categoryId === categoryId).length;
+    },
+    async deleteCategory(id) {
+      assertCanDeleteCategory(id, {
+        transactionCount: await source.countCategoryTransactions(id),
+        childCount: [...categories.values()].filter((c) => c.parentId === id).length,
+      });
+      categories.delete(id);
     },
 
     async listTransactions(query?: TransactionQuery) {
