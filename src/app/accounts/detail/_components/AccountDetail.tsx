@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ChevronLeft, ReceiptText } from "lucide-react";
+import { Check, ChevronLeft, ReceiptText } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
@@ -16,6 +16,8 @@ import {
 import {
   buildAccountLedger,
   groupAccountLedgerByMonth,
+  reconciledBalance,
+  toggleReconciled,
   type AccountLedgerEntry,
   type AccountLedgerMonth,
 } from "@/project-library/dataTransfer/accountLedger";
@@ -23,10 +25,12 @@ import { accountTypeLabel } from "@/project-library/dataTransfer/accounts";
 import {
   formatMonthHeading,
   groupTransactionsByDay,
+  type DailyGroup,
   type MonthKey,
 } from "@/project-library/dataTransfer/dailyGroups";
 import { todayISO } from "@/project-library/dataTransfer/transactions";
 import type { Account, Category, ID, Transaction } from "@/project-library/interface/ledger";
+import type { LedgerSource } from "@/project-library/fetcher/LedgerSource";
 import { CreditCardStatementSection } from "./CreditCardStatementSection";
 
 interface LoadedDetail {
@@ -46,10 +50,13 @@ const ALL = "all";
  */
 export function AccountDetail() {
   const id = useSearchParams().get("id") ?? "";
-  const { source } = useLedgerSource();
+  const { source, notifyChanged } = useLedgerSource();
   const revision = useLedgerRevision();
+  const [reconcileMode, setReconcileMode] = useState(false);
+  const [reconcileError, setReconcileError] = useState<string>();
   const [loaded, setLoaded] = useState<LoadedDetail>();
   const [loadError, setLoadError] = useState<string>();
+  const [saving, setSaving] = useState(false);
   const [month, setMonth] = useState<MonthKey | typeof ALL>(ALL);
 
   useEffect(() => {
@@ -100,6 +107,28 @@ export function AccountDetail() {
 
   if (!current || !account) return <DetailShell title="帳戶明細" />;
 
+  /** 對帳：一次寫入（整日全選也只一次 saveTransactions），成功後 notifyChanged 重新查詢 */
+  const toggleReconciledTxs = async (targets: Transaction[]) => {
+    if (targets.length === 0 || saving) return;
+    setSaving(true);
+    setReconcileError(undefined);
+    try {
+      await saveToggled(source, targets);
+      notifyChanged();
+    } catch (e) {
+      setReconcileError(e instanceof Error ? e.message : "儲存失敗");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const toggleOne = (tx: Transaction) => toggleReconciledTxs([tx]);
+  const toggleDay = (group: DailyGroup) => {
+    // 當日全已核對就全部取消，否則把還沒勾的全勾起來
+    const allOn = group.transactions.every((t) => t.reconciled === true);
+    const targets = group.transactions.filter((t) => (t.reconciled === true) === allOn);
+    return toggleReconciledTxs(targets);
+  };
+
   const ledger = buildAccountLedger(account, current.transactions);
   const months = groupAccountLedgerByMonth(ledger.entries);
   // 選的月份沒有交易了（例如刪掉該月最後一筆）就回到全部
@@ -111,6 +140,16 @@ export function AccountDetail() {
   return (
     <DetailShell title={account.name}>
       <AccountSummary account={account} balance={ledger.finalBalance} />
+      {months.length > 0 && (
+        <ReconcilePanel
+          account={account}
+          transactions={current.transactions}
+          currentBalance={ledger.finalBalance}
+          active={reconcileMode}
+          onToggle={() => setReconcileMode((v) => !v)}
+          error={reconcileError}
+        />
+      )}
       {account.type === "credit" && (
         <CreditCardStatementSection
           key={account.id}
@@ -155,12 +194,21 @@ export function AccountDetail() {
               accountsById={accountsById}
               categoriesById={categoriesById}
               byId={ledger.byId}
+              reconcile={
+                reconcileMode ? { onToggle: toggleOne, onToggleDay: toggleDay } : undefined
+              }
             />
           ))}
         </>
       )}
     </DetailShell>
   );
+}
+
+/** A05：一次 saveTransactions 寫入切換後的交易 */
+function saveToggled(source: LedgerSource, targets: readonly Transaction[]): Promise<void> {
+  const now = Date.now();
+  return source.saveTransactions(targets.map((t) => toggleReconciled(t, now)));
 }
 
 /** 頁首沿用子頁做法（設定 › 分類）：右上角返回上一層 */
@@ -226,12 +274,15 @@ function MonthSection({
   accountsById,
   categoriesById,
   byId,
+  reconcile,
 }: {
   month: AccountLedgerMonth;
   account: Account;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
   byId: ReadonlyMap<ID, AccountLedgerEntry>;
+  /** A05 對帳模式：點一列切換「已核對」，不開編輯、不能左滑刪除 */
+  reconcile?: { onToggle: (tx: Transaction) => void; onToggleDay: (group: DailyGroup) => void };
 }) {
   // 日小計（DailyTransactionList 的日標題）以主幣別顯示，外幣帳戶就不顯示小計，避免幣別標錯
   const isMain = account.currency === appConfig.defaultCurrency;
@@ -240,6 +291,9 @@ function MonthSection({
     () => isMain,
   );
   const currency = account.currency;
+  const reconciledIds = reconcile
+    ? new Set(month.entries.filter((e) => e.tx.reconciled === true).map((e) => e.tx.id))
+    : undefined;
   return (
     <section aria-label={formatMonthHeading(month.month)} className="space-y-2">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 px-1">
@@ -266,6 +320,9 @@ function MonthSection({
         groups={groups}
         accountsById={accountsById}
         categoriesById={categoriesById}
+        selectedIds={reconciledIds}
+        onSelect={reconcile?.onToggle}
+        onToggleDay={reconcile?.onToggleDay}
         renderAmount={(tx) => <EntryAmount entry={byId.get(tx.id)} currency={currency} />}
       />
     </section>
@@ -282,6 +339,7 @@ function EntryAmount({
 }) {
   if (!entry) return null;
   const { delta, balanceAfter } = entry;
+  const reconciled = entry.tx.reconciled === true;
   return (
     <span className="flex shrink-0 flex-col items-end">
       <Money
@@ -292,8 +350,87 @@ function EntryAmount({
         className="text-sm font-medium"
       />
       <span className="text-xs text-muted-foreground">
+        {reconciled && <Check className="mr-0.5 inline size-3 text-primary" aria-label="已核對" />}
         餘額 <Money amount={balanceAfter} currency={currency} tone="signed" />
       </span>
     </span>
+  );
+}
+
+/**
+ * A05 對帳：開關對帳模式；開啟後顯示已核對餘額與「目前餘額 − 已核對餘額」的差額。
+ * 差額為 0 代表所有影響餘額的交易都核對過；不為 0 就是還有未核對的交易，逐筆勾選找出對不上的那筆。
+ */
+function ReconcilePanel({
+  account,
+  transactions,
+  currentBalance,
+  active,
+  onToggle,
+  error,
+}: {
+  account: Account;
+  transactions: readonly Transaction[];
+  currentBalance: number;
+  active: boolean;
+  onToggle: () => void;
+  error?: string;
+}) {
+  const reconciled = reconciledBalance(account, transactions);
+  const diff = currentBalance - reconciled;
+  const count = transactions.filter((t) => t.reconciled === true).length;
+  return (
+    <section aria-label="對帳" className="space-y-3 rounded-xl border p-4">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-medium">對帳</p>
+        <Button
+          variant={active ? "default" : "outline"}
+          size="sm"
+          aria-pressed={active}
+          onClick={onToggle}
+        >
+          {active ? "完成對帳" : "對帳模式"}
+        </Button>
+      </div>
+      {active && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            點一筆交易標為已核對（再點取消）。拿帳單或 App 上的餘額比對已核對餘額。
+          </p>
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            <div>
+              <dt className="text-xs text-muted-foreground">已核對餘額（{count} 筆）</dt>
+              <dd>
+                <Money
+                  amount={reconciled}
+                  currency={account.currency}
+                  tone="signed"
+                  className="font-medium"
+                />
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">與目前餘額差額</dt>
+              <dd>
+                <Money
+                  amount={diff}
+                  currency={account.currency}
+                  tone="signed"
+                  className="font-medium"
+                />
+                {diff === 0 && (
+                  <span className="ml-1 text-xs text-muted-foreground">已全部核對</span>
+                )}
+              </dd>
+            </div>
+          </dl>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          儲存失敗：{error}
+        </p>
+      )}
+    </section>
   );
 }

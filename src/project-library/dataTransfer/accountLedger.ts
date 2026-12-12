@@ -88,3 +88,27 @@ export function groupAccountLedgerByMonth(
   }
   return months;
 }
+
+/**
+ * A05 已核對餘額：初始餘額 + 只有已勾選（reconciled === true）交易對本帳戶的影響。
+ * 轉帳兩邊各用自己的 delta（轉出 -amount、轉入 +toAmount ?? amount，單位是各帳戶自己的幣別），
+ * 手續費是一般支出，要單獨勾選。transactions 可含其他帳戶的交易，無關的 delta 為 0。
+ */
+export function reconciledBalance(
+  account: Pick<Account, "id" | "initialBalance">,
+  transactions: readonly Transaction[],
+): number {
+  let balance = account.initialBalance;
+  for (const tx of transactions) {
+    if (tx.reconciled === true) balance += transactionDelta(tx, account.id);
+  }
+  return balance;
+}
+
+/** 回傳切換「已核對」後的交易；取消時刪掉欄位而不是存 false */
+export function toggleReconciled(tx: Transaction, now: number): Transaction {
+  const next: Transaction = { ...tx, updatedAt: now };
+  if (tx.reconciled === true) delete next.reconciled;
+  else next.reconciled = true;
+  return next;
+}

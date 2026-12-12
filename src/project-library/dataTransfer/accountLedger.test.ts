@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Account, Transaction } from "../interface/ledger";
-import { buildAccountLedger, groupAccountLedgerByMonth } from "./accountLedger";
+import {
+  buildAccountLedger,
+  groupAccountLedgerByMonth,
+  reconciledBalance,
+  toggleReconciled,
+} from "./accountLedger";
 import { accountBalance } from "./balance";
 import { filterAndSortTransactions } from "./transactionQuery";
 
@@ -252,5 +257,104 @@ describe("groupAccountLedgerByMonth", () => {
       { month: "2026-03", count: 3, inflow: 200, outflow: 50, closingBalance: 10850 },
       { month: "2026-01", count: 2, inflow: 1000, outflow: 300, closingBalance: 10700 },
     ]);
+  });
+});
+
+describe("reconciledBalance（A05）", () => {
+  it("沒有勾選時等於初始餘額", () => {
+    const list = [tx({ type: "expense", amount: 500, accountId: "bank", date: "2026-01-01" })];
+    expect(reconciledBalance(bank, list)).toBe(10000);
+  });
+
+  it("只加總已勾選的交易", () => {
+    const list = [
+      tx({ type: "expense", amount: 500, accountId: "bank", date: "2026-01-01", reconciled: true }),
+      tx({ type: "income", amount: 3000, accountId: "bank", date: "2026-01-02" }),
+      tx({ type: "income", amount: 200, accountId: "bank", date: "2026-01-03", reconciled: true }),
+      tx({
+        type: "expense",
+        amount: 900,
+        accountId: "other",
+        date: "2026-01-03",
+        reconciled: true,
+      }),
+    ];
+    expect(reconciledBalance(bank, list)).toBe(10000 - 500 + 200);
+    expect(accountBalance(bank, list)).toBe(10000 - 500 + 3000 + 200);
+  });
+
+  it("轉帳兩邊各自以自己的 delta 計入，跨幣別轉入用 toAmount", () => {
+    const usd = { ...account("usd", 0), currency: "USD" };
+    const t = tx({
+      type: "transfer",
+      amount: 3000,
+      toAmount: 95,
+      accountId: "bank",
+      toAccountId: "usd",
+      date: "2026-01-01",
+      reconciled: true,
+    });
+    expect(reconciledBalance(bank, [t])).toBe(7000);
+    expect(reconciledBalance(usd, [t])).toBe(95);
+  });
+
+  it("手續費是獨立的一筆：沒勾就不扣", () => {
+    const transfer = tx({
+      type: "transfer",
+      amount: 1000,
+      accountId: "bank",
+      toAccountId: "cash",
+      date: "2026-01-01",
+      reconciled: true,
+    });
+    const fee = tx({
+      type: "expense",
+      amount: 15,
+      accountId: "bank",
+      date: "2026-01-01",
+      feeForTransferId: transfer.id,
+    });
+    expect(reconciledBalance(bank, [transfer, fee])).toBe(9000);
+    expect(reconciledBalance(bank, [transfer, { ...fee, reconciled: true }])).toBe(8985);
+  });
+
+  it("外幣帳戶用帳戶幣別金額，不用 baseAmount", () => {
+    const usd = { ...account("usd", 100), currency: "USD" };
+    const list = [
+      tx({
+        type: "expense",
+        amount: 25,
+        accountId: "usd",
+        date: "2026-01-01",
+        rate: "32",
+        baseAmount: 800,
+        reconciled: true,
+      }),
+    ];
+    expect(reconciledBalance(usd, list)).toBe(75);
+  });
+
+  it("自轉不影響已核對餘額", () => {
+    const t = tx({
+      type: "transfer",
+      amount: 400,
+      accountId: "bank",
+      toAccountId: "bank",
+      date: "2026-01-01",
+      reconciled: true,
+    });
+    expect(reconciledBalance(bank, [t])).toBe(10000);
+  });
+});
+
+describe("toggleReconciled", () => {
+  it("勾選設 true、取消刪欄位，其他欄位不變、不改原物件", () => {
+    const t = tx({ type: "expense", amount: 5, accountId: "bank", date: "2026-01-01", note: "x" });
+    const on = toggleReconciled(t, 99);
+    expect(on).toEqual({ ...t, reconciled: true, updatedAt: 99 });
+    expect(t.reconciled).toBeUndefined();
+    const off = toggleReconciled(on, 100);
+    expect("reconciled" in off).toBe(false);
+    expect(off.note).toBe("x");
   });
 });
