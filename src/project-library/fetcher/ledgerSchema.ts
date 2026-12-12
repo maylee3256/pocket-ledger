@@ -53,6 +53,8 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   沒有這欄仍合法，不升 Dexie 也不升備份格式。
  * - Transaction.installment（X02 分期）：分期頁把交易整批讀出來依 groupId 分組，不建索引；每期都是完整的
  *   一般收支，舊交易與舊備份沒有這欄就是「不是分期」，不升 Dexie 也不升備份格式。
+ * - Budget.rolloverSince（X06 結轉）：預算在記憶體裡計算，不建索引；結轉額度每次從交易重算、不存累計值。
+ *   舊預算與舊備份沒有這欄就是「不結轉」（需求就是舊預算預設不結轉），不必補值，不升 Dexie 也不升備份格式。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

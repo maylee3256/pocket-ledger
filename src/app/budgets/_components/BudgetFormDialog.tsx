@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent, type ReactNode } from "react";
+import dayjs from "dayjs";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/libs/design-system/components/button";
 import {
@@ -23,6 +24,7 @@ import {
   type BudgetScope,
 } from "@/project-library/dataTransfer/budgets";
 import { buildCategoryTree, isCategoryArchived } from "@/project-library/dataTransfer/categories";
+import { formatMonthHeading } from "@/project-library/dataTransfer/dailyGroups";
 import { selectableProjects } from "@/project-library/dataTransfer/projects";
 import type { Budget, Category, ID, Project } from "@/project-library/interface/ledger";
 
@@ -70,6 +72,8 @@ export function BudgetFormDialog({
   const [alertInput, setAlertInput] = useState(
     String(budget?.alertPercent ?? DEFAULT_BUDGET_ALERT_PERCENT),
   );
+  // X06：舊預算沒有 rolloverSince，預設不結轉
+  const [rollover, setRollover] = useState(!!budget?.rolloverSince);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -139,6 +143,10 @@ export function BudgetFormDialog({
       if (scope === "project") draft.projectId = projectId;
       // 預設值不存欄位，跟沒設過的舊資料長得一樣
       if (alertPercent !== DEFAULT_BUDGET_ALERT_PERCENT) draft.alertPercent = alertPercent;
+      // 已經在結轉的沿用原本的起始月；這次才開啟的從本月開始，不把之前的剩餘一次帶進來
+      if (rollover && draft.period === "monthly") {
+        draft.rolloverSince = budget?.rolloverSince ?? dayjs().format("YYYY-MM");
+      }
       validateBudget(draft);
       await source.saveBudget(draft);
     });
@@ -152,7 +160,9 @@ export function BudgetFormDialog({
       >
         <DialogHeader>
           <DialogTitle>{budget ? "編輯預算" : "新增預算"}</DialogTitle>
-          <DialogDescription className="sr-only">預算的範圍、上限與提示門檻</DialogDescription>
+          <DialogDescription className="sr-only">
+            預算的範圍、上限、提示門檻與結轉
+          </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -274,6 +284,25 @@ export function BudgetFormDialog({
               <span className="text-sm text-muted-foreground">%，超過上限一定會提示</span>
             </div>
           </div>
+
+          {!(scope === "project" && wholeProject) && (
+            <label className="flex items-start gap-3 rounded-lg border p-3">
+              <input
+                type="checkbox"
+                checked={rollover}
+                onChange={(e) => setRollover(e.target.checked)}
+                className="mt-0.5 size-5 shrink-0 accent-primary"
+              />
+              <span className="space-y-0.5">
+                <span className="block text-sm font-medium">結轉到下個月</span>
+                <span className="block text-xs text-muted-foreground">
+                  {rollover
+                    ? `每月的剩餘加到下個月，超支從下個月扣；從${formatMonthHeading(budget?.rolloverSince ?? dayjs().format("YYYY-MM"))}開始累計。`
+                    : "關閉時每個月各自重新計算。"}
+                </span>
+              </span>
+            </label>
+          )}
 
           <label className="block space-y-1.5">
             <span className="text-sm font-medium">名稱</span>

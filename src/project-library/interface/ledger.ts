@@ -153,6 +153,12 @@ export interface Budget {
   projectId?: ID;
   /** X05：用到幾 % 開始提示（1–100 的整數）；沒有用 80。不建索引，沒有升 Dexie 版本 */
   alertPercent?: number;
+  /**
+   * X06 結轉：從這個月份（YYYY-MM）開始，每月的剩餘或超支帶到下個月（dataTransfer/budgets.ts 的 budgetCarryOver）。
+   * 有值＝開啟結轉；沒有值（含 X06 之前的舊預算）＝不結轉。只用在每月預算。
+   * 開啟時記下當月，避免把開啟之前好幾個月的剩餘一次帶進來。不建索引，沒有升 Dexie 版本。
+   */
+  rolloverSince?: string;
 }
 
 export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";
