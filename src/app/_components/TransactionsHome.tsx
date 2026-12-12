@@ -1,6 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import dayjs from "dayjs";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
 import { Button } from "@/libs/design-system/components/button";
 import {
   Card,
@@ -9,13 +12,52 @@ import {
   CardHeader,
   CardTitle,
 } from "@/libs/design-system/components/card";
+import { appConfig } from "@/project-library/config/appConfig";
+import {
+  useLedgerRevision,
+  useLedgerSource,
+} from "@/project-library/contexts/LedgerSourceProvider";
 import { useLedgerUIStore } from "@/project-library/contexts/zustand/LedgerUIStoreContext";
 import { formatAmount } from "@/project-library/dataTransfer/money";
+import {
+  sumIncomeExpense,
+  type IncomeExpenseSummary,
+} from "@/project-library/dataTransfer/transactions";
 
-/** 骨架階段的占位畫面：月份切換示範 zustand store，金額示範 money.ts */
+/**
+ * 明細列表（L01）之前的暫時首頁：月份切換 + 本月收支。
+ * 只加總主幣別帳戶的交易，外幣換算等 T13。
+ */
 export function TransactionsHome() {
   const month = useLedgerUIStore((s) => s.month);
   const shiftMonth = useLedgerUIStore((s) => s.shiftMonth);
+  const openTransactionForm = useTransactionForm();
+  const { source } = useLedgerSource();
+  const revision = useLedgerRevision();
+  const [summary, setSummary] = useState<IncomeExpenseSummary & { count: number }>();
+
+  useEffect(() => {
+    let cancelled = false;
+    const start = dayjs(`${month}-01`);
+    Promise.all([
+      source.listAccounts(),
+      source.listTransactions({
+        from: start.format("YYYY-MM-DD"),
+        to: start.endOf("month").format("YYYY-MM-DD"),
+      }),
+    ])
+      .then(([accounts, transactions]) => {
+        const mainCurrency = new Set(
+          accounts.filter((a) => a.currency === appConfig.defaultCurrency).map((a) => a.id),
+        );
+        const inMain = transactions.filter((tx) => mainCurrency.has(tx.accountId));
+        if (!cancelled) setSummary({ ...sumIncomeExpense(inMain), count: transactions.length });
+      })
+      .catch((e: unknown) => console.error("讀取本月收支失敗", e));
+    return () => {
+      cancelled = true;
+    };
+  }, [source, revision, month]);
 
   return (
     <div className="space-y-4 p-4">
@@ -32,14 +74,24 @@ export function TransactionsHome() {
       <Card>
         <CardHeader>
           <CardDescription>本月支出</CardDescription>
-          <CardTitle className="text-3xl tabular-nums">{formatAmount(0)}</CardTitle>
+          <CardTitle className="text-3xl tabular-nums">
+            {formatAmount(summary?.expense ?? 0, appConfig.defaultCurrency)}
+          </CardTitle>
         </CardHeader>
-        <CardContent className="text-sm text-muted-foreground">
-          還沒有交易。記帳功能會在 1.5 加入。
+        <CardContent className="space-y-1 text-sm text-muted-foreground">
+          <p className="tabular-nums">
+            收入 {formatAmount(summary?.income ?? 0, appConfig.defaultCurrency)}・結餘{" "}
+            {formatAmount(summary?.net ?? 0, appConfig.defaultCurrency)}
+          </p>
+          <p>
+            {summary?.count
+              ? `本月 ${summary.count} 筆交易（轉帳不計入收支）。明細列表即將加入。`
+              : "還沒有交易，按下方「＋」記第一筆。"}
+          </p>
         </CardContent>
       </Card>
 
-      <Button className="w-full" size="lg" disabled>
+      <Button className="w-full" size="lg" onClick={() => openTransactionForm()}>
         <Plus /> 記一筆
       </Button>
     </div>

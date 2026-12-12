@@ -1,0 +1,133 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { BottomSheet } from "@/components/BottomSheet/BottomSheet";
+import { useToast } from "@/components/Toast/ToastProvider";
+import {
+  useLedgerRevision,
+  useLedgerSource,
+} from "@/project-library/contexts/LedgerSourceProvider";
+import { formatAmount } from "@/project-library/dataTransfer/money";
+import { transactionTypeLabel } from "@/project-library/dataTransfer/transactions";
+import type {
+  Account,
+  Category,
+  ID,
+  Transaction,
+  TransactionType,
+} from "@/project-library/interface/ledger";
+import { TransactionForm } from "./TransactionForm";
+
+export interface OpenTransactionFormOptions {
+  /** 修改既有交易（L04）；省略為新增 */
+  transaction?: Transaction;
+  /** 新增時預設的類型 */
+  type?: TransactionType;
+}
+
+const TransactionFormContext = createContext<
+  ((options?: OpenTransactionFormOptions) => void) | null
+>(null);
+
+interface FormState {
+  key: number;
+  options: OpenTransactionFormOptions;
+}
+
+interface LedgerLists {
+  accounts: Account[];
+  categories: Category[];
+}
+
+/**
+ * 記帳表單的唯一入口，掛在 AppShell，任何分頁都能用 useTransactionForm() 開啟。
+ *
+ * 開啟速度：帳戶與分類在 App 啟動時就先讀好，資料變更（revision）時重讀，
+ * 按「＋」時不必等查詢，表單與鍵盤立即可用。
+ */
+export function TransactionFormProvider({ children }: { children: ReactNode }) {
+  const { source, notifyChanged } = useLedgerSource();
+  const revision = useLedgerRevision();
+  const { show: showToast, dismiss: dismissToast } = useToast();
+  const [lists, setLists] = useState<LedgerLists>();
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<FormState>({ key: 0, options: {} });
+  // 下一筆預設沿用上一次的帳戶；只存在記憶體，重開 App 回到第一個帳戶
+  const [lastAccountId, setLastAccountId] = useState<ID>();
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([source.listAccounts(), source.listCategories()])
+      .then(([accounts, categories]) => {
+        if (!cancelled) setLists({ accounts, categories });
+      })
+      .catch((e: unknown) => console.error("讀取帳戶與分類失敗", e));
+    return () => {
+      cancelled = true;
+    };
+  }, [source, revision]);
+
+  const openForm = useCallback(
+    (options: OpenTransactionFormOptions = {}) => {
+      // key 換新：每次開啟都是全新的草稿
+      setForm((f) => ({ key: f.key + 1, options }));
+      setOpen(true);
+      // 連記好幾筆時，上一筆的提示不要蓋在鍵盤上
+      dismissToast();
+    },
+    [dismissToast],
+  );
+
+  const handleSubmit = useCallback(
+    async (tx: Transaction) => {
+      await source.saveTransaction(tx);
+      setLastAccountId(tx.accountId);
+      notifyChanged();
+      setOpen(false);
+      const currency = lists?.accounts.find((a) => a.id === tx.accountId)?.currency;
+      const verb = form.options.transaction ? "已更新" : "已記錄";
+      showToast({
+        message: `${verb}${transactionTypeLabel(tx.type)} ${formatAmount(tx.amount, currency)}`,
+      });
+    },
+    [source, notifyChanged, lists, form.options.transaction, showToast],
+  );
+
+  const editing = form.options.transaction;
+
+  return (
+    <TransactionFormContext.Provider value={openForm}>
+      {children}
+      <BottomSheet
+        open={open}
+        onOpenChange={setOpen}
+        title={editing ? "修改交易" : "記一筆"}
+        description="輸入金額，選擇帳戶、分類與日期"
+        // 不自動聚焦：避免一打開就出現焦點框或叫出系統鍵盤；金額用自訂鍵盤輸入
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        size="full"
+      >
+        {lists ? (
+          <TransactionForm
+            key={form.key}
+            accounts={lists.accounts}
+            categories={lists.categories}
+            transaction={editing}
+            initialType={form.options.type}
+            preferredAccountId={lastAccountId}
+            onSubmit={handleSubmit}
+          />
+        ) : (
+          <p className="p-8 text-center text-sm text-muted-foreground">讀取中…</p>
+        )}
+      </BottomSheet>
+    </TransactionFormContext.Provider>
+  );
+}
+
+/** 開啟記帳表單：openTransactionForm() 新增；openTransactionForm({ transaction }) 修改 */
+export function useTransactionForm(): (options?: OpenTransactionFormOptions) => void {
+  const open = useContext(TransactionFormContext);
+  if (!open) throw new Error("useTransactionForm 必須在 TransactionFormProvider 內使用");
+  return open;
+}

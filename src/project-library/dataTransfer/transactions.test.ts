@@ -1,0 +1,347 @@
+import { describe, expect, it } from "vitest";
+import type { Account, Category, Transaction } from "../interface/ledger";
+import { assertValidTransaction } from "./ledgerIntegrity";
+import {
+  changeDraftType,
+  draftFromTransaction,
+  isValidISODate,
+  newTransactionDraft,
+  sumIncomeExpense,
+  transactionAccountOptions,
+  transactionCategoryOptions,
+  transactionFromDraft,
+  type TransactionDraft,
+  type TransactionFromDraftContext,
+} from "./transactions";
+
+function account(overrides: Partial<Account> & Pick<Account, "id">): Account {
+  return {
+    name: overrides.id,
+    type: "cash",
+    currency: "TWD",
+    initialBalance: 0,
+    archived: false,
+    sortOrder: 0,
+    ...overrides,
+  };
+}
+
+function category(overrides: Partial<Category> & Pick<Category, "id">): Category {
+  return { name: overrides.id, kind: "expense", archived: false, sortOrder: 0, ...overrides };
+}
+
+const accounts = [
+  account({ id: "cash", sortOrder: 0 }),
+  account({ id: "bank", type: "bank", sortOrder: 1 }),
+  account({ id: "usd", currency: "USD", sortOrder: 2 }),
+  account({ id: "old", archived: true, sortOrder: 3 }),
+];
+
+const categories = [
+  category({ id: "food", sortOrder: 0 }),
+  category({ id: "lunch", parentId: "food", sortOrder: 0 }),
+  category({ id: "dinner", parentId: "food", sortOrder: 1, archived: true }),
+  category({ id: "hobby", sortOrder: 1, archived: true }),
+  category({ id: "hobby-game", parentId: "hobby", sortOrder: 0 }),
+  category({ id: "salary", kind: "income", sortOrder: 0 }),
+];
+
+const NOW = 1_800_000_000_000;
+
+function ctx(base: TransactionFromDraftContext["base"] = { id: "t1", createdAt: 1 }) {
+  return { accounts, categories, base, now: NOW };
+}
+
+function draft(overrides: Partial<TransactionDraft> = {}): TransactionDraft {
+  return {
+    type: "expense",
+    amountInput: "120",
+    accountId: "cash",
+    toAccountId: "",
+    categoryId: "lunch",
+    date: "2026-12-12",
+    note: "",
+    ...overrides,
+  };
+}
+
+describe("transactionFromDraft：支出與收入", () => {
+  it("建立支出，金額存整數", () => {
+    const { transaction } = transactionFromDraft(draft({ note: "  便當 " }), ctx());
+    expect(transaction).toEqual({
+      id: "t1",
+      type: "expense",
+      amount: 120,
+      accountId: "cash",
+      categoryId: "lunch",
+      date: "2026-12-12",
+      note: "便當",
+      createdAt: 1,
+      updatedAt: NOW,
+    });
+    expect(() => assertValidTransaction(transaction!)).not.toThrow();
+  });
+
+  it("USD 帳戶存分", () => {
+    const { transaction } = transactionFromDraft(
+      draft({ accountId: "usd", amountInput: "19.99" }),
+      ctx(),
+    );
+    expect(transaction?.amount).toBe(1999);
+  });
+
+  it("主分類可以直接選", () => {
+    const { transaction } = transactionFromDraft(draft({ categoryId: "food" }), ctx());
+    expect(transaction?.categoryId).toBe("food");
+  });
+
+  it("建立收入", () => {
+    const { transaction } = transactionFromDraft(
+      draft({ type: "income", categoryId: "salary", amountInput: "50000" }),
+      ctx(),
+    );
+    expect(transaction).toMatchObject({ type: "income", amount: 50000, categoryId: "salary" });
+    expect(transaction).not.toHaveProperty("toAccountId");
+  });
+
+  it("收支必須有分類，且 kind 要相符", () => {
+    expect(transactionFromDraft(draft({ categoryId: "" }), ctx()).errors?.categoryId).toBe(
+      "請選擇分類",
+    );
+    expect(
+      transactionFromDraft(draft({ type: "income", categoryId: "lunch" }), ctx()).errors
+        ?.categoryId,
+    ).toBe("請選擇分類");
+  });
+
+  it("不能選已封存的分類，主分類封存時子分類也不能選", () => {
+    expect(transactionFromDraft(draft({ categoryId: "dinner" }), ctx()).errors?.categoryId).toMatch(
+      /封存/,
+    );
+    expect(
+      transactionFromDraft(draft({ categoryId: "hobby-game" }), ctx()).errors?.categoryId,
+    ).toMatch(/封存/);
+  });
+
+  it("不能選已封存或不存在的帳戶", () => {
+    expect(transactionFromDraft(draft({ accountId: "old" }), ctx()).errors?.accountId).toBe(
+      "請選擇帳戶",
+    );
+    expect(transactionFromDraft(draft({ accountId: "nope" }), ctx()).errors?.accountId).toBe(
+      "請選擇帳戶",
+    );
+  });
+
+  it("金額必須是正數，小數位數依幣別", () => {
+    expect(transactionFromDraft(draft({ amountInput: "" }), ctx()).errors?.amount).toBe(
+      "請輸入金額",
+    );
+    expect(transactionFromDraft(draft({ amountInput: "0" }), ctx()).errors?.amount).toBe(
+      "請輸入金額",
+    );
+    expect(transactionFromDraft(draft({ amountInput: "1.5" }), ctx()).errors?.amount).toBe(
+      "TWD 只能輸入整數",
+    );
+    expect(
+      transactionFromDraft(draft({ accountId: "usd", amountInput: "1.005" }), ctx()).errors?.amount,
+    ).toBe("USD 最多 2 位小數");
+  });
+
+  it("日期必須存在", () => {
+    expect(transactionFromDraft(draft({ date: "2026-02-30" }), ctx()).errors?.date).toBeDefined();
+    expect(transactionFromDraft(draft({ date: "" }), ctx()).errors?.date).toBeDefined();
+    expect(isValidISODate("2028-02-29")).toBe(true);
+  });
+
+  it("空白備註不存欄位", () => {
+    const { transaction } = transactionFromDraft(draft({ note: "   " }), ctx());
+    expect(transaction).not.toHaveProperty("note");
+  });
+
+  it("備註太長擋下", () => {
+    expect(
+      transactionFromDraft(draft({ note: "字".repeat(101) }), ctx()).errors?.note,
+    ).toBeDefined();
+  });
+});
+
+describe("transactionFromDraft：轉帳", () => {
+  const transfer = (overrides: Partial<TransactionDraft> = {}) =>
+    draft({ type: "transfer", accountId: "cash", toAccountId: "bank", ...overrides });
+
+  it("轉帳不帶分類", () => {
+    const { transaction } = transactionFromDraft(transfer({ categoryId: "lunch" }), ctx());
+    expect(transaction).toMatchObject({
+      type: "transfer",
+      amount: 120,
+      accountId: "cash",
+      toAccountId: "bank",
+    });
+    expect(transaction).not.toHaveProperty("categoryId");
+  });
+
+  it("轉出與轉入不可相同", () => {
+    expect(transactionFromDraft(transfer({ toAccountId: "cash" }), ctx()).errors?.toAccountId).toBe(
+      "轉出與轉入帳戶不可相同",
+    );
+  });
+
+  it("必須選轉入帳戶，且不能是已封存帳戶", () => {
+    expect(transactionFromDraft(transfer({ toAccountId: "" }), ctx()).errors?.toAccountId).toBe(
+      "請選擇轉入帳戶",
+    );
+    expect(transactionFromDraft(transfer({ toAccountId: "old" }), ctx()).errors?.toAccountId).toBe(
+      "請選擇轉入帳戶",
+    );
+  });
+
+  it("跨幣別轉帳先擋下（T13 才處理）", () => {
+    expect(
+      transactionFromDraft(transfer({ toAccountId: "usd" }), ctx()).errors?.toAccountId,
+    ).toMatch(/跨幣別/);
+  });
+});
+
+describe("transactionFromDraft：修改既有交易", () => {
+  const existing: Transaction = {
+    id: "t9",
+    type: "expense",
+    amount: 80,
+    accountId: "old",
+    categoryId: "dinner",
+    projectId: "trip",
+    date: "2026-11-01",
+    note: "舊備註",
+    createdAt: 100,
+    updatedAt: 100,
+  };
+
+  it("原本的帳戶、分類已封存仍可存，保留 id、createdAt 與其他欄位", () => {
+    const d = draftFromTransaction(existing, accounts);
+    const { transaction } = transactionFromDraft({ ...d, note: "" }, ctx(existing));
+    expect(transaction).toEqual({
+      id: "t9",
+      type: "expense",
+      amount: 80,
+      accountId: "old",
+      categoryId: "dinner",
+      projectId: "trip",
+      date: "2026-11-01",
+      createdAt: 100,
+      updatedAt: NOW,
+    });
+  });
+
+  it("改成轉帳時清掉分類；改回收支時清掉轉入帳戶", () => {
+    const toTransfer = transactionFromDraft(
+      draft({ type: "transfer", accountId: "cash", toAccountId: "bank" }),
+      ctx(existing),
+    ).transaction!;
+    expect(toTransfer).not.toHaveProperty("categoryId");
+
+    const back = transactionFromDraft(draft(), ctx(toTransfer)).transaction!;
+    expect(back).not.toHaveProperty("toAccountId");
+    expect(back.categoryId).toBe("lunch");
+  });
+
+  it("draftFromTransaction 依幣別換回鍵盤字串", () => {
+    const usdTx: Transaction = { ...existing, accountId: "usd", amount: 1250 };
+    expect(draftFromTransaction(usdTx, accounts).amountInput).toBe("12.5");
+  });
+});
+
+describe("新增草稿與切換類型", () => {
+  it("預設第一個可選帳戶、轉入為第二個帳戶，日期為今天", () => {
+    expect(newTransactionDraft(accounts, { today: "2026-12-12" })).toMatchObject({
+      type: "expense",
+      accountId: "cash",
+      toAccountId: "bank",
+      date: "2026-12-12",
+    });
+  });
+
+  it("優先選上一次用的帳戶；已封存時改用第一個", () => {
+    expect(newTransactionDraft(accounts, { preferredAccountId: "bank" })).toMatchObject({
+      accountId: "bank",
+      toAccountId: "cash",
+    });
+    expect(newTransactionDraft(accounts, { preferredAccountId: "old" }).accountId).toBe("cash");
+  });
+
+  it("沒有帳戶時帳戶為空", () => {
+    expect(newTransactionDraft([]).accountId).toBe("");
+  });
+
+  it("切換 kind 時清掉不相符的分類", () => {
+    const d = changeDraftType(draft(), "income", accounts, categories);
+    expect(d.categoryId).toBe("");
+    expect(changeDraftType(draft(), "expense", accounts, categories).categoryId).toBe("lunch");
+  });
+
+  it("切到轉帳時避免轉出、轉入相同", () => {
+    const d = changeDraftType(draft({ toAccountId: "cash" }), "transfer", accounts, categories);
+    expect(d.toAccountId).toBe("bank");
+  });
+});
+
+describe("可選的帳戶與分類", () => {
+  it("排除封存帳戶，keepIds 的帳戶仍保留", () => {
+    expect(transactionAccountOptions(accounts).map((a) => a.id)).toEqual(["cash", "bank", "usd"]);
+    expect(transactionAccountOptions(accounts, ["old"]).map((a) => a.id)).toContain("old");
+  });
+
+  it("兩層分類排除封存，keepId 連同主分類一起保留", () => {
+    const tree = transactionCategoryOptions(categories, "expense");
+    expect(tree.map((n) => n.category.id)).toEqual(["food"]);
+    expect(tree[0].children.map((c) => c.id)).toEqual(["lunch"]);
+
+    const kept = transactionCategoryOptions(categories, "expense", "hobby-game");
+    expect(kept.map((n) => n.category.id)).toEqual(["food", "hobby"]);
+    expect(kept[1].children.map((c) => c.id)).toEqual(["hobby-game"]);
+
+    const keptChild = transactionCategoryOptions(categories, "expense", "dinner");
+    expect(keptChild[0].children.map((c) => c.id)).toEqual(["lunch", "dinner"]);
+  });
+
+  it("依 kind 分開", () => {
+    expect(transactionCategoryOptions(categories, "income").map((n) => n.category.id)).toEqual([
+      "salary",
+    ]);
+  });
+});
+
+describe("sumIncomeExpense", () => {
+  const tx = (overrides: Partial<Transaction>): Transaction => ({
+    id: Math.random().toString(),
+    type: "expense",
+    amount: 0,
+    accountId: "cash",
+    date: "2026-12-12",
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  });
+
+  it("轉帳不計入收支", () => {
+    expect(
+      sumIncomeExpense([
+        tx({ type: "income", amount: 50000 }),
+        tx({ type: "expense", amount: 120 }),
+        tx({ type: "expense", amount: 80 }),
+        tx({ type: "transfer", amount: 10000, toAccountId: "bank" }),
+      ]),
+    ).toEqual({ income: 50000, expense: 200, net: 49800 });
+  });
+
+  it("沒有交易時都是 0", () => {
+    expect(sumIncomeExpense([])).toEqual({ income: 0, expense: 0, net: 0 });
+  });
+
+  it("只有轉帳時收支都是 0", () => {
+    expect(sumIncomeExpense([tx({ type: "transfer", amount: 999, toAccountId: "bank" })])).toEqual({
+      income: 0,
+      expense: 0,
+      net: 0,
+    });
+  });
+});
