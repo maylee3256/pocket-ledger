@@ -14,9 +14,11 @@ import {
 } from "@/libs/design-system/components/sheet";
 import {
   ACCOUNT_CURRENCY_OPTIONS,
+  ACCOUNT_GROUP_NAME_MAX_LENGTH,
   ACCOUNT_TYPE_OPTIONS,
   accountFromDraft,
   draftFromAccount,
+  normalizeGroupName,
   type AccountDraft,
   type AccountDraftErrors,
 } from "@/project-library/dataTransfer/accounts";
@@ -32,6 +34,7 @@ export function AccountFormSheet({
   onOpenChange,
   account,
   newBase,
+  groupNames,
   onSave,
   onToggleArchive,
 }: {
@@ -41,6 +44,8 @@ export function AccountFormSheet({
   account?: Account;
   /** 新增時的 id 與排序 */
   newBase: Pick<Account, "id" | "sortOrder">;
+  /** 既有群組名稱（A02），表單上可直接點選 */
+  groupNames: readonly string[];
   onSave: (account: Account) => Promise<void>;
   onToggleArchive: (account: Account) => Promise<void>;
 }) {
@@ -53,7 +58,7 @@ export function AccountFormSheet({
         <SheetHeader>
           <SheetTitle>{account ? "修改帳戶" : "新增帳戶"}</SheetTitle>
           <SheetDescription className="sr-only">
-            設定帳戶名稱、類型、幣別與初始餘額
+            設定帳戶名稱、群組、類型、幣別與初始餘額
           </SheetDescription>
         </SheetHeader>
         {/* Radix 關閉後會卸載內容，下次開啟草稿自然重設；key 讓切換帳戶時也重設 */}
@@ -61,6 +66,7 @@ export function AccountFormSheet({
           key={account?.id ?? newBase.id}
           account={account}
           newBase={newBase}
+          groupNames={groupNames}
           onSave={onSave}
           onToggleArchive={onToggleArchive}
         />
@@ -72,11 +78,13 @@ export function AccountFormSheet({
 function AccountForm({
   account,
   newBase,
+  groupNames,
   onSave,
   onToggleArchive,
 }: {
   account?: Account;
   newBase: Pick<Account, "id" | "sortOrder">;
+  groupNames: readonly string[];
   onSave: (account: Account) => Promise<void>;
   onToggleArchive: (account: Account) => Promise<void>;
 }) {
@@ -111,6 +119,7 @@ function AccountForm({
   }
 
   const isCredit = draft.type === "credit";
+  const currentGroup = normalizeGroupName(draft.group);
   const allowsDecimal = minorDigits(draft.currency) > 0;
 
   return (
@@ -129,6 +138,43 @@ function AccountForm({
             aria-describedby={describedBy}
             className="h-10"
           />
+        )}
+      </Field>
+
+      <Field label="群組" error={errors.group}>
+        {(id, describedBy) => (
+          <div className="space-y-2">
+            {/* 原生 datalist 在 iOS 只在鍵盤上方給建議、不好發現，改成可點的既有群組 */}
+            {groupNames.length > 0 && (
+              <div role="group" aria-label="選擇既有群組" className="flex flex-wrap gap-2">
+                {["", ...groupNames].map((name) => (
+                  <Button
+                    key={name}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-pressed={(currentGroup ?? "") === name}
+                    onClick={() => update("group", name)}
+                    className="h-8 rounded-full px-3 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-foreground dark:aria-pressed:border-primary"
+                  >
+                    {name || "未分組"}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <Input
+              id={id}
+              value={draft.group}
+              onChange={(e) => update("group", e.target.value)}
+              placeholder="或輸入新群組，例如：日常、儲蓄、投資"
+              autoComplete="off"
+              enterKeyHint="next"
+              maxLength={ACCOUNT_GROUP_NAME_MAX_LENGTH}
+              aria-invalid={!!errors.group}
+              aria-describedby={describedBy}
+              className="h-10"
+            />
+          </div>
         )}
       </Field>
 

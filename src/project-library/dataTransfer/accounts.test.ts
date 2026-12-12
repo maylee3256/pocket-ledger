@@ -2,18 +2,25 @@ import { describe, expect, it } from "vitest";
 import type { Account } from "../interface/ledger";
 import {
   accountFromDraft,
+  accountGroupNames,
   accountTypeLabel,
   ACCOUNT_TYPE_OPTIONS,
   changedSortOrders,
   draftFromAccount,
   groupAccounts,
+  groupActiveAccounts,
+  hasAccountGroups,
   initialBalanceInput,
   moveAccount,
+  moveAccountGroup,
   nextSortOrder,
+  normalizeGroupName,
   parseInitialBalance,
   parseMonthDay,
+  placeSavedAccount,
   renumberAccounts,
   selectableAccounts,
+  UNGROUPED_KEY,
 } from "./accounts";
 
 function account(overrides: Partial<Account> & Pick<Account, "id">): Account {
@@ -282,5 +289,154 @@ describe("accountFromDraft", () => {
       { id: "b", sortOrder: 0 },
     );
     expect(result.account?.statementDay).toBeUndefined();
+  });
+});
+
+describe("帳戶群組（A02）", () => {
+  // 刻意讓 sortOrder 交錯，模擬舊資料或匯入資料
+  const accounts = [
+    account({ id: "cash", sortOrder: 0, group: "日常" }),
+    account({ id: "save", sortOrder: 1, group: "儲蓄" }),
+    account({ id: "loose", sortOrder: 2 }),
+    account({ id: "card", sortOrder: 3, group: " 日常 " }),
+    account({ id: "old", sortOrder: 4, group: "投資", archived: true }),
+    account({ id: "fund", sortOrder: 5, group: "儲蓄" }),
+  ];
+
+  it("normalizeGroupName：去空白、縮連續空白，空字串為未分組", () => {
+    expect(normalizeGroupName("  日常  ")).toBe("日常");
+    expect(normalizeGroupName("長期  投資")).toBe("長期 投資");
+    expect(normalizeGroupName("   ")).toBeUndefined();
+    expect(normalizeGroupName(undefined)).toBeUndefined();
+  });
+
+  it("groupActiveAccounts：依組內最小 sortOrder 排群組，組內依 sortOrder；封存不分組", () => {
+    const groups = groupActiveAccounts(accounts);
+    expect(groups.map((g) => [g.key, g.name, ids(g.accounts)])).toEqual([
+      ["日常", "日常", ["cash", "card"]],
+      ["儲蓄", "儲蓄", ["save", "fund"]],
+      [UNGROUPED_KEY, undefined, ["loose"]],
+    ]);
+  });
+
+  it("hasAccountGroups：只要有一個帳戶（含封存）設了群組", () => {
+    expect(hasAccountGroups(accounts)).toBe(true);
+    expect(hasAccountGroups([account({ id: "a" }), account({ id: "b", group: " " })])).toBe(false);
+  });
+
+  it("accountGroupNames：依群組順序，再接只剩封存帳戶的群組", () => {
+    expect(accountGroupNames(accounts)).toEqual(["日常", "儲蓄", "投資"]);
+  });
+
+  it("renumberAccounts：同群組排成連續一段，封存在最後", () => {
+    const result = renumberAccounts(accounts);
+    expect(ids(result)).toEqual(["cash", "card", "save", "fund", "loose", "old"]);
+    expect(result.map((a) => a.sortOrder)).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it("moveAccount 只在群組內移動，組頂上移、組底下移不跨組", () => {
+    expect(ids(moveAccount(accounts, "card", "up"))).toEqual([
+      "card",
+      "cash",
+      "save",
+      "fund",
+      "loose",
+      "old",
+    ]);
+    // card 是「日常」最後一個，下移不會跑到「儲蓄」
+    expect(ids(moveAccount(accounts, "card", "down"))).toEqual(ids(renumberAccounts(accounts)));
+    // save 是「儲蓄」第一個，上移不會跑到「日常」
+    expect(ids(moveAccount(accounts, "save", "up"))).toEqual(ids(renumberAccounts(accounts)));
+  });
+
+  it("moveAccountGroup：整組與相鄰群組交換；頂端、底端、找不到 key 時順序不變", () => {
+    expect(ids(moveAccountGroup(accounts, "儲蓄", "up"))).toEqual([
+      "save",
+      "fund",
+      "cash",
+      "card",
+      "loose",
+      "old",
+    ]);
+    expect(ids(moveAccountGroup(accounts, UNGROUPED_KEY, "up"))).toEqual([
+      "cash",
+      "card",
+      "loose",
+      "save",
+      "fund",
+      "old",
+    ]);
+    const unchanged = ids(renumberAccounts(accounts));
+    expect(ids(moveAccountGroup(accounts, "日常", "up"))).toEqual(unchanged);
+    expect(ids(moveAccountGroup(accounts, UNGROUPED_KEY, "down"))).toEqual(unchanged);
+    expect(ids(moveAccountGroup(accounts, "投資", "up"))).toEqual(unchanged);
+  });
+
+  describe("placeSavedAccount", () => {
+    const base = renumberAccounts(accounts);
+
+    it("新增：放在該群組最後面，不改群組順序", () => {
+      const created = account({ id: "new", sortOrder: 99, group: "日常" });
+      const result = placeSavedAccount(base, created);
+      expect(ids(result.accounts)).toEqual(["cash", "card", "new", "save", "fund", "loose", "old"]);
+      expect(ids(result.toSave).sort()).toEqual(["fund", "loose", "new", "old", "save"].sort());
+    });
+
+    it("新群組排在使用中群組的最後", () => {
+      const result = placeSavedAccount(base, account({ id: "new", sortOrder: 99, group: "旅遊" }));
+      expect(groupActiveAccounts(result.accounts).map((g) => g.key)).toEqual([
+        "日常",
+        "儲蓄",
+        UNGROUPED_KEY,
+        "旅遊",
+      ]);
+    });
+
+    it("換群組：移到新群組最後面；第一組的帳戶換組不會把新群組帶到最前面", () => {
+      const cash = base.find((a) => a.id === "cash")!;
+      const result = placeSavedAccount(base, { ...cash, group: "儲蓄" });
+      expect(groupActiveAccounts(result.accounts).map((g) => [g.key, ids(g.accounts)])).toEqual([
+        ["日常", ["card"]],
+        ["儲蓄", ["save", "fund", "cash"]],
+        [UNGROUPED_KEY, ["loose"]],
+      ]);
+    });
+
+    it("只改名稱：位置不變，只寫入這個帳戶", () => {
+      const card = base.find((a) => a.id === "card")!;
+      const result = placeSavedAccount(base, { ...card, name: "改名" });
+      expect(ids(result.accounts)).toEqual(ids(base));
+      expect(result.toSave).toEqual([{ ...card, name: "改名" }]);
+    });
+
+    it("取消封存：回到原群組最後面", () => {
+      const old = base.find((a) => a.id === "old")!;
+      const result = placeSavedAccount(base, { ...old, archived: false, group: "儲蓄" });
+      expect(ids(groupActiveAccounts(result.accounts)[1].accounts)).toEqual([
+        "save",
+        "fund",
+        "old",
+      ]);
+    });
+  });
+
+  it("accountFromDraft：群組名稱正規化，空白為未分組，太長回錯誤", () => {
+    const original = account({ id: "a", group: "日常" });
+    expect(
+      accountFromDraft({ ...draftFromAccount(original), group: "  儲蓄 " }, original).account
+        ?.group,
+    ).toBe("儲蓄");
+    const cleared = accountFromDraft({ ...draftFromAccount(original), group: "  " }, original);
+    expect(cleared.account).not.toHaveProperty("group");
+    expect(
+      accountFromDraft(
+        { ...draftFromAccount(), name: "x", group: "字".repeat(21) },
+        {
+          id: "n",
+          sortOrder: 0,
+        },
+      ).errors?.group,
+    ).toBeDefined();
+    expect(draftFromAccount(original).group).toBe("日常");
   });
 });

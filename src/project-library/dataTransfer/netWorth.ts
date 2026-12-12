@@ -66,3 +66,42 @@ export function netWorthSummary(
     .sort((a, b) => a.currency.localeCompare(b.currency));
   return { primary, foreign };
 }
+
+export interface CurrencyTotal {
+  currency: CurrencyCode;
+  /** 餘額加總，可為負（整數最小單位） */
+  total: number;
+}
+
+export interface AccountsSubtotal {
+  /** 主幣別的加總；這組沒有主幣別帳戶時為 null（畫面就不顯示「0」） */
+  primary: CurrencyTotal | null;
+  /** 其他幣別各自的加總，依幣別代碼排序；不換算、不併入 primary */
+  foreign: CurrencyTotal[];
+}
+
+/**
+ * 帳戶群組小計（A02）：把一組帳戶的餘額依幣別直接加總。
+ * 跟 netWorthSummary 同一套前提：
+ * - 餘額照正負相加，信用卡欠款（負餘額）會讓小計變少，等於「資產 − 負債」，跟淨資產同義。
+ * - 外幣在 T13 之前不換算，各幣別另列。
+ * - 找不到餘額的帳戶用 initialBalance（與帳戶頁列表一致）。
+ * 群組只是顯示方式，上方 A03 總覽仍用 netWorthSummary 算全部帳戶，不受分組影響。
+ */
+export function accountsSubtotal(
+  accounts: readonly Pick<Account, "id" | "currency" | "initialBalance">[],
+  balances: ReadonlyMap<ID, number>,
+  primaryCurrency: CurrencyCode,
+): AccountsSubtotal {
+  const byCurrency = new Map<CurrencyCode, CurrencyTotal>();
+  for (const account of accounts) {
+    const balance = balances.get(account.id) ?? account.initialBalance;
+    const totals = byCurrency.get(account.currency);
+    if (totals) totals.total += balance;
+    else byCurrency.set(account.currency, { currency: account.currency, total: balance });
+  }
+  const foreign = [...byCurrency.values()]
+    .filter((t) => t.currency !== primaryCurrency)
+    .sort((a, b) => a.currency.localeCompare(b.currency));
+  return { primary: byCurrency.get(primaryCurrency) ?? null, foreign };
+}

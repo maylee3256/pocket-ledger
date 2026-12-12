@@ -5,4 +5,6 @@ export const LOCAL_STORAGE_KEYS = {
   lastBackupAt: "pocket-ledger:last-backup-at",
   /** S03 隱藏金額；"1" 為隱藏，其他（含沒設）為顯示 */
   hideAmounts: "pocket-ledger:hide-amounts",
+  /** A02 帳戶頁收合中的群組 key（JSON 字串陣列；未分組為空字串） */
+  collapsedAccountGroups: "pocket-ledger:collapsed-account-groups",
 } as const;

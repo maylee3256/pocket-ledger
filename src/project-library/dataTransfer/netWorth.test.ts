@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Account, AccountType, Transaction } from "../interface/ledger";
 import { accountBalances } from "./balance";
-import { netWorthSummary } from "./netWorth";
+import { accountsSubtotal, netWorthSummary } from "./netWorth";
+import { groupActiveAccounts } from "./accounts";
 
 function account(
   id: string,
@@ -115,5 +116,83 @@ describe("netWorthSummary", () => {
       liabilities: 0,
       netWorth: 300,
     });
+  });
+});
+
+describe("accountsSubtotal（A02 群組小計）", () => {
+  const expense = (id: string, accountId: string, amount: number): Transaction => ({
+    id,
+    type: "expense",
+    amount,
+    accountId,
+    date: "2026-12-01",
+    createdAt: 0,
+    updatedAt: 0,
+  });
+
+  it("主幣別餘額直接加總；信用卡欠款以負數計入", () => {
+    const accounts = [
+      account("cash", "cash", 1000),
+      account("bank", "bank", 50000),
+      account("card", "credit", 0),
+    ];
+    const balances = accountBalances(accounts, [expense("t1", "card", 8000)]);
+    expect(accountsSubtotal(accounts, balances, "TWD")).toEqual({
+      primary: { currency: "TWD", total: 43000 },
+      foreign: [],
+    });
+  });
+
+  it("外幣另列、不換算，依幣別代碼排序", () => {
+    const accounts = [
+      account("cash", "cash", 1000),
+      account("usd", "bank", 12050, { currency: "USD" }),
+      account("usd-card", "credit", -3000, { currency: "USD" }),
+      account("jpy", "cash", 5000, { currency: "JPY" }),
+    ];
+    expect(accountsSubtotal(accounts, accountBalances(accounts, []), "TWD")).toEqual({
+      primary: { currency: "TWD", total: 1000 },
+      foreign: [
+        { currency: "JPY", total: 5000 },
+        { currency: "USD", total: 9050 },
+      ],
+    });
+  });
+
+  it("沒有主幣別帳戶時 primary 為 null；空群組兩者皆空", () => {
+    const accounts = [account("usd", "bank", 100, { currency: "USD" })];
+    expect(accountsSubtotal(accounts, new Map(), "TWD")).toEqual({
+      primary: null,
+      foreign: [{ currency: "USD", total: 100 }],
+    });
+    expect(accountsSubtotal([], new Map(), "TWD")).toEqual({ primary: null, foreign: [] });
+  });
+
+  it("找不到餘額時用初始餘額", () => {
+    const accounts = [account("a", "cash", 300), account("b", "credit", -100)];
+    expect(accountsSubtotal(accounts, new Map([["a", 500]]), "TWD").primary).toEqual({
+      currency: "TWD",
+      total: 400,
+    });
+  });
+
+  it("各群組小計加總 = 使用中帳戶的淨資產；分組不影響 A03 總覽", () => {
+    const accounts = [
+      account("cash", "cash", 1000, { group: "日常", sortOrder: 0 }),
+      account("card", "credit", -2500, { group: "日常", sortOrder: 1 }),
+      account("save", "bank", 80000, { group: "儲蓄", sortOrder: 2 }),
+      account("etf", "investment", 30000, { group: "投資", sortOrder: 3 }),
+      account("misc", "cash", 200, { sortOrder: 4 }),
+    ];
+    const balances = accountBalances(accounts, [expense("t1", "cash", 300)]);
+    const groups = groupActiveAccounts(accounts);
+    const totals = groups.map((g) => accountsSubtotal(g.accounts, balances, "TWD").primary?.total);
+    expect(totals).toEqual([-1800, 80000, 30000, 200]);
+    const sum = totals.reduce((a = 0, b = 0) => a + b, 0);
+    const ungrouped = accounts.map((a) => ({ ...a, group: undefined }));
+    expect(netWorthSummary(ungrouped, balances, "TWD").primary.netWorth).toBe(sum);
+    expect(netWorthSummary(accounts, balances, "TWD")).toEqual(
+      netWorthSummary(ungrouped, balances, "TWD"),
+    );
   });
 });
