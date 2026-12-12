@@ -237,7 +237,7 @@ function EntryAmount({
   const status = debtStatus(balanceAfter);
   return (
     <span className="flex shrink-0 flex-col items-end">
-      <Money amount={delta} currency={currency} tone="signed" showPlus className="font-medium" />
+      <Money amount={delta} currency={currency} showPlus className="font-medium" />
       <span className="text-xs text-muted-foreground">
         {status === "settled" ? (
           "結清"
