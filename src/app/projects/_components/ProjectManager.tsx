@@ -13,7 +13,6 @@ import {
 } from "@/project-library/contexts/LedgerSourceProvider";
 import {
   formatProjectPeriod,
-  mainCurrencyAccountIds,
   summarizeProject,
   type ProjectSummary,
 } from "@/project-library/dataTransfer/projects";
@@ -46,9 +45,13 @@ export function ProjectManager() {
         if (cancelled) return;
         // 只留有標專案的交易，每個專案各掃一次也很快
         const tagged = transactions.filter((t) => t.projectId);
-        const mainAccountIds = mainCurrencyAccountIds(accounts, appConfig.defaultCurrency);
+        const accountsById = new Map(accounts.map((a) => [a.id, a]));
+        const primaryCurrency = appConfig.defaultCurrency;
         const summaries = new Map(
-          projects.map((p) => [p.id, summarizeProject(p.id, tagged, { mainAccountIds })]),
+          projects.map((p) => [
+            p.id,
+            summarizeProject(p.id, tagged, { accountsById, primaryCurrency }),
+          ]),
         );
         setLoaded({ projects, summaries });
       })

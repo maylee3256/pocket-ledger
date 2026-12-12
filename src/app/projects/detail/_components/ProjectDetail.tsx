@@ -13,10 +13,10 @@ import {
   useLedgerRevision,
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
+import { sumIncomeExpenseInBase } from "@/project-library/dataTransfer/currency";
 import { groupTransactionsByDay } from "@/project-library/dataTransfer/dailyGroups";
 import {
   formatProjectPeriod,
-  mainCurrencyAccountIds,
   summarizeProject,
   type ProjectSummary,
 } from "@/project-library/dataTransfer/projects";
@@ -31,14 +31,13 @@ import { ProjectFormDialog } from "../../_components/ProjectFormDialog";
 
 /**
  * 一個專案頁要用的資料，查一次、分給各區塊。R05 專案報表的分類分布、時間分布
- * 也吃同一份資料（transactions 已是這個專案的全部交易、新的在前；加總只算 mainAccountIds 的帳戶）。
+ * 也吃同一份資料（transactions 已是這個專案的全部交易、新的在前；加總用 sumIncomeExpenseInBase 換算主幣別）。
  */
 export interface ProjectDetailData {
   project: Project;
   projects: Project[];
   transactions: Transaction[];
   summary: ProjectSummary;
-  mainAccountIds: ReadonlySet<ID>;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
 }
@@ -115,14 +114,16 @@ export function ProjectDetail() {
 
   if (!current || !project) return <DetailShell title="專案" />;
 
-  const mainAccountIds = mainCurrencyAccountIds(current.accounts, appConfig.defaultCurrency);
+  const accountsById = new Map(current.accounts.map((a) => [a.id, a]));
   const data: ProjectDetailData = {
     project,
     projects: current.projects,
     transactions: current.transactions,
-    summary: summarizeProject(project.id, current.transactions, { mainAccountIds }),
-    mainAccountIds,
-    accountsById: new Map(current.accounts.map((a) => [a.id, a])),
+    summary: summarizeProject(project.id, current.transactions, {
+      accountsById,
+      primaryCurrency: appConfig.defaultCurrency,
+    }),
+    accountsById,
     categoriesById: new Map(current.categories.map((c) => [c.id, c])),
   };
 
@@ -191,8 +192,8 @@ function ProjectSummarySection({ data }: { data: ProjectDetailData }) {
         : `${summary.firstDate} – ${summary.lastDate}`
       : undefined;
   const notes = ["轉帳不計入收支"];
-  if (summary.excludedForeignCount > 0) {
-    notes.push(`另有 ${summary.excludedForeignCount} 筆外幣交易未計入`);
+  if (summary.missingRateCount > 0) {
+    notes.push(`${summary.missingRateCount} 筆外幣交易缺匯率未計入（點該筆補填匯率）`);
   }
 
   return (
@@ -249,7 +250,7 @@ function SummaryItem({
 }
 
 function ProjectTransactionsSection({ data }: { data: ProjectDetailData }) {
-  const { transactions, mainAccountIds } = data;
+  const { transactions, accountsById } = data;
   if (transactions.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-4 py-10 text-center">
@@ -260,8 +261,12 @@ function ProjectTransactionsSection({ data }: { data: ProjectDetailData }) {
       </div>
     );
   }
-  // 日小計跟總額同一條規則：只算主幣別帳戶，轉帳不計入
-  const groups = groupTransactionsByDay(transactions, (tx) => mainAccountIds.has(tx.accountId));
+  // 日小計跟總額同一條規則：換算主幣別（缺匯率不計入），轉帳不計入
+  const groups = groupTransactionsByDay(
+    transactions,
+    undefined,
+    (txs) => sumIncomeExpenseInBase(txs, accountsById, appConfig.defaultCurrency).summary,
+  );
   // 專案常跨年或不在今年，日期標題不是全在今年就加年份
   const thisYear = String(new Date().getFullYear());
   const showYear = transactions.some((t) => !t.date.startsWith(thisYear));

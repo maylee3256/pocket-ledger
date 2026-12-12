@@ -4,7 +4,6 @@ import {
   assertCanDeleteProject,
   formatProjectPeriod,
   isDateInProjectPeriod,
-  mainCurrencyAccountIds,
   PROJECT_NAME_MAX_LENGTH,
   ProjectInUseError,
   ProjectRuleError,
@@ -12,7 +11,7 @@ import {
   summarizeProject,
   validateProject,
 } from "./projects";
-import { sumIncomeExpense } from "./transactions";
+import { sumIncomeExpenseInBase } from "./currency";
 
 const project = (o: Partial<Project> & Pick<Project, "id">): Project => ({
   name: o.id,
@@ -42,7 +41,7 @@ const account = (id: string, currency: string): Account => ({
 });
 
 const accounts = [account("cash", "TWD"), account("card", "TWD"), account("usd", "USD")];
-const mainAccountIds = mainCurrencyAccountIds(accounts, "TWD");
+const opts = { accountsById: new Map(accounts.map((a) => [a.id, a])), primaryCurrency: "TWD" };
 
 describe("summarizeProject：專案總額等於所屬交易加總", () => {
   const transactions: Transaction[] = [
@@ -66,51 +65,63 @@ describe("summarizeProject：專案總額等於所屬交易加總", () => {
       amount: 3000,
       date: "2026-11-30",
     }),
-    // 外幣：列入筆數、不計入總額（T13 之前）
-    tx({ id: "usd", projectId: "trip", accountId: "usd", amount: 2599, date: "2026-12-05" }),
+    // 外幣有 baseAmount（T13）：換算後計入總額
+    tx({
+      id: "usd",
+      projectId: "trip",
+      accountId: "usd",
+      amount: 2599,
+      rate: "31.5",
+      baseAmount: 819,
+      date: "2026-12-05",
+    }),
+    // 舊外幣交易缺匯率：列入筆數、不計入總額
+    tx({ id: "usd-old", projectId: "trip", accountId: "usd", amount: 1000, date: "2026-12-05" }),
     // 其他專案與沒有專案的交易不算
     tx({ id: "sofa", projectId: "home", amount: 30000 }),
     tx({ id: "daily", amount: 120 }),
   ];
 
-  it("收入、支出、結餘只加主幣別的收支，轉帳不計入", () => {
-    const s = summarizeProject("trip", transactions, { mainAccountIds });
-    expect(s).toMatchObject({ income: 500, expense: 12850, net: 500 - 12850 });
+  it("收入、支出、結餘換算主幣別後加總（外幣用 baseAmount），轉帳與缺匯率不計入", () => {
+    const s = summarizeProject("trip", transactions, opts);
+    expect(s).toMatchObject({ income: 500, expense: 12850 + 819, net: 500 - 12850 - 819 });
   });
 
   it("總額跟手動挑出所屬交易再加總一致", () => {
-    const own = transactions.filter(
-      (t) => t.projectId === "trip" && mainAccountIds.has(t.accountId),
+    const own = transactions.filter((t) => t.projectId === "trip");
+    const s = summarizeProject("trip", transactions, opts);
+    expect({ income: s.income, expense: s.expense, net: s.net }).toEqual(
+      sumIncomeExpenseInBase(own, opts.accountsById, "TWD").summary,
     );
-    const s = summarizeProject("trip", transactions, { mainAccountIds });
-    expect({ income: s.income, expense: s.expense, net: s.net }).toEqual(sumIncomeExpense(own));
   });
 
-  it("筆數含轉帳與外幣，另外標出轉帳與未計入的外幣筆數", () => {
-    const s = summarizeProject("trip", transactions, { mainAccountIds });
-    expect(s).toMatchObject({ count: 5, transferCount: 1, excludedForeignCount: 1 });
+  it("筆數含轉帳與外幣，另外標出轉帳與缺匯率未計入的筆數", () => {
+    const s = summarizeProject("trip", transactions, opts);
+    expect(s).toMatchObject({ count: 6, transferCount: 1, missingRateCount: 1 });
   });
 
   it("實際期間是所屬交易的第一天到最後一天（含轉帳）", () => {
-    const s = summarizeProject("trip", transactions, { mainAccountIds });
+    const s = summarizeProject("trip", transactions, opts);
     expect([s.firstDate, s.lastDate]).toEqual(["2026-11-30", "2026-12-05"]);
   });
 
   it("帳戶已不存在的收支不計入總額，算在未計入", () => {
-    const s = summarizeProject("trip", [tx({ id: "x", projectId: "trip", accountId: "gone" })], {
-      mainAccountIds,
-    });
-    expect(s).toMatchObject({ expense: 0, count: 1, excludedForeignCount: 1 });
+    const s = summarizeProject(
+      "trip",
+      [tx({ id: "x", projectId: "trip", accountId: "gone" })],
+      opts,
+    );
+    expect(s).toMatchObject({ expense: 0, count: 1, missingRateCount: 1 });
   });
 
   it("沒有交易時全為 0、沒有期間", () => {
-    expect(summarizeProject("empty", transactions, { mainAccountIds })).toEqual({
+    expect(summarizeProject("empty", transactions, opts)).toEqual({
       income: 0,
       expense: 0,
       net: 0,
       count: 0,
       transferCount: 0,
-      excludedForeignCount: 0,
+      missingRateCount: 0,
       firstDate: undefined,
       lastDate: undefined,
     });
@@ -120,7 +131,7 @@ describe("summarizeProject：專案總額等於所屬交易加總", () => {
     const s = summarizeProject(
       "trip",
       [tx({ id: "a", projectId: "trip", date: "2020-01-01", amount: 7 })],
-      { mainAccountIds },
+      opts,
     );
     expect(s.expense).toBe(7);
   });

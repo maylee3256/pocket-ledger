@@ -6,9 +6,10 @@
  * 舊交易的 projectId 也不會指到不存在的專案。沒有交易的專案可以直接刪。
  * 封存只影響記帳選單（selectableProjects），專案頁與報表照常可看。
  */
-import type { CurrencyCode, ID, ISODate, Project, Transaction } from "../interface/ledger";
+import type { Account, CurrencyCode, ID, ISODate, Project, Transaction } from "../interface/ledger";
 import { LedgerIntegrityError } from "./ledgerIntegrity";
-import { sumIncomeExpense, type IncomeExpenseSummary } from "./transactions";
+import { sumIncomeExpenseInBase } from "./currency";
+import type { IncomeExpenseSummary } from "./transactions";
 
 export const PROJECT_NAME_MAX_LENGTH = 30;
 
@@ -104,49 +105,46 @@ export interface ProjectSummary extends IncomeExpenseSummary {
   count: number;
   /** 其中的轉帳筆數：列出但不計入收支 */
   transferCount: number;
-  /** 非主幣別帳戶（或帳戶已不存在）的收支筆數：列出但不計入總額（T13 之前不換算） */
-  excludedForeignCount: number;
+  /** 外幣收支缺匯率（沒有 baseAmount）或帳戶已不存在而沒有計入總額的筆數（同 sumIncomeExpenseInBase） */
+  missingRateCount: number;
   /** 所屬交易實際的第一天、最後一天；沒有交易時是 undefined */
   firstDate?: ISODate;
   lastDate?: ISODate;
 }
 
 /**
- * 專案總額 = 所屬交易（projectId 相符）的收支加總。
+ * 專案總額 = 所屬交易（projectId 相符）換算成主幣別後的收支加總。
  * - 轉帳只是錢在自己帳戶之間移動，不計入收入或支出（同 sumIncomeExpense）。
- * - 幣別比照 L01（buildMonthlyLedger）：只計轉出帳戶是主幣別的交易，外幣交易計入筆數但不計入總額。
- *   T13 合併後改成換算主幣別。
+ * - 幣別（T13）：與首頁、搜尋同一條規則，外幣收支用交易上存的 baseAmount（sumIncomeExpenseInBase），
+ *   缺匯率的不猜、不計入，另計 missingRateCount。
  * - 不看專案的起訖日期：期間外記的交易一樣屬於這個專案（記帳表單只提示、不阻擋）。
  */
 export function summarizeProject(
   projectId: ID,
   transactions: readonly Transaction[],
-  options: { mainAccountIds: ReadonlySet<ID> },
+  options: {
+    accountsById: ReadonlyMap<ID, Pick<Account, "currency">>;
+    primaryCurrency: CurrencyCode;
+  },
 ): ProjectSummary {
   const own = transactions.filter((t) => t.projectId === projectId);
-  const counted = own.filter((t) => options.mainAccountIds.has(t.accountId));
   let firstDate: ISODate | undefined;
   let lastDate: ISODate | undefined;
   for (const t of own) {
     if (!firstDate || t.date < firstDate) firstDate = t.date;
     if (!lastDate || t.date > lastDate) lastDate = t.date;
   }
+  const { summary, missingRateCount } = sumIncomeExpenseInBase(
+    own,
+    options.accountsById,
+    options.primaryCurrency,
+  );
   return {
-    ...sumIncomeExpense(counted),
+    ...summary,
     count: own.length,
     transferCount: own.filter((t) => t.type === "transfer").length,
-    excludedForeignCount: own.filter(
-      (t) => t.type !== "transfer" && !options.mainAccountIds.has(t.accountId),
-    ).length,
+    missingRateCount,
     firstDate,
     lastDate,
   };
-}
-
-/** 主幣別帳戶的 id 集合，給 summarizeProject 與列表小計用 */
-export function mainCurrencyAccountIds(
-  accounts: readonly { id: ID; currency: CurrencyCode }[],
-  mainCurrency: CurrencyCode,
-): Set<ID> {
-  return new Set(accounts.filter((a) => a.currency === mainCurrency).map((a) => a.id));
 }
