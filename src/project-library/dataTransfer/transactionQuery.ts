@@ -42,6 +42,7 @@ export function expandCategoryIds(
  * - from / to 皆為含頭含尾的 ISO 日期。
  * - accountId、accountIds 同時比對轉出與轉入帳戶，轉帳兩邊帳戶都看得到。
  * - categoryIds 含所選主分類的子分類；轉帳沒有分類，不符合。
+ * - projectId（X04）只比對交易本身的 projectId；沒標專案的交易不符合。
  * - keyword 比對備註、分類名稱（子分類也比對其主分類名稱）、帳戶名稱（含轉入帳戶）。
  *   名稱來自 context，帳戶或分類已刪除時就只剩備註可比對。
  */
@@ -49,7 +50,7 @@ export function createTransactionMatcher(
   query: TransactionQuery = {},
   context: TransactionQueryContext = {},
 ): (tx: Transaction) => boolean {
-  const { from, to } = query;
+  const { from, to, projectId } = query;
   const singleAccount = query.accountId ? new Set([query.accountId]) : undefined;
   const accountIds = query.accountIds?.length ? new Set(query.accountIds) : undefined;
   const types = query.types?.length ? new Set(query.types) : undefined;
@@ -81,6 +82,7 @@ export function createTransactionMatcher(
     if (to && tx.date > to) return false;
     if (singleAccount && !touchesAccount(tx, singleAccount)) return false;
     if (accountIds && !touchesAccount(tx, accountIds)) return false;
+    if (projectId !== undefined && tx.projectId !== projectId) return false;
     if (types && !types.has(tx.type)) return false;
     if (categoryIds && !(tx.categoryId !== undefined && categoryIds.has(tx.categoryId))) {
       return false;

@@ -4,6 +4,7 @@ import type {
   ID,
   ISODate,
   LedgerBackup,
+  Project,
   Transaction,
   TransactionType,
 } from "../interface/ledger";
@@ -32,6 +33,18 @@ export interface LedgerSource {
    * 全部在同一個交易內完成，任何一步失敗都不改任何資料；不合法時丟 CategoryRuleError。
    */
   mergeCategory(fromId: ID, toId: ID): Promise<CategoryMergeResult>;
+
+  /** X04 專案；依 compareProjects 排序（未封存在前、開始日期新的在前），含封存的 */
+  listProjects(): Promise<Project[]>;
+  /** 新增或更新（同 id 覆蓋）。名稱、日期的規則由呼叫端先用 validateProject 檢查 */
+  saveProject(project: Project): Promise<void>;
+  /** 使用這個專案的交易筆數（projectId 相符）；有交易的專案只能封存不能刪 */
+  countProjectTransactions(projectId: ID): Promise<number>;
+  /**
+   * 刪除專案。有交易時丟 ProjectInUseError（dataTransfer/projects.ts），不刪任何資料；
+   * 不會去改交易的 projectId。刪除不存在的 id 不報錯。
+   */
+  deleteProject(id: ID): Promise<void>;
 
   listTransactions(query?: TransactionQuery): Promise<Transaction[]>;
   saveTransaction(tx: Transaction): Promise<void>;
@@ -72,6 +85,8 @@ export interface TransactionQuery {
    * 轉帳沒有分類，有這個條件時不會出現。
    */
   categoryIds?: readonly ID[];
+  /** X04 專案：只回傳 projectId 相符的交易（轉帳有標專案也算）。Dexie 版會用 projectId 索引 */
+  projectId?: ID;
   /** L02 交易類型（支出／收入／轉帳），符合任一即可 */
   types?: readonly TransactionType[];
   /**

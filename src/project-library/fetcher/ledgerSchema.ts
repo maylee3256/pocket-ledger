@@ -38,6 +38,8 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   備份格式也不升：舊備份沒有這些欄位仍合法——主幣別交易本來就不需要；T13 之前的外幣收支沒有
  *   baseAmount，報表排除並標示「缺匯率」，不猜匯率補值（補了反而是假資料）；T13 之前不允許跨幣別轉帳，
  *   所以不會有缺 toAmount 的跨幣別轉帳。
+ * - Transaction.projectId、projects 表（X04）：v1 就已建好 projectId 索引與 projects 表，備份也一直包含 projects，
+ *   所以加上專案的讀寫方法不必升 Dexie 版本或備份格式；舊交易沒有 projectId 就是「不屬於專案」。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

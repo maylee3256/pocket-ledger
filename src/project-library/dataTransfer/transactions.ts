@@ -63,6 +63,11 @@ export interface TransactionDraft {
   rateInput: string;
   /** T13：跨幣別轉帳的轉入金額（轉入帳戶幣別的鍵盤字串）；同幣別轉帳時忽略 */
   toAmountInput: string;
+  /**
+   * X04 專案；空字串代表不屬於任何專案（修改時清空就刪掉原本的 projectId）。
+   * 可選：沒給（undefined）時沿用 base 原本的 projectId，不認得專案的呼叫端不會意外清掉它。
+   */
+  projectId?: ID | "";
 }
 
 export type TransactionDraftErrors = Partial<
@@ -175,6 +180,7 @@ export function newTransactionDraft(
     rateInput:
       account && account.currency !== primary ? (options.rateFor?.(account.currency) ?? "") : "",
     toAmountInput: "",
+    projectId: "",
   };
 }
 
@@ -206,6 +212,7 @@ export function draftFromTransaction(
     rateInput: tx.rate ?? fee?.rate ?? "",
     toAmountInput:
       tx.toAmount !== undefined && toCurrency ? amountToInput(tx.toAmount, toCurrency) : "",
+    projectId: tx.projectId ?? "",
   };
 }
 
@@ -318,6 +325,8 @@ export type TransactionFromDraftResult =
  * - T13 跨幣別轉帳：amount 是轉出帳戶幣別，另外必須輸入轉入金額（toAmountInput，轉入帳戶幣別，
  *   規則同金額），存成 toAmount；同幣別轉帳不存 toAmount。轉帳本身不計入收支，不存 rate／baseAmount。
  * - 時間（T05）可留空；有填必須是 HH:mm。空白時不存 time 欄位（比照備註），修改時清空就刪掉。
+ * - 專案（X04）可留空；空字串時不存 projectId，修改時清空就刪掉；draft.projectId 是 undefined 時沿用 base。
+ *   專案是否封存由選單（selectableProjects）把關。
  * - 轉帳手續費（T03）：有填就另外產生一筆轉出帳戶的支出（fee），金額規則同上、幣別同轉出帳戶；
  *   日期、時間同轉帳，feeForTransferId 指向轉帳。新增時 id 是「轉帳 id + "-fee"」，
  *   所以連按兩次確認也只會寫同一筆。分類用 resolveFeeCategoryId，必須是可選的支出分類。
@@ -454,6 +463,7 @@ export function transactionFromDraft(
   delete transaction.rate;
   delete transaction.baseAmount;
   delete transaction.toAmount;
+  if (draft.projectId !== undefined) delete transaction.projectId;
   if (isTransfer && toAccount) transaction.toAccountId = toAccount.id;
   if (isTransfer && crossCurrency && toAmount !== null) transaction.toAmount = toAmount;
   if (!isTransfer && rate !== null) {
@@ -463,6 +473,7 @@ export function transactionFromDraft(
   if (kind) transaction.categoryId = draft.categoryId;
   if (draft.time) transaction.time = draft.time;
   if (note) transaction.note = note;
+  if (draft.projectId) transaction.projectId = draft.projectId;
   // 手續費支出被改成收入或轉帳後就不再是手續費，不留關聯
   if (draft.type !== "expense") delete transaction.feeForTransferId;
 
@@ -492,6 +503,9 @@ export function transactionFromDraft(
       fee.baseAmount = toBase(feeAmount);
     }
     if (transaction.time) fee.time = transaction.time;
+    // X04：手續費跟著轉帳的專案（例如旅行中換匯的手續費算旅費）；轉帳本身不計入專案收支，手續費會
+    delete fee.projectId;
+    if (transaction.projectId) fee.projectId = transaction.projectId;
   }
   const deleteIds = existingFee && !fee ? [existingFee.id] : [];
   return { transaction, fee, deleteIds };

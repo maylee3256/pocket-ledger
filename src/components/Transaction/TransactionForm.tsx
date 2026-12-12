@@ -45,6 +45,7 @@ import type {
 } from "@/project-library/interface/ledger";
 import { AmountKeypad, calculatorKeypadLayout, type KeypadKey } from "./AmountKeypad";
 import { ExchangeRateField } from "./ExchangeRateField";
+import { ProjectPicker } from "./ProjectPicker";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
 const NO_DECIMAL: ReadonlySet<KeypadKey> = new Set(["."]);
@@ -567,6 +568,12 @@ export function TransactionForm({
             )}
           </TextField>
         </div>
+        <ProjectPicker
+          value={draft.projectId ?? ""}
+          date={draft.date}
+          keepId={transaction?.projectId}
+          onChange={(projectId) => update({ projectId })}
+        />
       </BottomSheetBody>
 
       <BottomSheetFooter>

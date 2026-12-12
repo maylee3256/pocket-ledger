@@ -190,6 +190,30 @@ describe("L02 搜尋與篩選", () => {
   });
 });
 
+describe("X04 專案", () => {
+  const data = [
+    tx({ id: "a", projectId: "trip" }),
+    tx({ id: "b", projectId: "home" }),
+    tx({ id: "c" }),
+    tx({ id: "d", projectId: "trip", type: "transfer", toAccountId: "bank" }),
+  ];
+
+  it("只回傳 projectId 相符的交易（轉帳也算），沒標專案的不符合", () => {
+    expect(filterAndSortTransactions(data, { projectId: "trip" }).map((t) => t.id)).toEqual([
+      "d",
+      "a",
+    ]);
+    expect(filterAndSortTransactions(data, { projectId: "none" })).toEqual([]);
+  });
+
+  it("可跟其他條件組合；不需要帳戶、分類資料", () => {
+    expect(
+      filterAndSortTransactions(data, { projectId: "trip", types: ["expense"] }).map((t) => t.id),
+    ).toEqual(["a"]);
+    expect(queryNeedsContext({ projectId: "trip" })).toBe(false);
+  });
+});
+
 describe("排序", () => {
   it("同日同建立時間時用 id 穩定排序", () => {
     const list = filterAndSortTransactions([tx({ id: "a" }), tx({ id: "c" }), tx({ id: "b" })]);

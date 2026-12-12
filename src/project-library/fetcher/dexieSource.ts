@@ -6,6 +6,7 @@ import {
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { assertCanDeleteCategory } from "../dataTransfer/categories";
+import { assertCanDeleteProject, compareProjects } from "../dataTransfer/projects";
 import {
   planCategoryMerge,
   remapBudgetCategory,
@@ -130,12 +131,31 @@ export function createDexieSource(
       );
     },
 
+    async listProjects() {
+      return (await db.projects.toArray()).sort(compareProjects);
+    },
+    async saveProject(project) {
+      await db.projects.put(project);
+    },
+    async countProjectTransactions(projectId) {
+      return db.transactions.where("projectId").equals(projectId).count();
+    },
+    async deleteProject(id) {
+      // 檢查與刪除放同一個讀寫交易，避免檢查完、刪除前剛好有交易標上這個專案
+      await db.transaction("rw", [db.projects, db.transactions], async () => {
+        assertCanDeleteProject(id, await db.transactions.where("projectId").equals(id).count());
+        await db.projects.delete(id);
+      });
+    },
+
     async listTransactions(query?: TransactionQuery) {
-      // 有期間就先用 date 索引縮小範圍，其餘條件交給共用的純函式。
+      // 有專案就用 projectId 索引、有期間就用 date 索引先縮小範圍，其餘條件交給共用的純函式。
       // 分類條件與關鍵字要用到帳戶、分類資料（L02），在同一個唯讀交易內一起讀，資料才一致。
       return db.transaction("r", [db.transactions, db.accounts, db.categories], async () => {
-        const rows =
-          query?.from || query?.to
+        // 專案頁（X04）只要一個專案的交易，用 projectId 索引比掃全部快；其餘條件照樣交給純函式
+        const rows = query?.projectId
+          ? await db.transactions.where("projectId").equals(query.projectId).toArray()
+          : query?.from || query?.to
             ? await db.transactions
                 .where("date")
                 .between(query.from ?? Dexie.minKey, query.to ?? Dexie.maxKey, true, true)

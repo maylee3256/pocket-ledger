@@ -666,3 +666,70 @@ describe("T03 轉帳手續費", () => {
     });
   });
 });
+
+describe("X04 專案", () => {
+  const existing: Transaction = {
+    id: "t9",
+    type: "expense",
+    amount: 80,
+    accountId: "cash",
+    categoryId: "lunch",
+    projectId: "trip",
+    date: "2026-11-01",
+    createdAt: 100,
+    updatedAt: 100,
+  };
+
+  it("新增草稿沒有專案；選了就存 projectId，空字串不存", () => {
+    expect(newTransactionDraft(accounts).projectId).toBe("");
+    expect(transactionFromDraft(draft({ projectId: "trip" }), ctx()).transaction?.projectId).toBe(
+      "trip",
+    );
+    expect(transactionFromDraft(draft({ projectId: "" }), ctx()).transaction).not.toHaveProperty(
+      "projectId",
+    );
+  });
+
+  it("draftFromTransaction 帶回原專案；修改時清空就刪掉、改選就換掉", () => {
+    const d = draftFromTransaction(existing, accounts);
+    expect(d.projectId).toBe("trip");
+    expect(
+      transactionFromDraft({ ...d, projectId: "" }, ctx(existing)).transaction,
+    ).not.toHaveProperty("projectId");
+    expect(
+      transactionFromDraft({ ...d, projectId: "home" }, ctx(existing)).transaction?.projectId,
+    ).toBe("home");
+  });
+
+  it("草稿沒有 projectId 欄位（不認得專案的呼叫端）時沿用原交易的專案", () => {
+    const legacy: TransactionDraft = draftFromTransaction(existing, accounts);
+    delete legacy.projectId;
+    expect(transactionFromDraft(legacy, ctx(existing)).transaction?.projectId).toBe("trip");
+  });
+
+  it("轉帳可以標專案；手續費支出跟著轉帳的專案，清掉時一起清", () => {
+    const feeCategories = [
+      ...categories,
+      category({ id: DEFAULT_FEE_CATEGORY_ID, name: "手續費", parentId: "food", sortOrder: 9 }),
+    ];
+    const c = { ...ctx({ id: "x1", createdAt: 5 }), categories: feeCategories };
+    const transfer = draft({
+      type: "transfer",
+      accountId: "bank",
+      toAccountId: "cash",
+      categoryId: "",
+      feeInput: "15",
+      projectId: "trip",
+    });
+    const withProject = transactionFromDraft(transfer, c);
+    expect(withProject.transaction?.projectId).toBe("trip");
+    expect(withProject.fee?.projectId).toBe("trip");
+
+    const cleared = transactionFromDraft(
+      { ...transfer, projectId: "" },
+      { ...c, base: withProject.transaction!, existingFee: withProject.fee },
+    );
+    expect(cleared.transaction).not.toHaveProperty("projectId");
+    expect(cleared.fee).not.toHaveProperty("projectId");
+  });
+});
