@@ -25,7 +25,9 @@ import {
   groupTransactionsByDay,
   type MonthKey,
 } from "@/project-library/dataTransfer/dailyGroups";
+import { todayISO } from "@/project-library/dataTransfer/transactions";
 import type { Account, Category, ID, Transaction } from "@/project-library/interface/ledger";
+import { CreditCardStatementSection } from "./CreditCardStatementSection";
 
 interface LoadedDetail {
   id: ID;
@@ -40,6 +42,7 @@ const ALL = "all";
  * 帳戶明細（A06）：上方帳戶資訊與目前餘額，下方依月分段、依日分組列出該帳戶的交易，
  * 每筆顯示對本帳戶的異動（轉出為負、轉入為正）與該筆之後的餘額。數字規則見 dataTransfer/accountLedger.ts。
  * 預設顯示全部月份；可以用選單只看某個月。封存帳戶照樣可看。
+ * 信用卡另有帳單區塊（A04，CreditCardStatementSection），依結帳日切期別，與下方按月明細各自切換。
  */
 export function AccountDetail() {
   const id = useSearchParams().get("id") ?? "";
@@ -108,6 +111,14 @@ export function AccountDetail() {
   return (
     <DetailShell title={account.name}>
       <AccountSummary account={account} balance={ledger.finalBalance} />
+      {account.type === "credit" && (
+        <CreditCardStatementSection
+          key={account.id}
+          account={account}
+          transactions={current.transactions}
+          today={todayISO()}
+        />
+      )}
 
       {months.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-4 py-10 text-center">
