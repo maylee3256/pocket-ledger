@@ -147,6 +147,31 @@ describe("transactionFromDraft：支出與收入", () => {
     ).toBe("USD 最多 2 位小數");
   });
 
+  it("T02：金額是算式時先算出結果，除不盡依幣別四捨五入", () => {
+    expect(transactionFromDraft(draft({ amountInput: "100/3" }), ctx()).transaction?.amount).toBe(
+      33,
+    );
+    expect(
+      transactionFromDraft(draft({ accountId: "usd", amountInput: "10/3" }), ctx()).transaction
+        ?.amount,
+    ).toBe(333);
+    expect(
+      transactionFromDraft(draft({ amountInput: "120+35*2" }), ctx()).transaction?.amount,
+    ).toBe(190);
+  });
+
+  it("T02：除以 0、結果 ≤ 0、超過上限都不產生交易", () => {
+    const amountError = (amountInput: string) => {
+      const result = transactionFromDraft(draft({ amountInput }), ctx());
+      expect(result.transaction).toBeUndefined();
+      return result.errors?.amount;
+    };
+    expect(amountError("100/0")).toBe("不能除以 0");
+    expect(amountError("50-80")).toBe("金額必須大於 0");
+    expect(amountError("1/3")).toBe("金額必須大於 0");
+    expect(amountError("999999999999*999999999999")).toBe("金額太大，超過可記錄的上限");
+  });
+
   it("日期必須存在", () => {
     expect(transactionFromDraft(draft({ date: "2026-02-30" }), ctx()).errors?.date).toBeDefined();
     expect(transactionFromDraft(draft({ date: "" }), ctx()).errors?.date).toBeDefined();

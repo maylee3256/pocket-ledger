@@ -13,9 +13,8 @@ import type {
   TransactionType,
 } from "../interface/ledger";
 import { selectableAccounts } from "./accounts";
-import { amountFromInput, amountToInput } from "./amountInput";
+import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./amountInput";
 import { buildCategoryTree, isCategoryArchived, type CategoryNode } from "./categories";
-import { minorDigits } from "./money";
 import { compareBySortOrder } from "./transactionQuery";
 
 export const TRANSACTION_TYPE_OPTIONS: readonly { value: TransactionType; label: string }[] = [
@@ -35,7 +34,7 @@ export function categoryKindOf(type: TransactionType): CategoryKind | undefined 
 
 export const TRANSACTION_NOTE_MAX_LENGTH = 100;
 
-/** 表單草稿；金額是鍵盤輸入的字串，存檔前才轉成整數最小單位 */
+/** 表單草稿；金額是鍵盤輸入的字串（可以是 T02 的算式），存檔前才算出整數最小單位 */
 export interface TransactionDraft {
   type: TransactionType;
   amountInput: string;
@@ -174,7 +173,8 @@ export interface TransactionFromDraftContext {
 /**
  * 草稿 → 交易。金額換成整數最小單位（依轉出帳戶幣別）；轉帳不帶 categoryId，收支不帶 toAccountId。
  * 規則：
- * - 金額必須是正整數最小單位，小數位數不能超過該幣別。
+ * - 金額可以是算式（T02），依 evaluateAmountInput 算出並捨入到最小單位；
+ *   結果必須是正的安全整數，運算元的小數位數不能超過該幣別，除以 0 也是錯誤。
  * - 帳戶、分類必須存在且可選（未封存）；編輯時原本的值例外。
  * - 收支必須有同 kind 的分類；轉帳的轉出與轉入不可相同，且（T13 之前）必須同幣別。
  */
@@ -210,15 +210,14 @@ export function transactionFromDraft(
 
   let amount: number | null = null;
   if (account) {
-    amount = amountFromInput(draft.amountInput, account.currency);
-    if (amount === null) {
-      const digits = minorDigits(account.currency);
-      errors.amount =
-        draft.amountInput === "" || /^0*\.?0*$/.test(draft.amountInput)
-          ? "請輸入金額"
-          : digits === 0
-            ? `${account.currency} 只能輸入整數`
-            : `${account.currency} 最多 ${digits} 位小數`;
+    const result = evaluateAmountInput(draft.amountInput, account.currency);
+    if (result.error) {
+      // 只輸入 0（"0"、"0.00"）跟沒輸入一樣，提示「請輸入金額」比「必須大於 0」直覺
+      errors.amount = /^0*\.?0*$/.test(draft.amountInput)
+        ? "請輸入金額"
+        : amountEvaluationMessage(result.error, account.currency);
+    } else {
+      amount = result.amount;
     }
   } else if (draft.amountInput === "") {
     errors.amount = "請輸入金額";

@@ -1,16 +1,15 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Check, Delete } from "lucide-react";
+import { Check, Delete, Divide, Equal, Minus, Plus, X } from "lucide-react";
 import { cn } from "@/libs/shared-library/utils";
-import type { AmountInputKey } from "@/project-library/dataTransfer/amountInput";
+import type { AmountInputKey, AmountOperatorKey } from "@/project-library/dataTransfer/amountInput";
 
 /** 鍵盤送出的按鍵：會改變輸入字串的鍵 + 確認 */
 export type KeypadKey = AmountInputKey | "confirm";
 
 /**
- * 一顆按鍵的設定。鍵盤只照 layout 排版並回報按了哪個 key，不懂金額規則，
- * T02 要加 + − × ÷ 時：擴充 KeypadKey、做一份多一欄的 layout 傳進來即可。
+ * 一顆按鍵的設定。鍵盤只照 layout 排版並回報按了哪個 key，不懂金額規則。
  */
 export interface KeypadCell<K extends string = KeypadKey> {
   key: K;
@@ -19,36 +18,62 @@ export interface KeypadCell<K extends string = KeypadKey> {
   ariaLabel?: string;
   colSpan?: number;
   rowSpan?: number;
-  tone?: "digit" | "action" | "primary";
+  tone?: "digit" | "operator" | "action" | "primary";
 }
 
 const DIGIT = (d: AmountInputKey): KeypadCell => ({ key: d, label: d });
+const OPERATOR = (key: AmountOperatorKey, label: ReactNode, ariaLabel: string): KeypadCell => ({
+  key,
+  label,
+  ariaLabel,
+  tone: "operator",
+});
 
-/** T01 的預設排列：3 欄數字 + 右側刪除與確認（確認佔 3 列，好按） */
-export const DEFAULT_KEYPAD_LAYOUT: { columns: number; cells: KeypadCell[] } = {
-  columns: 4,
-  cells: [
-    DIGIT("7"),
-    DIGIT("8"),
-    DIGIT("9"),
-    { key: "backspace", label: <Delete className="size-6" />, ariaLabel: "刪除", tone: "action" },
-    DIGIT("4"),
-    DIGIT("5"),
-    DIGIT("6"),
-    {
-      key: "confirm",
-      label: <Check className="size-7" />,
-      ariaLabel: "確認",
-      rowSpan: 3,
-      tone: "primary",
-    },
-    DIGIT("1"),
-    DIGIT("2"),
-    DIGIT("3"),
-    { ...DIGIT("0"), colSpan: 2 },
-    { key: ".", label: ".", ariaLabel: "小數點" },
-  ],
-};
+/**
+ * T02 計算機排列：3 欄數字 + 一欄運算子 + 右側刪除與確認（確認佔 3 列，好按）。
+ * pendingExpression（輸入裡有運算子）時確認鍵顯示「＝」：第一下先算出金額給使用者看，再按一次才存檔。
+ */
+export function calculatorKeypadLayout(pendingExpression: boolean): {
+  columns: number;
+  cells: KeypadCell[];
+} {
+  return {
+    columns: 5,
+    cells: [
+      DIGIT("7"),
+      DIGIT("8"),
+      DIGIT("9"),
+      OPERATOR("/", <Divide className="size-5" />, "除"),
+      { key: "backspace", label: <Delete className="size-6" />, ariaLabel: "刪除", tone: "action" },
+      DIGIT("4"),
+      DIGIT("5"),
+      DIGIT("6"),
+      OPERATOR("*", <X className="size-5" />, "乘"),
+      pendingExpression
+        ? {
+            key: "confirm",
+            label: <Equal className="size-7" />,
+            ariaLabel: "計算",
+            rowSpan: 3,
+            tone: "primary",
+          }
+        : {
+            key: "confirm",
+            label: <Check className="size-7" />,
+            ariaLabel: "確認",
+            rowSpan: 3,
+            tone: "primary",
+          },
+      DIGIT("1"),
+      DIGIT("2"),
+      DIGIT("3"),
+      OPERATOR("-", <Minus className="size-5" />, "減"),
+      { ...DIGIT("0"), colSpan: 2 },
+      { key: ".", label: ".", ariaLabel: "小數點" },
+      OPERATOR("+", <Plus className="size-5" />, "加"),
+    ],
+  };
+}
 
 export function AmountKeypad<K extends string = KeypadKey>({
   layout,
@@ -90,9 +115,11 @@ export function AmountKeypad<K extends string = KeypadKey>({
               cell.rowSpan && "h-auto",
               cell.tone === "primary"
                 ? "bg-primary text-primary-foreground active:bg-primary/80"
-                : cell.tone === "action"
-                  ? "bg-muted text-muted-foreground active:bg-accent"
-                  : "bg-muted text-foreground active:bg-accent",
+                : cell.tone === "operator"
+                  ? "bg-primary/10 text-primary active:bg-primary/20"
+                  : cell.tone === "action"
+                    ? "bg-muted text-muted-foreground active:bg-accent"
+                    : "bg-muted text-foreground active:bg-accent",
             )}
           >
             {cell.label}

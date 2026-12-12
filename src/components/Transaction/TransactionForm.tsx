@@ -8,8 +8,12 @@ import { Input } from "@/libs/design-system/components/input";
 import { cn } from "@/libs/shared-library/utils";
 import {
   allowsDecimal,
+  amountEvaluationMessage,
+  amountToInput,
   applyAmountKey,
   displayAmountInput,
+  evaluateAmountInput,
+  hasAmountOperator,
   normalizeAmountInput,
 } from "@/project-library/dataTransfer/amountInput";
 import {
@@ -32,7 +36,7 @@ import type {
   Transaction,
   TransactionType,
 } from "@/project-library/interface/ledger";
-import { AmountKeypad, DEFAULT_KEYPAD_LAYOUT, type KeypadKey } from "./AmountKeypad";
+import { AmountKeypad, calculatorKeypadLayout, type KeypadKey } from "./AmountKeypad";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
 const NO_DECIMAL: ReadonlySet<KeypadKey> = new Set(["."]);
@@ -84,6 +88,7 @@ export function TransactionForm({
   const account = accounts.find((a) => a.id === draft.accountId);
   const currency = account?.currency ?? "TWD";
   const isTransfer = draft.type === "transfer";
+  const pendingExpression = hasAmountOperator(draft.amountInput);
 
   function update(patch: Partial<TransactionDraft>) {
     setDraft((d) => ({ ...d, ...patch }));
@@ -131,8 +136,17 @@ export function TransactionForm({
   }
 
   function handleKey(key: KeypadKey) {
-    if (key === "confirm") return void save();
-    update({ amountInput: applyAmountKey(draft.amountInput, key, currency) });
+    if (key !== "confirm") {
+      return update({ amountInput: applyAmountKey(draft.amountInput, key, currency) });
+    }
+    if (!hasAmountOperator(draft.amountInput)) return void save();
+    // 算式：確認鍵（＝）先算出結果放回金額欄，讓使用者看到捨入後的金額，再按一次才存檔
+    const result = evaluateAmountInput(draft.amountInput, currency);
+    if (result.error) {
+      setErrors((e) => ({ ...e, amount: amountEvaluationMessage(result.error, currency) }));
+      return;
+    }
+    update({ amountInput: amountToInput(result.amount, currency) });
   }
 
   function handleSubmit(e: FormEvent) {
@@ -199,11 +213,14 @@ export function TransactionForm({
           <span className="text-sm text-muted-foreground">{currency}</span>
           <span
             className={cn(
-              "min-w-0 truncate text-4xl font-semibold tabular-nums",
+              // 算式比單一金額長，字級縮小；太長時從左邊截掉，保留正在輸入的結尾
+              // （外層 rtl 讓省略號出現在左邊，內層 bdi 維持算式由左到右的順序）
+              "min-w-0 truncate font-semibold tabular-nums [direction:rtl]",
+              pendingExpression ? "text-2xl" : "text-4xl",
               draft.amountInput === "" ? "text-muted-foreground" : "text-foreground",
             )}
           >
-            {displayAmountInput(draft.amountInput)}
+            <bdi dir="ltr">{displayAmountInput(draft.amountInput)}</bdi>
           </span>
         </button>
         <FieldError message={errors.amount} />
@@ -340,7 +357,7 @@ export function TransactionForm({
           </Button>
         ) : (
           <AmountKeypad
-            layout={DEFAULT_KEYPAD_LAYOUT}
+            layout={calculatorKeypadLayout(pendingExpression)}
             onKey={handleKey}
             disabledKeys={saving ? SAVING : allowsDecimal(currency) ? NO_KEYS : NO_DECIMAL}
           />
