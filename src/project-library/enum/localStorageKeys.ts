@@ -9,4 +9,6 @@ export const LOCAL_STORAGE_KEYS = {
   collapsedAccountGroups: "pocket-ledger:collapsed-account-groups",
   /** D02「稍後提醒」隱藏到的時間（epoch 毫秒） */
   backupReminderSnoozeUntil: "pocket-ledger:backup-reminder-snooze-until",
+  /** X05 首頁預算提示按過「知道了」的 key（JSON 字串陣列，見 dataTransfer/budgets.ts 的 budgetAlertKey） */
+  dismissedBudgetAlerts: "pocket-ledger:dismissed-budget-alerts",
 } as const;

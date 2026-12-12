@@ -1,6 +1,7 @@
 import type { RecurringRunResult } from "../dataTransfer/recurring";
 import type {
   Account,
+  Budget,
   Category,
   CurrencyCode,
   ID,
@@ -72,6 +73,13 @@ export interface LedgerSource {
    * 已存在的交易 id 略過不覆蓋，所以重跑、同時跑兩次都不會重複產生。
    */
   runRecurringRules(options: RunRecurringOptions): Promise<RecurringRunResult>;
+
+  /** X05 預算；依 compareBudgets 排序（總預算、分類、專案） */
+  listBudgets(): Promise<Budget[]>;
+  /** 新增或更新（同 id 覆蓋）；不合法丟 BudgetRuleError（dataTransfer/budgets.ts 的 validateBudget） */
+  saveBudget(budget: Budget): Promise<void>;
+  /** 刪除預算；不影響任何交易。刪除不存在的 id 不報錯 */
+  deleteBudget(id: ID): Promise<void>;
 
   exportAll(): Promise<LedgerBackup>;
   /**

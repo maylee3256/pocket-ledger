@@ -4,6 +4,7 @@ import {
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
+import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
 import {
   assertCanDeleteProject,
@@ -187,6 +188,17 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
           .filter((p) => p.transactions.some((t) => freshIds.has(t.id)))
           .map((p) => p.rule.id),
       };
+    },
+
+    async listBudgets() {
+      return values(budgets).sort(compareBudgets);
+    },
+    async saveBudget(budget) {
+      validateBudget(budget);
+      budgets.set(budget.id, structuredClone(budget));
+    },
+    async deleteBudget(id) {
+      budgets.delete(id);
     },
 
     async exportAll() {

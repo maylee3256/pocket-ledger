@@ -106,6 +106,12 @@ export interface Project {
   archived: boolean;
 }
 
+/**
+ * X05 預算。範圍由欄位組合決定（dataTransfer/budgets.ts 的 budgetScope）：
+ * 沒有 categoryIds 也沒有 projectId 是「總預算」；有 categoryIds 是分類預算（選主分類含其子分類）；
+ * 有 projectId 是專案預算。只計支出，換算成主幣別比較（limit 是主幣別整數最小單位）。
+ * 期間：monthly 每個日曆月重新計算；yearly 日曆年；custom 只給專案預算用，代表「整個專案」不分月份。
+ */
 export interface Budget {
   id: ID;
   name: string;
@@ -113,6 +119,8 @@ export interface Budget {
   limit: number;
   categoryIds?: ID[];
   projectId?: ID;
+  /** X05：用到幾 % 開始提示（1–100 的整數）；沒有用 80。不建索引，沒有升 Dexie 版本 */
+  alertPercent?: number;
 }
 
 export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";

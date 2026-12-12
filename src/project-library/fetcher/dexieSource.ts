@@ -5,6 +5,7 @@ import {
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
+import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
 import {
   assertCanDeleteProject,
@@ -247,6 +248,17 @@ export function createDexieSource(
             .map((p) => p.rule.id),
         };
       });
+    },
+
+    async listBudgets() {
+      return (await db.budgets.toArray()).sort(compareBudgets);
+    },
+    async saveBudget(budget) {
+      validateBudget(budget);
+      await db.budgets.put(budget);
+    },
+    async deleteBudget(id) {
+      await db.budgets.delete(id);
     },
 
     async exportAll(): Promise<LedgerBackup> {

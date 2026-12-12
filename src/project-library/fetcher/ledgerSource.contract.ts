@@ -6,6 +6,7 @@ import { ProjectInUseError } from "../dataTransfer/projects";
 import { LedgerIntegrityError } from "../dataTransfer/ledgerIntegrity";
 import type {
   Account,
+  Budget,
   Category,
   LedgerBackup,
   Project,
@@ -391,6 +392,52 @@ export function runLedgerSourceContract(
         });
         await expect(source.deleteProject("trip")).rejects.toMatchObject({ reason: "has-budgets" });
         expect(await source.listProjects()).toHaveLength(1);
+      });
+    });
+
+    describe("預算（X05）", () => {
+      const budget = (o: Partial<Budget> = {}): Budget => ({
+        id: "b1",
+        name: "每月",
+        period: "monthly",
+        limit: 30000,
+        ...o,
+      });
+
+      it("新資料來源沒有預算；存入後可讀回，依總預算、分類、專案排序", async () => {
+        expect(await source.listBudgets()).toEqual([]);
+        await source.saveBudget(
+          budget({ id: "p", name: "旅費", projectId: "trip", period: "custom" }),
+        );
+        await source.saveBudget(
+          budget({ id: "c", name: "餐費", categoryIds: ["food"], alertPercent: 90 }),
+        );
+        await source.saveBudget(budget({ id: "t" }));
+        const list = await source.listBudgets();
+        expect(list.map((b) => b.id)).toEqual(["t", "c", "p"]);
+        expect(list[1]).toEqual(
+          budget({ id: "c", name: "餐費", categoryIds: ["food"], alertPercent: 90 }),
+        );
+      });
+
+      it("同 id 再存是更新；改到回傳物件不影響已存資料；可刪除，不存在的 id 不報錯", async () => {
+        await source.saveBudget(budget());
+        await source.saveBudget(budget({ limit: 50000 }));
+        const [saved] = await source.listBudgets();
+        expect(saved.limit).toBe(50000);
+        saved.limit = 1;
+        expect((await source.listBudgets())[0].limit).toBe(50000);
+        await source.deleteBudget("b1");
+        await source.deleteBudget("missing");
+        expect(await source.listBudgets()).toEqual([]);
+      });
+
+      it("不合法的預算拒絕寫入", async () => {
+        await expect(source.saveBudget(budget({ limit: 10.5 }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+        await expect(source.saveBudget(budget({ name: "" }))).rejects.toThrow(LedgerIntegrityError);
+        expect(await source.listBudgets()).toEqual([]);
       });
     });
 

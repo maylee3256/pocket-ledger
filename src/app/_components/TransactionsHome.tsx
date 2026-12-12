@@ -23,6 +23,7 @@ import { BatchEditBar } from "@/components/TransactionList/BatchEditBar";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
 import { useTransactionSelection } from "@/components/TransactionList/useTransactionSelection";
 import { BackupReminder } from "./BackupReminder";
+import { BudgetAlerts } from "./BudgetAlerts";
 
 interface LoadedMonth {
   month: string;
@@ -79,6 +80,7 @@ export function TransactionsHome() {
   return (
     <div className="space-y-4 p-4">
       <BackupReminder />
+      <BudgetAlerts />
       <div className="flex items-center justify-between">
         <Button variant="ghost" size="icon" aria-label="上個月" onClick={() => shiftMonth(-1)}>
           <ChevronLeft />
