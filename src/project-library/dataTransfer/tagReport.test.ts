@@ -57,6 +57,8 @@ const month: Transaction[] = [
   tx({ amount: 40, tagIds: ["deleted"] }), // 標籤已刪除 → 未貼標籤
   tx({ amount: 60, tagIds: ["deleted", "work"] }),
   tx({ type: "income", amount: 50000, categoryId: "salary", tagIds: ["work"] }),
+  // T12：退款帶原支出的標籤，從支出排行扣掉、不算收入
+  tx({ type: "income", amount: 200, refundOfId: "orig", tagIds: ["trip", "work"] }),
   tx({
     type: "transfer",
     amount: 9999,
@@ -72,14 +74,14 @@ describe("buildTagRanking", () => {
   it("依標籤加總、金額由大到小；多標籤交易在每個標籤各算一次；沒用到的標籤不列", () => {
     expect(ranking.rows.map((r) => [r.name, r.amount, r.count])).toEqual([
       ["生日", 2500, 1],
-      ["旅行", 1200 + 800 + 315, 3],
-      ["報帳", 800 + 300 + 60, 3],
+      ["旅行", 1200 + 800 + 315 - 200, 4],
+      ["報帳", 800 + 300 + 60 - 200, 4],
     ]);
-    expect(ranking.multiTagCount).toBe(1);
+    expect(ranking.multiTagCount).toBe(2);
   });
 
   it("每筆只算一次的合計：有標籤 + 未貼標籤 = total；缺匯率的不計入並回報", () => {
-    expect(ranking.total).toBe(1200 + 800 + 300 + 2500 + 150 + 315 + 40 + 60);
+    expect(ranking.total).toBe(1200 + 800 + 300 + 2500 + 150 + 315 + 40 + 60 - 200);
     expect(ranking.untagged).toEqual({ amount: 150 + 40, count: 2 });
     expect(ranking.taggedTotal + ranking.untagged.amount).toBe(ranking.total);
     expect(ranking.missingRateCount).toBe(1);
@@ -87,7 +89,8 @@ describe("buildTagRanking", () => {
 
   it("各標籤加總 = 有標籤合計 + 多標籤交易重複算的部分", () => {
     const sum = ranking.rows.reduce((s, r) => s + r.amount, 0);
-    expect(sum).toBe(ranking.taggedTotal + 800);
+    // 800 那筆與 −200 的退款都貼了兩個標籤
+    expect(sum).toBe(ranking.taggedTotal + 800 - 200);
   });
 
   it("total 等於 R01 同一套換算的支出合計", () => {

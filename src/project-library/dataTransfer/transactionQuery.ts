@@ -85,7 +85,10 @@ export function createTransactionMatcher(
     if (singleAccount && !touchesAccount(tx, singleAccount)) return false;
     if (accountIds && !touchesAccount(tx, accountIds)) return false;
     if (projectId !== undefined && tx.projectId !== projectId) return false;
-    if (types && !types.has(tx.type)) return false;
+    // T12：退款是負的支出（報表從支出扣掉），篩「支出」時列出、篩「收入」時不列，篩選後的合計才跟報表一致
+    if (types && !types.has(tx.refundOfId && tx.type === "income" ? "expense" : tx.type)) {
+      return false;
+    }
     if (categoryIds && !(tx.categoryId !== undefined && categoryIds.has(tx.categoryId))) {
       return false;
     }

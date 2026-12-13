@@ -7,6 +7,9 @@
  *   篩選」的支出合計（tagReport.test.ts 驗證），但各標籤加總會大於實際花費，畫面要註明。
  * - 實際花費（每筆只算一次）= taggedTotal + untagged.amount = total，total 跟 R01 的收入或支出相同。
  * - 標籤已刪除（找不到）的 id 略過；全部都找不到就算「未貼標籤」。
+ * - T12 退款是負的支出（currency.ts 的 incomeExpenseEffect，跟 R01／R02 同一套）：退款上存著原支出的
+ *   tagIds（refunds.ts 記退款時複製、原支出改標籤時同步），從那些標籤的支出扣掉，不算收入；
+ *   日期用退款當天，所以某標籤在退款那段期間可能是負數。
  */
 import type {
   Account,
@@ -16,7 +19,7 @@ import type {
   Tag,
   Transaction,
 } from "../interface/ledger";
-import { baseAmountOf } from "./currency";
+import { incomeExpenseEffect, isRefund } from "./currency";
 import { compareBySortOrder } from "./transactionQuery";
 
 export interface TagRankingRow {
@@ -62,12 +65,15 @@ export function buildTagRanking(
   const untagged = { amount: 0, count: 0 };
 
   for (const tx of transactions) {
-    if (tx.type !== kind) continue;
-    const base = baseAmountOf(tx, accountById.get(tx.accountId), mainCurrency);
-    if (base === null) {
-      missingRateCount++;
+    const effect = incomeExpenseEffect(tx, accountById.get(tx.accountId), mainCurrency);
+    if (effect === undefined) continue;
+    if (effect === null) {
+      // 缺匯率的筆數算在它原本的類型（退款算支出）
+      if ((isRefund(tx) ? "expense" : tx.type) === kind) missingRateCount++;
       continue;
     }
+    if (effect.kind !== kind) continue;
+    const base = effect.amount;
     total += base;
     // 去重：舊資料或手動編過的備份若有重複 id，同一個標籤也只算一次
     const tagIds = [...new Set(tx.tagIds ?? [])].filter((id) => tagById.has(id));

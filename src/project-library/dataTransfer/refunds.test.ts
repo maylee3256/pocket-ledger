@@ -303,6 +303,17 @@ describe("原支出改分類或專案時同步退款", () => {
     expect(refundSourcesToSync([tx({ id: "new" })], prev).size).toBe(0);
   });
 
+  it("R06：記退款時複製原支出的標籤；原支出改標籤（不計順序）時同步", () => {
+    const tagged = { ...shoes, tagIds: ["a", "b"] };
+    expect(make(draft(), [tagged], tagged).transaction?.tagIds).toEqual(["a", "b"]);
+    const prev = new Map([[shoes.id, tagged]]);
+    expect(refundSourcesToSync([{ ...tagged, tagIds: ["b", "a"] }], prev).size).toBe(0);
+    const changed = refundSourcesToSync([{ ...tagged, tagIds: ["b"] }], prev);
+    expect(syncRefunds(changed, [{ ...r1, tagIds: ["a", "b"] }])[0].tagIds).toEqual(["b"]);
+    const cleared = refundSourcesToSync([{ ...tagged, tagIds: undefined }], prev);
+    expect(syncRefunds(cleared, [{ ...r1, tagIds: ["a"] }])[0]).not.toHaveProperty("tagIds");
+  });
+
   it("把退款改成原支出的分類與專案；呼叫端同時存的退款不動", () => {
     const changed = new Map([["shoes", { ...shoes, categoryId: "food", projectId: undefined }]]);
     const updated = syncRefunds(changed, [shoes, r1, other], { now: 7 });
