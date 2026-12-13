@@ -10,6 +10,7 @@ import { monthRange, type MonthKey } from "@/project-library/dataTransfer/dailyG
 import type { Account, Category, Transaction } from "@/project-library/interface/ledger";
 import { CategoryPieSection } from "./CategoryPieSection";
 import { MonthlyOverviewSection } from "./MonthlyOverviewSection";
+import { NetWorthTrendSection } from "./NetWorthTrendSection";
 import { ReportMonthSwitcher } from "./ReportMonthSwitcher";
 
 /**
@@ -63,6 +64,7 @@ export function ReportsView() {
       <MonthlyOverviewSection data={current} />
       <CategoryPieSection data={current} />
       {/* R03 收支趨勢的區塊接在這裡（見上方註解） */}
+      <NetWorthTrendSection />
     </div>
   );
 }

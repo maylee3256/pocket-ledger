@@ -3,12 +3,20 @@
  * 新圖表（R03 長條／折線、R04、R08）在這裡加上對應的 Chart 與 Component，其他檔案不要直接
  * import "echarts"（整包）。
  */
-import { PieChart } from "echarts/charts";
-import { TitleComponent, TooltipComponent } from "echarts/components";
+import { LineChart, PieChart } from "echarts/charts";
+import { GridComponent, TitleComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 
-echarts.use([PieChart, TitleComponent, TooltipComponent, CanvasRenderer]);
+echarts.use([
+  PieChart,
+  // R08 淨資產走勢（折線 + 直角座標）
+  LineChart,
+  GridComponent,
+  TitleComponent,
+  TooltipComponent,
+  CanvasRenderer,
+]);
 
 export { echarts };
 export type { EChartsCoreOption, ECharts, ECElementEvent } from "echarts/core";
