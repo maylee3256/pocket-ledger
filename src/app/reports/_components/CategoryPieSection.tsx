@@ -6,16 +6,16 @@ import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
 import { buildCategoryBreakdown } from "@/project-library/dataTransfer/categoryReport";
 import type { CategoryKind } from "@/project-library/interface/ledger";
-import type { MonthReportData } from "./ReportsView";
+import type { ReportData } from "./useReportData";
 
 const KIND_LABEL: Record<CategoryKind, string> = { expense: "支出", income: "收入" };
 
 /**
- * 分類圓餅（R02）：本月支出或收入的分類占比。
+ * 分類圓餅（R02）：所選期間支出或收入的分類占比。
  * 圓餅與子分類下鑽在共用的 components/Chart/CategoryDrillPie（專案報表 R05 也用）；
- * 這裡只管月份資料、支出／收入切換與缺匯率提示。
+ * 這裡只管期間資料、支出／收入切換與缺匯率提示。
  */
-export function CategoryPieSection({ data }: { data: MonthReportData | undefined }) {
+export function CategoryPieSection({ data }: { data: ReportData | undefined }) {
   const currency = appConfig.defaultCurrency;
   const [kind, setKind] = useState<CategoryKind>("expense");
 
@@ -39,7 +39,7 @@ export function CategoryPieSection({ data }: { data: MonthReportData | undefined
         categories={data?.categories ?? []}
         kind={kind}
         currency={currency}
-        emptyText={data ? `這個月沒有${KIND_LABEL[kind]}` : "載入中…"}
+        emptyText={data ? `這段期間沒有${KIND_LABEL[kind]}` : "載入中…"}
       />
 
       {!!breakdown?.missingRateCount && (

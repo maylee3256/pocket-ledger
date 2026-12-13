@@ -24,6 +24,7 @@ import {
   LEDGER_BACKUP_FORMAT_VERSION,
   LEDGER_TABLES,
 } from "@/project-library/fetcher/ledgerSchema";
+import { readCustomReports, writeCustomReports } from "@/project-library/fetcher/reportStorage";
 
 export interface SelectedBackup {
   fileName: string;
@@ -48,7 +49,7 @@ export function RestoreBackupDialog({
   const [current, setCurrent] = useState<BackupSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { summary, fileFormatVersion } = selected.parsed;
+  const { summary, fileFormatVersion, customReports } = selected.parsed;
   const exportedAt = formatBackupTime(summary.exportedAt);
 
   // 讀目前資料的筆數，讓使用者看得出覆蓋後會少掉什麼
@@ -68,6 +69,8 @@ export function RestoreBackupDialog({
     setError(null);
     try {
       await source.importAll(selected.parsed.raw);
+      // 帳目還原成功才換報表，篩選條件裡的 id 才對得上
+      if (customReports) writeCustomReports(customReports);
       notifyChanged();
       toast.show({ message: `已還原備份（交易 ${summary.counts.transactions} 筆）` });
       onClose();
@@ -121,6 +124,13 @@ export function RestoreBackupDialog({
                     </td>
                   </tr>
                 ))}
+                <tr className="border-t">
+                  <td className="py-1">自訂報表</td>
+                  <td className="py-1 text-right">{customReports?.length ?? "未包含"}</td>
+                  <td className="py-1 text-right text-muted-foreground">
+                    {readCustomReports().length}
+                  </td>
+                </tr>
               </tbody>
             </table>
             <p className="flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive">

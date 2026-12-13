@@ -12,4 +12,8 @@ export const LOCAL_STORAGE_KEYS = {
   backupReminderSnoozeUntil: "pocket-ledger:backup-reminder-snooze-until",
   /** X05 首頁預算提示按過「知道了」的 key（JSON 字串陣列，見 dataTransfer/budgets.ts 的 budgetAlertKey） */
   dismissedBudgetAlerts: "pocket-ledger:dismissed-budget-alerts",
+  /** 自訂報表的定義（JSON，見 dataTransfer/customReport.ts） */
+  customReports: "pocket-ledger:custom-reports",
+  /** 報表頁上次看的報表 id */
+  selectedReport: "pocket-ledger:selected-report",
 } as const;
