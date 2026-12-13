@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import dayjs from "dayjs";
-import { CheckSquare, ChevronLeft, ChevronRight, Plus, ReceiptText } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, ReceiptText } from "lucide-react";
+import { AmountBar } from "@/components/AmountBar/AmountBar";
 import { Money } from "@/components/Money/Money";
 import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
 import { Button } from "@/libs/design-system/components/button";
@@ -11,6 +12,7 @@ import {
   useLedgerRevision,
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
+import { useHideAmounts } from "@/project-library/contexts/HideAmountsProvider";
 import { useLedgerUIStore } from "@/project-library/contexts/zustand/LedgerUIStoreContext";
 import {
   buildMonthlyLedger,
@@ -19,14 +21,12 @@ import {
   type MonthlyLedger,
 } from "@/project-library/dataTransfer/dailyGroups";
 import type { Account, Category, ID } from "@/project-library/interface/ledger";
-import { BatchEditBar } from "@/components/TransactionList/BatchEditBar";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
-import { useTransactionSelection } from "@/components/TransactionList/useTransactionSelection";
 import { BackupReminder } from "./BackupReminder";
 import { BudgetAlerts } from "./BudgetAlerts";
 import { HomeViewModeToggle } from "./HomeViewModeToggle";
 import { MonthCalendar } from "./MonthCalendar";
-import { useHomeViewMode, type HomeViewMode } from "./useHomeViewMode";
+import { useHomeViewMode } from "./useHomeViewMode";
 
 interface LoadedMonth {
   month: string;
@@ -75,17 +75,12 @@ export function TransactionsHome() {
   const current = loaded?.month === month ? loaded : undefined;
   const summary = current?.ledger.summary;
   const currency = appConfig.defaultCurrency;
+  const { hidden } = useHideAmounts();
+  const { income = 0, expense = 0, net = 0 } = summary ?? {};
+  // 三條進度條共用同一個滿格值，長度才能互相比較
+  const barMax = Math.max(income, expense, Math.abs(net));
   const thisMonth = dayjs().format("YYYY-MM");
-  // L05 選取模式：切換月份就清空選取，只能批次編輯畫面上這個月的交易
-  const visible = current?.ledger.groups.flatMap((g) => g.transactions) ?? [];
-  const selection = useTransactionSelection(month, visible);
-  // L03 列表／日曆：日曆檢視不提供選取模式，切換時先離開選取，避免看不到的交易還被選著
   const [viewMode, setViewMode] = useHomeViewMode();
-  const changeViewMode = (mode: HomeViewMode) => {
-    selection.exit();
-    setViewMode(mode);
-  };
-  const selecting = selection.active && viewMode === "list";
 
   return (
     <div className="space-y-4 p-4">
@@ -114,20 +109,23 @@ export function TransactionsHome() {
         </Button>
       </div>
 
-      <section
-        aria-label="本月收支"
-        className="grid grid-cols-3 gap-2 rounded-xl border bg-card p-3"
-      >
-        <SummaryItem label="收入">
-          <Money amount={summary?.income ?? 0} currency={currency} tone="income" />
-        </SummaryItem>
-        <SummaryItem label="支出">
-          <Money amount={summary?.expense ?? 0} currency={currency} tone="expense" />
-        </SummaryItem>
-        <SummaryItem label="結餘">
-          <Money amount={summary?.net ?? 0} currency={currency} tone="signed" />
-        </SummaryItem>
-        <p className="col-span-3 text-center text-xs text-muted-foreground">
+      <section aria-label="本月收支" className="space-y-3 rounded-xl border bg-card p-3">
+        <AmountBar label="收入" value={income} max={barMax} barClassName="bg-income">
+          <Money amount={income} currency={currency} tone="income" />
+        </AmountBar>
+        <AmountBar label="支出" value={expense} max={barMax} barClassName="bg-expense">
+          <Money amount={expense} currency={currency} tone="expense" />
+        </AmountBar>
+        <AmountBar
+          label="結餘"
+          value={Math.abs(net)}
+          max={barMax}
+          // 隱藏金額時不用紅色，避免洩漏正負（同 <Money tone="signed">）
+          barClassName={!hidden && net < 0 ? "bg-destructive" : "bg-primary/60"}
+        >
+          <Money amount={net} currency={currency} tone="signed" />
+        </AmountBar>
+        <p className="text-center text-xs text-muted-foreground">
           轉帳不計入收支
           {current?.ledger.missingRateCount
             ? `・${current.ledger.missingRateCount} 筆外幣交易缺匯率未計入（點該筆補填匯率）`
@@ -136,13 +134,8 @@ export function TransactionsHome() {
       </section>
 
       {current && (
-        <div className="flex min-h-8 items-center justify-between">
-          <HomeViewModeToggle value={viewMode} onChange={changeViewMode} />
-          {viewMode === "list" && !selection.active && current.ledger.count > 0 && (
-            <Button variant="ghost" size="sm" className="text-primary" onClick={selection.enter}>
-              <CheckSquare /> 選取
-            </Button>
-          )}
+        <div className="flex min-h-8 items-center">
+          <HomeViewModeToggle value={viewMode} onChange={setViewMode} />
         </div>
       )}
 
@@ -160,38 +153,12 @@ export function TransactionsHome() {
         (current.ledger.count === 0 ? (
           <EmptyMonth onAdd={() => openTransactionForm()} />
         ) : (
-          <>
-            <DailyTransactionList
-              groups={current.ledger.groups}
-              accountsById={current.accountsById}
-              categoriesById={current.categoriesById}
-              {...(selecting && {
-                selectedIds: selection.selectedIds,
-                onSelect: selection.toggle,
-                onToggleDay: (group) => selection.toggleMany(group.transactions),
-              })}
-            />
-          </>
+          <DailyTransactionList
+            groups={current.ledger.groups}
+            accountsById={current.accountsById}
+            categoriesById={current.categoriesById}
+          />
         ))}
-
-      {current && selecting && (
-        <BatchEditBar
-          selection={selection}
-          transactions={visible}
-          accounts={[...current.accountsById.values()]}
-          categories={[...current.categoriesById.values()]}
-          selectAllLabel="全選本月"
-        />
-      )}
-    </div>
-  );
-}
-
-function SummaryItem({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0 text-center">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="truncate text-base font-semibold">{children}</p>
     </div>
   );
 }

@@ -125,7 +125,7 @@ function TimelineSection({
         type: "bar",
         data: buckets.map((b) => b.expense),
         barMaxWidth: 24,
-        itemStyle: { color: theme.primary, borderRadius: [3, 3, 0, 0] },
+        itemStyle: { color: theme.expense, borderRadius: [3, 3, 0, 0] },
       },
     ],
   });
@@ -154,7 +154,7 @@ function TimelineSection({
             {withExpense.map((b) => (
               <li key={b.key} className="flex justify-between py-1.5">
                 <span>{unit === "day" ? b.from : b.key}</span>
-                <Money amount={b.expense} currency={currency} />
+                <Money amount={b.expense} currency={currency} tone="expense" />
               </li>
             ))}
           </ul>

@@ -140,7 +140,7 @@ export function AccountDetail() {
   return (
     <DetailShell title={account.name}>
       <AccountSummary account={account} balance={ledger.finalBalance} />
-      {months.length > 0 && (
+      {account.type === "credit" && months.length > 0 && (
         <ReconcilePanel
           account={account}
           transactions={current.transactions}
@@ -195,7 +195,10 @@ export function AccountDetail() {
               categoriesById={categoriesById}
               byId={ledger.byId}
               reconcile={
-                reconcileMode ? { onToggle: toggleOne, onToggleDay: toggleDay } : undefined
+                // 換帳戶時 reconcileMode 不會重置，這裡也要擋非信用卡
+                account.type === "credit" && reconcileMode
+                  ? { onToggle: toggleOne, onToggleDay: toggleDay }
+                  : undefined
               }
             />
           ))}
@@ -232,6 +235,7 @@ function DetailShell({ title, children }: { title: string; children?: ReactNode 
 
 function AccountSummary({ account, balance }: { account: Account; balance: number }) {
   const subtitle = [accountTypeLabel(account.type), account.currency];
+  if (account.excludeFromNetWorth) subtitle.push("不計入淨資產");
   if (account.archived) subtitle.push("已封存");
   const isCredit = account.type === "credit";
   return (
@@ -323,7 +327,13 @@ function MonthSection({
         selectedIds={reconciledIds}
         onSelect={reconcile?.onToggle}
         onToggleDay={reconcile?.onToggleDay}
-        renderAmount={(tx) => <EntryAmount entry={byId.get(tx.id)} currency={currency} />}
+        renderAmount={(tx) => (
+          <EntryAmount
+            entry={byId.get(tx.id)}
+            currency={currency}
+            showReconciled={account.type === "credit"}
+          />
+        )}
       />
     </section>
   );
@@ -333,13 +343,15 @@ function MonthSection({
 function EntryAmount({
   entry,
   currency,
+  showReconciled,
 }: {
   entry: AccountLedgerEntry | undefined;
   currency: string;
+  showReconciled: boolean;
 }) {
   if (!entry) return null;
   const { delta, balanceAfter } = entry;
-  const reconciled = entry.tx.reconciled === true;
+  const reconciled = showReconciled && entry.tx.reconciled === true;
   return (
     <span className="flex shrink-0 flex-col items-end">
       <Money
@@ -358,7 +370,7 @@ function EntryAmount({
 }
 
 /**
- * A05 對帳：開關對帳模式；開啟後顯示已核對餘額與「目前餘額 − 已核對餘額」的差額。
+ * A05 對帳（只有信用卡帳戶）：開關對帳模式；開啟後顯示已核對餘額與「目前餘額 − 已核對餘額」的差額。
  * 差額為 0 代表所有影響餘額的交易都核對過；不為 0 就是還有未核對的交易，逐筆勾選找出對不上的那筆。
  */
 function ReconcilePanel({

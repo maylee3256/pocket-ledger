@@ -2,7 +2,15 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, ChevronRight, HandCoins, Plus, ReceiptText } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  HandCoins,
+  Plus,
+  ReceiptText,
+} from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
@@ -37,6 +45,7 @@ import type { Account, ID, Transaction } from "@/project-library/interface/ledge
 import { AccountFormSheet } from "./AccountFormSheet";
 import { AccountGroupHeader } from "./AccountGroupHeader";
 import { NetWorthOverview } from "./NetWorthOverview";
+import { NetWorthYearChart } from "./NetWorthYearChart";
 import { useCollapsedAccountGroups } from "./useCollapsedAccountGroups";
 
 interface LedgerData {
@@ -53,7 +62,7 @@ function newAccountId(): ID {
 /**
  * 帳戶頁：列出帳戶與目前餘額，可新增、修改、封存、排序。
  * A02：有設群組時，使用中帳戶依群組收合顯示（標題列含小計），排序只在群組內移動；
- * 沒有任何群組時維持單一列表。已封存帳戶不分群組。上方淨資產總覽一律算全部帳戶。
+ * 沒有任何群組時維持單一列表。已封存帳戶不分群組，預設收合。上方淨資產總覽不分群組，只略過設為不納入的帳戶。
  */
 export function AccountsManager() {
   const { source, notifyChanged } = useLedgerSource();
@@ -63,6 +72,7 @@ export function AccountsManager() {
   const [form, setForm] = useState<FormState>({ mode: "closed" });
   const [sheetOpen, setSheetOpen] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -155,7 +165,10 @@ export function AccountsManager() {
     const changed = changedSortOrders(accounts, reordered);
     if (changed.length === 0) return;
     // 先更新畫面，連按時順序才不會跳回去；寫入完成後再通知重新查詢
-    setData({ ...data, accounts: [...reordered, ...allAccounts.filter((a) => !isRegularAccount(a))] });
+    setData({
+      ...data,
+      accounts: [...reordered, ...allAccounts.filter((a) => !isRegularAccount(a))],
+    });
     setMoving(true);
     try {
       await Promise.all(changed.map((a) => source.saveAccount(a)));
@@ -183,7 +196,11 @@ export function AccountsManager() {
           </p>
         )}
 
-        {data && allAccounts.length > 0 && <NetWorthOverview summary={netWorth} />}
+        {data && allAccounts.length > 0 && (
+          <NetWorthOverview summary={netWorth}>
+            <NetWorthYearChart accounts={allAccounts} transactions={data.transactions} />
+          </NetWorthOverview>
+        )}
 
         {data && active.length === 0 && (
           <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -269,21 +286,40 @@ export function AccountsManager() {
 
         {archived.length > 0 && (
           <section aria-labelledby="archived-heading" className="space-y-2">
-            <h2 id="archived-heading" className="px-1 text-sm font-medium text-muted-foreground">
-              已封存（{archived.length}）
+            <h2 id="archived-heading" className="text-sm font-medium text-muted-foreground">
+              <button
+                type="button"
+                aria-expanded={archivedOpen}
+                aria-controls={archivedOpen ? "archived-list" : undefined}
+                onClick={() => setArchivedOpen((open) => !open)}
+                className="flex min-h-11 w-full items-center gap-1 rounded-md px-1 text-left outline-none focus-visible:bg-muted active:bg-muted"
+              >
+                {archivedOpen ? (
+                  <ChevronDown className="size-4" aria-hidden />
+                ) : (
+                  <ChevronRight className="size-4" aria-hidden />
+                )}
+                已封存（{archived.length}）
+              </button>
             </h2>
-            <ul aria-label="已封存的帳戶" className="divide-y overflow-hidden rounded-xl border">
-              {archived.map((account) => (
-                <AccountRow
-                  key={account.id}
-                  account={account}
-                  balance={balances.get(account.id) ?? account.initialBalance}
-                  rate={rates.get(account.currency)}
-                  onEdit={() => openEdit(account.id)}
-                  muted
-                />
-              ))}
-            </ul>
+            {archivedOpen && (
+              <ul
+                id="archived-list"
+                aria-label="已封存的帳戶"
+                className="divide-y overflow-hidden rounded-xl border"
+              >
+                {archived.map((account) => (
+                  <AccountRow
+                    key={account.id}
+                    account={account}
+                    balance={balances.get(account.id) ?? account.initialBalance}
+                    rate={rates.get(account.currency)}
+                    onEdit={() => openEdit(account.id)}
+                    muted
+                  />
+                ))}
+              </ul>
+            )}
           </section>
         )}
       </div>
@@ -355,6 +391,7 @@ function AccountRow({
   // 與類型、幣別擠同一行時 390 寬會被 truncate 截掉「20 日繳款」（A04 修正），下方改成分段換行
   const subtitle = [accountTypeLabel(account.type)];
   if (account.currency !== appConfig.defaultCurrency) subtitle.push(account.currency);
+  if (account.excludeFromNetWorth) subtitle.push("不計入淨資產");
   const billing: string[] = [];
   if (account.type === "credit" && account.statementDay)
     billing.push(`${account.statementDay} 日結帳`);

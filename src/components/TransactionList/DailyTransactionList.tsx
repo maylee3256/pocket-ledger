@@ -207,7 +207,7 @@ function DayHeader({
         {/* T12：只有退款的日子淨支出是負的，照樣顯示 */}
         {expense !== 0 && (
           <span>
-            支出 <Money amount={expense} currency={currency} />
+            支出 <Money amount={expense} currency={currency} tone="expense" />
           </span>
         )}
         {income > 0 && (

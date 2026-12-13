@@ -20,6 +20,9 @@ export interface ChartTheme {
   popover: string;
   popoverText: string;
   primary: string;
+  /** 收入、支出的語意色（--income、--expense） */
+  income: string;
+  expense: string;
   fontFamily: string;
 }
 
@@ -36,6 +39,8 @@ const FALLBACK: ChartTheme = {
   popover: "#ffffff",
   popoverText: "#0a0a0a",
   primary: "#0f766e",
+  income: "#0f766e",
+  expense: "#e7000b",
   fontFamily: "sans-serif",
 };
 
@@ -72,6 +77,8 @@ function readTheme(): ChartTheme {
     popover: v("--popover", FALLBACK.popover),
     popoverText: v("--popover-foreground", FALLBACK.popoverText),
     primary: v("--primary", FALLBACK.primary),
+    income: v("--income", FALLBACK.income),
+    expense: v("--expense", FALLBACK.expense),
     fontFamily: getComputedStyle(document.body).fontFamily || FALLBACK.fontFamily,
   };
 }

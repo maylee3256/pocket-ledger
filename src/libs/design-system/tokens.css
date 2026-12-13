@@ -40,6 +40,8 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-income: var(--income);
+  --color-expense: var(--expense);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -73,6 +75,9 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: #14b8a6;
+  /* 收支語意色：收入用 App 主題色，支出紅色 */
+  --income: var(--primary);
+  --expense: var(--destructive);
   /*
    * 圖表分類色（R02 起，components/Chart 讀取）：固定順序指派、不循環重用，
    * 超過 8 類時併成「其他」（--chart-other，中性灰）。色票經色覺辨異檢查，

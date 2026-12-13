@@ -13,7 +13,6 @@ import type {
   RecurringRule,
   Tag,
   Transaction,
-  TransactionTemplate,
 } from "../interface/ledger";
 import type { LedgerSource, TransactionQuery } from "./LedgerSource";
 import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
@@ -897,7 +896,7 @@ export function runLedgerSourceContract(
         expect(await ids({ tagIds: [] })).toHaveLength(5);
       });
 
-      it("刪除標籤：從交易、週期規則、記帳範本拿掉，交易保留；只剩它時整欄拿掉", async () => {
+      it("刪除標籤：從交易、週期規則拿掉，交易保留；只剩它時整欄拿掉", async () => {
         await source.saveTag(tag("trip", "旅行"));
         await source.saveTag(tag("work", "公務", 1));
         await source.saveTransactions([
@@ -920,15 +919,6 @@ export function runLedgerSourceContract(
         });
         await source.importAll({
           ...(await source.exportAll()),
-          templates: [
-            {
-              id: "tpl",
-              name: "早餐",
-              sortOrder: 0,
-              createdAt: 1,
-              prefill: { type: "expense", tagIds: ["trip", "work"] },
-            },
-          ],
         });
 
         expect(await source.deleteTag("trip")).toBe(2);
@@ -938,7 +928,6 @@ export function runLedgerSourceContract(
         expect(byId.get("ab")?.tagIds).toEqual(["work"]);
         expect(byId.get("b")?.tagIds).toEqual(["work"]);
         expect((await source.listRecurringRules())[0].template).not.toHaveProperty("tagIds");
-        expect((await source.exportAll()).templates[0].prefill.tagIds).toEqual(["work"]);
         expect(await source.deleteTag("missing")).toBe(0);
       });
 
@@ -963,64 +952,6 @@ export function runLedgerSourceContract(
           transactions: [tx({ id: "a", tagIds: ["trip"] })],
         });
         expect(await source.listTags()).toEqual([tag("trip", "旅行")]);
-      });
-    });
-
-    describe("記帳範本（T09）", () => {
-      const template = (o: Partial<TransactionTemplate> = {}): TransactionTemplate => ({
-        id: "tpl",
-        name: "早餐",
-        sortOrder: 0,
-        createdAt: 1,
-        prefill: { type: "expense", amount: 60, accountId: "cash", categoryId: "food" },
-        ...o,
-      });
-
-      it("存入後依 sortOrder 讀回；同 id 再存是更新；刪除不存在的 id 不報錯", async () => {
-        await source.saveTemplate(template({ id: "b", name: "午餐", sortOrder: 1 }));
-        await source.saveTemplate(template({ id: "a", sortOrder: 0 }));
-        await source.saveTemplate(template({ id: "b", name: "便當", sortOrder: 1 }));
-        expect((await source.listTemplates()).map((t) => [t.id, t.name])).toEqual([
-          ["a", "早餐"],
-          ["b", "便當"],
-        ]);
-        await source.deleteTemplate("a");
-        await source.deleteTemplate("missing");
-        expect((await source.listTemplates()).map((t) => t.id)).toEqual(["b"]);
-      });
-
-      it("可選欄位原樣保存（轉帳手續費、標籤、沒有金額）", async () => {
-        const transfer = template({
-          prefill: {
-            type: "transfer",
-            accountId: "cash",
-            toAccountId: "bank",
-            fee: { amount: 15, categoryId: "fee" },
-            tagIds: ["trip"],
-          },
-        });
-        await source.saveTemplate(transfer);
-        expect(await source.listTemplates()).toEqual([transfer]);
-      });
-
-      it("名稱空白、金額不是正整數時拒絕", async () => {
-        await expect(source.saveTemplate(template({ name: " " }))).rejects.toThrow(
-          LedgerIntegrityError,
-        );
-        await expect(
-          source.saveTemplate(template({ prefill: { type: "expense", amount: 1.5 } })),
-        ).rejects.toThrow(LedgerIntegrityError);
-        expect(await source.listTemplates()).toEqual([]);
-      });
-
-      it("匯出再還原保留範本", async () => {
-        await source.saveTemplate(template());
-        const backup = await source.exportAll();
-        expect(backup.templates).toEqual([template()]);
-        await source.importAll(emptyBackup());
-        expect(await source.listTemplates()).toEqual([]);
-        await source.importAll(backup);
-        expect(await source.listTemplates()).toEqual([template()]);
       });
     });
 
@@ -1325,7 +1256,6 @@ function emptyBackup(): LedgerBackup {
     budgets: [],
     recurring: [],
     tags: [],
-    templates: [],
   };
 }
 
@@ -1388,15 +1318,6 @@ function sampleBackup(): LedgerBackup {
       }),
     ],
     tags: [{ id: "tag-trip", name: "旅行", sortOrder: 0 }],
-    templates: [
-      {
-        id: "tpl",
-        name: "早餐",
-        sortOrder: 0,
-        createdAt: 1,
-        prefill: { type: "expense", amount: 60, accountId: "cash", categoryId: "lunch" },
-      },
-    ],
     projects: [
       {
         id: "trip",

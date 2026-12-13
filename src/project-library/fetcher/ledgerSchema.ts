@@ -61,7 +61,7 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */
-export const LEDGER_BACKUP_FORMAT_VERSION = 2;
+export const LEDGER_BACKUP_FORMAT_VERSION = 3;
 
 export const LEDGER_TABLES = [
   "accounts",
@@ -71,7 +71,6 @@ export const LEDGER_TABLES = [
   "budgets",
   "recurring",
   "tags",
-  "templates",
 ] as const;
 
 export type LedgerTableName = (typeof LEDGER_TABLES)[number];
@@ -80,7 +79,8 @@ export interface LedgerDbSchema {
   /** 嚴格遞增的正整數；ledgerSchema.test.ts 會檢查 */
   version: number;
   /** Dexie stores 語法：第一個是主鍵，其餘是索引；null 代表刪除該 table */
-  stores: Partial<Record<LedgerTableName, string | null>>;
+  /** "templates" 是 v3 已刪除的記帳範本表，只出現在歷史版本 */
+  stores: Partial<Record<LedgerTableName | "templates", string | null>>;
   /**
    * 從上一版升上來時執行一次（新安裝不會跑）。用 tx.table("名稱") 存取，
    * 不要用 LedgerDB 的 db.transactions 等屬性：升級時那些物件還沒準備好。
@@ -115,6 +115,11 @@ export const LEDGER_DB_SCHEMAS: readonly LedgerDbSchema[] = [
       tags: "id, sortOrder",
       templates: "id, sortOrder",
     },
+  },
+  {
+    // 移除記帳範本功能：刪掉 templates 表與裡面的資料。備份格式同時升到 v3。
+    version: 3,
+    stores: { templates: null },
   },
 ];
 

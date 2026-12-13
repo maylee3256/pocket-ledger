@@ -51,8 +51,8 @@ export interface MoneyProps {
 
 const toneClass: Record<Exclude<MoneyTone, "signed">, string> = {
   plain: "",
-  expense: "text-foreground",
-  income: "text-primary",
+  expense: "text-expense",
+  income: "text-income",
   transfer: "text-muted-foreground",
 };
 

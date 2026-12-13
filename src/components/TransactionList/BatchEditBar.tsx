@@ -38,7 +38,7 @@ import type { TransactionSelection } from "./useTransactionSelection";
 type OpenSheet = "category" | "account" | "delete" | undefined;
 
 /**
- * L05 選取模式的底部操作列（首頁、搜尋頁共用）：已選筆數、全選／全不選、完成，
+ * L05 選取模式的底部操作列（搜尋頁用）：已選筆數、全選／全不選、完成，
  * 以及改分類、改帳戶、刪除。蓋在底部分頁列上，選取時不會誤點到分頁或「記一筆」。
  *
  * 規則（略過哪些、手續費跟著走、整批不合法不寫）都在 dataTransfer/batchEdit.ts；

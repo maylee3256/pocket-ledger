@@ -1,8 +1,8 @@
 /**
- * T09 記帳範本與「用初始值開新表單」（TransactionFormProvider 的 openNew）共用的純函式。
+ * 「用初始值開新表單」（TransactionFormProvider 的 openNew）的純函式。
  *
  * 初始值（TransactionPrefill）→ 表單草稿的規則：
- * - 日期一律今天、時間一律現在（範本不含日期；T10 複製一筆也是記成今天的新交易）。
+ * - 日期一律今天、時間一律現在（T10 複製一筆是記成今天的新交易）。
  * - 帳戶：初始值的帳戶可選（未封存、不是往來對象等）就用它，否則用上一次的帳戶或第一個（同新增）。
  *   轉帳的轉入帳戶同理，跟轉出相同時換成另一個可選帳戶。
  * - 分類：存在、kind 跟類型相符、沒封存才帶入，否則留空讓使用者選（存檔時會要求）。
@@ -20,20 +20,12 @@ import type {
   Tag,
   Transaction,
   TransactionPrefill,
-  TransactionTemplate,
 } from "../interface/ledger";
 import { selectableAccounts } from "./accounts";
-import { amountToInput, evaluateAmountInput } from "./amountInput";
+import { amountToInput } from "./amountInput";
 import { isCategoryArchived } from "./categories";
 import { normalizeTagIds } from "./tags";
-import { compareBySortOrder } from "./transactionQuery";
-import {
-  categoryKindOf,
-  DEFAULT_PRIMARY_CURRENCY,
-  hasFeeInput,
-  newTransactionDraft,
-  type TransactionDraft,
-} from "./transactions";
+import { categoryKindOf, newTransactionDraft, type TransactionDraft } from "./transactions";
 
 export interface DraftFromPrefillOptions {
   /** 測試可固定；日期、時間由它推算 */
@@ -136,92 +128,4 @@ export function prefillFromTransaction(tx: Transaction, fee?: Transaction): Tran
   if (tx.tagIds?.length) prefill.tagIds = [...tx.tagIds];
   if (tx.note) prefill.note = tx.note;
   return prefill;
-}
-
-/**
- * 表單目前的內容 → 初始值（「存成範本」）。跟存交易不同，欄位可以不完整：
- * 金額空白就不存（帶入後再輸入），只有金額或手續費寫錯（例如算式除以 0）才回錯誤。
- */
-export function prefillFromDraft(
-  draft: TransactionDraft,
-  accounts: readonly Account[],
-): { prefill: TransactionPrefill; error?: undefined } | { error: string } {
-  const account = accounts.find((a) => a.id === draft.accountId);
-  const currency = account?.currency ?? DEFAULT_PRIMARY_CURRENCY;
-  const amountOf = (input: string, label: string, cur: CurrencyCode) => {
-    if (!hasFeeInput(input)) return { amount: undefined };
-    const result = evaluateAmountInput(input, cur);
-    return result.error ? { error: `${label}無法計算，請修正或清空` } : { amount: result.amount };
-  };
-  const prefill: TransactionPrefill = { type: draft.type };
-  const amount = amountOf(draft.amountInput, "金額", currency);
-  if (amount.error) return { error: amount.error };
-  if (amount.amount) prefill.amount = amount.amount;
-  if (account) prefill.accountId = account.id;
-  if (draft.type === "transfer") {
-    const toAccount = accounts.find((a) => a.id === draft.toAccountId);
-    if (toAccount) prefill.toAccountId = toAccount.id;
-    if (toAccount && toAccount.currency !== currency) {
-      const toAmount = amountOf(draft.toAmountInput, "轉入金額", toAccount.currency);
-      if (toAmount.error) return { error: toAmount.error };
-      if (toAmount.amount) prefill.toAmount = toAmount.amount;
-    }
-    const fee = amountOf(draft.feeInput, "手續費", currency);
-    if (fee.error) return { error: fee.error };
-    if (fee.amount) {
-      prefill.fee = { amount: fee.amount };
-      if (draft.feeCategoryId) prefill.fee.categoryId = draft.feeCategoryId;
-    }
-  } else if (draft.categoryId) {
-    prefill.categoryId = draft.categoryId;
-  }
-  if (draft.projectId) prefill.projectId = draft.projectId;
-  const tagIds = normalizeTagIds(draft.tagIds);
-  if (tagIds) prefill.tagIds = tagIds;
-  const note = draft.note.trim();
-  if (note) prefill.note = note;
-  return { prefill };
-}
-
-// ---- 範本 ----
-
-export const TEMPLATE_NAME_MAX_LENGTH = 20;
-
-/** 新增或改名前的檢查；不合法回錯誤訊息。名稱不分大小寫不可重複（列表上才分得出來） */
-export function validateTemplateName(
-  name: string,
-  templates: readonly TransactionTemplate[],
-  selfId?: ID,
-): string | null {
-  const trimmed = name.trim();
-  if (!trimmed) return "請輸入範本名稱";
-  if (trimmed.length > TEMPLATE_NAME_MAX_LENGTH) {
-    return `範本名稱最多 ${TEMPLATE_NAME_MAX_LENGTH} 個字`;
-  }
-  const key = trimmed.toLowerCase();
-  if (templates.some((t) => t.id !== selfId && t.name.trim().toLowerCase() === key)) {
-    return `已經有「${trimmed}」這個範本`;
-  }
-  return null;
-}
-
-/** 範本預設名稱：備註，沒有就用分類名稱，再沒有就用類型 */
-export function suggestTemplateName(
-  prefill: TransactionPrefill,
-  categories: readonly Category[],
-): string {
-  if (prefill.note) return prefill.note.slice(0, TEMPLATE_NAME_MAX_LENGTH);
-  const category = categories.find((c) => c.id === prefill.categoryId);
-  if (category) return category.name;
-  return prefill.type === "transfer" ? "轉帳" : prefill.type === "income" ? "收入" : "支出";
-}
-
-export function sortTemplates(templates: readonly TransactionTemplate[]): TransactionTemplate[] {
-  return [...templates].sort(compareBySortOrder);
-}
-
-export function nextTemplateSortOrder(
-  templates: readonly Pick<TransactionTemplate, "sortOrder">[],
-) {
-  return templates.reduce((max, t) => Math.max(max, t.sortOrder + 1), 0);
 }
