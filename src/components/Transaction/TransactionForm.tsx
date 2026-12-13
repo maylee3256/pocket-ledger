@@ -47,6 +47,7 @@ import type {
 import { AmountKeypad, calculatorKeypadLayout, type KeypadKey } from "./AmountKeypad";
 import { ExchangeRateField } from "./ExchangeRateField";
 import { ProjectPicker } from "./ProjectPicker";
+import { TagPicker } from "./TagPicker";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
 const NO_DECIMAL: ReadonlySet<KeypadKey> = new Set(["."]);
@@ -595,6 +596,12 @@ export function TransactionForm({
           date={draft.date}
           keepId={transaction?.projectId}
           onChange={(projectId) => update({ projectId })}
+        />
+        <TagPicker
+          value={draft.tagIds ?? []}
+          onChange={(tagIds) => update({ tagIds })}
+          onTextFocus={() => setEditingText(true)}
+          onTextBlur={() => setEditingText(false)}
         />
         {recurring?.extraFields(draft.date, {
           amountInput: draft.amountInput,

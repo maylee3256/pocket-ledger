@@ -1,8 +1,15 @@
 import {
   assertValidAccount,
   assertValidBackup,
+  assertValidTag,
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
+import {
+  removeTagFromRecurring,
+  removeTagFromTemplate,
+  removeTagId,
+  sortTags,
+} from "../dataTransfer/tags";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
@@ -34,7 +41,9 @@ import type {
   LedgerBackup,
   Project,
   RecurringRule,
+  Tag,
   Transaction,
+  TransactionTemplate,
 } from "../interface/ledger";
 import type { LedgerSource, TransactionQuery } from "./LedgerSource";
 import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
@@ -51,6 +60,8 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
   let projects = new Map<ID, Project>();
   let budgets = new Map<ID, Budget>();
   let recurring = new Map<ID, RecurringRule>();
+  let tags = new Map<ID, Tag>();
+  let templates = new Map<ID, TransactionTemplate>();
 
   const toMap = <T extends { id: ID }>(items: T[]) =>
     new Map(items.map((item) => [item.id, structuredClone(item)]));
@@ -66,6 +77,8 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
     projects = toMap(backup.projects);
     budgets = toMap(backup.budgets);
     recurring = toMap(backup.recurring);
+    tags = toMap(backup.tags);
+    templates = toMap(backup.templates);
   }
 
   const source: LedgerSource = {
@@ -139,6 +152,31 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       projects.delete(id);
     },
 
+    async listTags() {
+      return sortTags(values(tags));
+    },
+    async saveTag(tag) {
+      assertValidTag(tag);
+      tags.set(tag.id, structuredClone(tag));
+    },
+    async deleteTag(id) {
+      // 先算完全部變更再寫，跟 Dexie 版同一套規則
+      const txs = values(transactions)
+        .map((t) => removeTagId(t, id))
+        .filter((t) => t !== null);
+      const rules = values(recurring)
+        .map((r) => removeTagFromRecurring(r, id))
+        .filter((r) => r !== null);
+      const nextTemplates = values(templates)
+        .map((t) => removeTagFromTemplate(t, id))
+        .filter((t) => t !== null);
+      txs.forEach((t) => transactions.set(t.id, t));
+      rules.forEach((r) => recurring.set(r.id, r));
+      nextTemplates.forEach((t) => templates.set(t.id, t));
+      tags.delete(id);
+      return txs.length;
+    },
+
     async listTransactions(query?: TransactionQuery) {
       // 分類展開與名稱比對要用到的資料只在需要時才複製
       const context = queryNeedsContext(query)
@@ -205,6 +243,8 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       // 先全部驗證完才寫，跟 Dexie 版回滾的結果一致
       records.accounts.forEach(assertValidAccount);
       records.transactions.forEach(assertValidTransaction);
+      records.tags?.forEach(assertValidTag);
+      for (const t of records.tags ?? []) tags.set(t.id, structuredClone(t));
       for (const a of records.accounts) accounts.set(a.id, structuredClone(a));
       for (const c of records.categories) categories.set(c.id, structuredClone(c));
       for (const p of records.projects) projects.set(p.id, structuredClone(p));
@@ -221,6 +261,8 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
         projects: values(projects),
         budgets: values(budgets),
         recurring: values(recurring),
+        tags: sortTags(values(tags)),
+        templates: values(templates).sort(compareBySortOrder),
       };
     },
     async importAll(backup) {

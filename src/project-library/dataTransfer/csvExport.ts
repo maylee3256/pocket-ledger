@@ -5,6 +5,7 @@ import type {
   Category,
   CurrencyCode,
   ID,
+  Tag,
   Transaction,
   TransactionType,
 } from "../interface/ledger";
@@ -28,7 +29,12 @@ export interface TransactionCsvContext {
   categories: ReadonlyMap<ID, Category>;
   /** 帳戶不存在時（例如舊備份）用的幣別；也是 T13「主幣別金額」欄的主幣別 */
   defaultCurrency: CurrencyCode;
+  /** T06 標籤；省略時標籤欄留空 */
+  tags?: ReadonlyMap<ID, Tag>;
 }
+
+/** T06：多個標籤以「;」分隔（D04 匯入的格式也是分號），已刪除的標籤略過 */
+export const CSV_TAG_SEPARATOR = ";";
 
 export interface TransactionCsvColumn {
   header: string;
@@ -90,6 +96,15 @@ export const TRANSACTION_CSV_COLUMNS: readonly TransactionCsvColumn[] = [
       return base === null ? "" : formatMinorAmount(base, ctx.defaultCurrency);
     },
   },
+  {
+    // 放最後：之前匯出的欄位順序不變，自己寫的試算表公式不會錯位
+    header: "標籤",
+    value: (tx, ctx) =>
+      (tx.tagIds ?? [])
+        .map((id) => ctx.tags?.get(id)?.name)
+        .filter(Boolean)
+        .join(CSV_TAG_SEPARATOR),
+  },
 ];
 
 /**
@@ -110,6 +125,7 @@ export interface BuildTransactionsCsvInput {
   accounts: readonly Account[];
   categories: readonly Category[];
   defaultCurrency: CurrencyCode;
+  tags?: readonly Tag[];
   columns?: readonly TransactionCsvColumn[];
 }
 
@@ -119,12 +135,14 @@ export function buildTransactionsCsv({
   accounts,
   categories,
   defaultCurrency,
+  tags = [],
   columns = TRANSACTION_CSV_COLUMNS,
 }: BuildTransactionsCsvInput): string {
   const ctx: TransactionCsvContext = {
     accounts: new Map(accounts.map((a) => [a.id, a])),
     categories: new Map(categories.map((c) => [c.id, c])),
     defaultCurrency,
+    tags: new Map(tags.map((t) => [t.id, t])),
   };
   // 反轉 App 共用的排序規則（之後加上時間排序也會自動跟上）
   const sorted = [...transactions].sort((a, b) => compareTransactionsDesc(b, a));

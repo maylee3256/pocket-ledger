@@ -45,13 +45,44 @@ describe("LEDGER_DB_SCHEMAS", () => {
     expect(LEDGER_DB_VERSION).toBe(versions[versions.length - 1]);
   });
 
-  it("第一版建立所有 table", () => {
-    expect(Object.keys(LEDGER_DB_SCHEMAS[0].stores).sort()).toEqual([...LEDGER_TABLES].sort());
+  it("各版本合起來建立所有 table，且沒有刪掉任何 table", () => {
+    const created = new Set(LEDGER_DB_SCHEMAS.flatMap((s) => Object.keys(s.stores)));
+    expect([...created].sort()).toEqual([...LEDGER_TABLES].sort());
+    for (const schema of LEDGER_DB_SCHEMAS) {
+      expect(Object.values(schema.stores)).not.toContain(null);
+    }
+  });
+});
+
+describe("正式 v1 → v2（T06 標籤、T09 記帳範本）", () => {
+  it("v1 資料庫以目前版本開啟：交易保留、多出 tags 與 templates 表、tagIds 索引可查", async () => {
+    const name = newDbName();
+    const oldDb = new LedgerDB(name, dexieOptions, [LEDGER_DB_SCHEMAS[0]]);
+    await oldDb.transactions.bulkPut([expense("t1"), expense("t2", { amount: 250 })]);
+    oldDb.close();
+
+    const db = new LedgerDB(name, dexieOptions);
+    await db.open();
+    expect(db.verno).toBe(LEDGER_DB_VERSION);
+    expect(db.tables.map((t) => t.name).sort()).toEqual([...LEDGER_TABLES].sort());
+    const txs = await db.transactions.toArray();
+    expect(txs.map((t) => [t.id, t.amount, t.tagIds])).toEqual([
+      ["t1", 100, undefined],
+      ["t2", 250, undefined],
+    ]);
+    expect(await db.tags.count()).toBe(0);
+    expect(await db.templates.count()).toBe(0);
+
+    await db.transactions.put(expense("t3", { tagIds: ["a", "b"] }));
+    expect((await db.transactions.where("tagIds").equals("b").toArray()).map((t) => t.id)).toEqual([
+      "t3",
+    ]);
+    db.close();
   });
 });
 
 describe("Dexie 版本升級（測試專用的模擬 v2）", () => {
-  // 正式 schema 目前只有 v1；這裡模擬未來的變更：v2 幫交易加 time 索引，並替舊資料補 time
+  // 只拿正式的 v1 來模擬一次有 upgrade 的變更：v2 幫交易加 time 索引，並替舊資料補 time
   const v1 = LEDGER_DB_SCHEMAS[0];
   const upgradeSpy = vi.fn();
   const v2: LedgerDbSchema = {

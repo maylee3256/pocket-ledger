@@ -9,6 +9,7 @@ import type {
   LedgerBackup,
   Project,
   RecurringRule,
+  Tag,
   Transaction,
   TransactionType,
 } from "../interface/ledger";
@@ -50,6 +51,20 @@ export interface LedgerSource {
    * 不會去改交易的 projectId。刪除不存在的 id 不報錯。
    */
   deleteProject(id: ID): Promise<void>;
+
+  /** T06 標籤；依 sortOrder 排序 */
+  listTags(): Promise<Tag[]>;
+  /**
+   * 新增或更新（同 id 覆蓋）。名稱空白丟 LedgerIntegrityError；
+   * 重複名稱的規則由呼叫端先用 tags.ts 的 validateTagName 檢查。
+   */
+  saveTag(tag: Tag): Promise<void>;
+  /**
+   * 刪除標籤，並從所有交易、週期規則範本、記帳範本拿掉它（交易本身不刪、updatedAt 不變：
+   * 拿掉標籤不是使用者改了那筆交易）。全部在同一個交易內完成。回傳被拿掉標籤的交易筆數；
+   * 刪除不存在的 id 不報錯、回 0。
+   */
+  deleteTag(id: ID): Promise<number>;
 
   listTransactions(query?: TransactionQuery): Promise<Transaction[]>;
   saveTransaction(tx: Transaction): Promise<void>;
@@ -109,6 +124,8 @@ export interface LedgerImportRecords {
   categories: readonly Category[];
   projects: readonly Project[];
   transactions: readonly Transaction[];
+  /** T06：原檔有標籤欄時新建的標籤；可省略 */
+  tags?: readonly Tag[];
 }
 
 export interface SaveTransactionsOptions {
@@ -134,6 +151,8 @@ export interface TransactionQuery {
   categoryIds?: readonly ID[];
   /** X04 專案：只回傳 projectId 相符的交易（轉帳有標專案也算）。Dexie 版會用 projectId 索引 */
   projectId?: ID;
+  /** T06 標籤多選：貼了任一個就符合；沒有標籤的交易不會出現 */
+  tagIds?: readonly ID[];
   /** L02 交易類型（支出／收入／轉帳），符合任一即可 */
   types?: readonly TransactionType[];
   /**

@@ -1,0 +1,171 @@
+{
+  "formatVersion": 2,
+  "exportedAt": 1765500000000,
+  "accounts": [
+    {
+      "id": "cash",
+      "name": "現金",
+      "type": "cash",
+      "currency": "TWD",
+      "initialBalance": 1000,
+      "archived": false,
+      "sortOrder": 0
+    },
+    {
+      "id": "usd",
+      "name": "美元帳戶",
+      "type": "bank",
+      "currency": "USD",
+      "initialBalance": 12345,
+      "archived": false,
+      "sortOrder": 1
+    },
+    {
+      "id": "card",
+      "name": "信用卡",
+      "type": "credit",
+      "currency": "TWD",
+      "initialBalance": -5000,
+      "statementDay": 5,
+      "dueDay": 20,
+      "archived": false,
+      "sortOrder": 2
+    }
+  ],
+  "categories": [
+    {
+      "id": "food",
+      "name": "飲食",
+      "kind": "expense",
+      "archived": false,
+      "sortOrder": 0
+    },
+    {
+      "id": "lunch",
+      "name": "午餐",
+      "kind": "expense",
+      "parentId": "food",
+      "icon": "utensils",
+      "archived": false,
+      "sortOrder": 1
+    },
+    {
+      "id": "salary",
+      "name": "薪水",
+      "kind": "income",
+      "archived": false,
+      "sortOrder": 2
+    }
+  ],
+  "transactions": [
+    {
+      "id": "t3",
+      "type": "transfer",
+      "amount": 3000,
+      "accountId": "cash",
+      "toAccountId": "card",
+      "date": "2026-12-10",
+      "createdAt": 3,
+      "updatedAt": 3
+    },
+    {
+      "id": "t2",
+      "type": "income",
+      "amount": 50000,
+      "accountId": "cash",
+      "categoryId": "salary",
+      "date": "2026-12-05",
+      "createdAt": 2,
+      "updatedAt": 2
+    },
+    {
+      "id": "t1",
+      "type": "expense",
+      "amount": 120,
+      "accountId": "cash",
+      "categoryId": "lunch",
+      "projectId": "trip",
+      "date": "2026-12-01",
+      "note": "便當",
+      "createdAt": 1,
+      "updatedAt": 1,
+      "tagIds": ["tag-reimburse", "tag-trip"]
+    }
+  ],
+  "projects": [
+    {
+      "id": "trip",
+      "name": "東京旅行",
+      "startDate": "2026-12-01",
+      "endDate": "2026-12-07",
+      "archived": false
+    }
+  ],
+  "budgets": [
+    {
+      "id": "b1",
+      "name": "餐費",
+      "period": "monthly",
+      "limit": 8000,
+      "categoryIds": ["food"]
+    }
+  ],
+  "recurring": [
+    {
+      "id": "r1",
+      "frequency": "monthly",
+      "interval": 1,
+      "nextDate": "2027-01-05",
+      "template": {
+        "type": "income",
+        "amount": 50000,
+        "accountId": "cash",
+        "categoryId": "salary",
+        "tagIds": ["tag-trip"]
+      }
+    }
+  ],
+  "tags": [
+    {
+      "id": "tag-reimburse",
+      "name": "報帳",
+      "sortOrder": 0
+    },
+    {
+      "id": "tag-trip",
+      "name": "旅行",
+      "sortOrder": 1
+    }
+  ],
+  "templates": [
+    {
+      "id": "tpl-breakfast",
+      "name": "早餐",
+      "sortOrder": 0,
+      "createdAt": 1765500000000,
+      "prefill": {
+        "type": "expense",
+        "amount": 60,
+        "accountId": "cash",
+        "categoryId": "lunch",
+        "tagIds": ["tag-reimburse"],
+        "note": "早餐"
+      }
+    },
+    {
+      "id": "tpl-pay-card",
+      "name": "繳卡費",
+      "sortOrder": 1,
+      "createdAt": 1765500000001,
+      "prefill": {
+        "type": "transfer",
+        "accountId": "cash",
+        "toAccountId": "card",
+        "fee": {
+          "amount": 15,
+          "categoryId": "food"
+        }
+      }
+    }
+  ]
+}

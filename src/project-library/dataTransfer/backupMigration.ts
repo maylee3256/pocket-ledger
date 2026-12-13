@@ -29,8 +29,23 @@ export interface BackupMigration {
   migrate: (backup: RawBackup) => RawBackup;
 }
 
-/** 正式的升級鏈。目前格式只有 v1，所以是空的 */
-export const LEDGER_BACKUP_MIGRATIONS: readonly BackupMigration[] = [];
+/**
+ * v1 → v2（T06 標籤、T09 記帳範本）：多了 tags、templates 兩個 table。
+ * v1 的交易沒有 tagIds，就是沒有標籤，不必改；只補兩個空陣列，assertBackupShape 才不會因缺 table 拒絕。
+ * 已經有（例如手動編過的檔案）就保留。
+ */
+export function migrateBackupV1ToV2(backup: RawBackup): RawBackup {
+  return {
+    ...backup,
+    tags: backup.tags ?? [],
+    templates: backup.templates ?? [],
+  };
+}
+
+/** 正式的升級鏈；只能在尾端加 */
+export const LEDGER_BACKUP_MIGRATIONS: readonly BackupMigration[] = [
+  { from: 1, migrate: migrateBackupV1ToV2 },
+];
 
 /** 備份檔格式不對（版本太新、缺版本號、缺 table）時丟出；是 LedgerIntegrityError 的一種，呼叫端可一起處理 */
 export class BackupFormatError extends LedgerIntegrityError {

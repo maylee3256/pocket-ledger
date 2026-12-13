@@ -33,7 +33,9 @@
  *   主類別／子類別（信用卡繳款、提款、兌換…）沒有對應的轉帳分類，放進備註開頭。
  * - 應收款項、應付款項 → X03：帳戶 ⇄ 往來對象的轉帳。對象欄是具體名稱時同名對象合併計算；
  *   空白或「不限定對象」時，應收與應付分成「未指定（應收）」「未指定（應付）」兩個對象，兩邊總額才看得出來。
- * - 專案 → X04 專案（依名稱比對，沒有就建立）。名稱、商家、描述、標籤沒有對應欄位，依序併進備註。
+ * - 專案 → X04 專案（依名稱比對，沒有就建立）。
+ * - 標籤（"#a;#b"）→ T06 標籤（去掉 #、依名稱不分大小寫比對，沒有就建立）。手續費支出不貼標籤（同 T03 表單）。
+ * - 名稱、商家、描述沒有對應欄位，依序併進備註。
  * - 外幣收支：匯入時可給各幣別一個匯率（1 外幣 = ? 主幣別），外幣帳戶的收支存成 rate／baseAmount
  *   （同 T13 記帳），沒有自己初始金額列的外幣列則換算回原帳戶（見上）；沒給就不換算，報表標示缺匯率，之後可逐筆補。
  * - 避免重複匯入：每列內容算一個指紋存在 Transaction.importKey；再匯入同一份或之後更新的匯出檔時，
@@ -48,6 +50,7 @@ import type {
   ID,
   ISODate,
   Project,
+  Tag,
   TimeOfDay,
   Transaction,
 } from "../interface/ledger";
@@ -60,6 +63,7 @@ import { parseCsv } from "./csv";
 import { newCounterparty, normalizeCounterpartyName } from "./debts";
 import { isValidTimeOfDay } from "./ledgerIntegrity";
 import { formatAmount, minorDigits } from "./money";
+import { resolveTagNames } from "./tags";
 import { defaultFeeCategoryId, isValidISODate, TRANSFER_FEE_NOTE } from "./transactions";
 
 export const MOZE_COLUMNS = [
@@ -316,6 +320,8 @@ export interface MozeImportExisting {
   categories: readonly Category[];
   projects: readonly Project[];
   transactions: readonly Pick<Transaction, "importKey">[];
+  /** T06：省略視為沒有標籤 */
+  tags?: readonly Tag[];
 }
 
 export interface MozeImportOptions {
@@ -346,6 +352,8 @@ export interface MozeImportSummary {
   newCounterparties: Account[];
   newCategories: Category[];
   newProjects: Project[];
+  /** T06：將新建的標籤 */
+  newTags: Tag[];
   /** 將新增的交易筆數 */
   transactionCounts: {
     expense: number;
@@ -396,20 +404,19 @@ function counterpartyName(row: MozeRow): string {
   return row.fields.記錄類型 === "應收款項" ? "未指定（應收）" : "未指定（應付）";
 }
 
-/** 標籤 "#a;#b" → "#a #b" */
-function formatTags(tags: string): string {
+/** 標籤欄 "#a;#b" → ["#a", "#b"]（# 由 tags.ts 的 normalizeTagName 去掉） */
+function splitTags(tags: string): string[] {
   return tags
     .split(/[;；]/)
     .map((t) => t.trim())
-    .filter(Boolean)
-    .join(" ");
+    .filter(Boolean);
 }
 
-/** 備註：前綴 + 名稱（跟分類同名時略過）+ 商家 + 描述 + 標籤，以「・」連接；全空回 undefined */
+/** 備註：前綴 + 名稱（跟分類同名時略過）+ 商家 + 描述，以「・」連接；全空回 undefined */
 function composeNote(prefix: readonly string[], row: MozeRow): string | undefined {
   const f = row.fields;
   const name = f.名稱 === f.主類別 || f.名稱 === f.子類別 ? "" : f.名稱;
-  const parts = [...prefix, name, f.商家, f.描述, formatTags(f.標籤)].filter(Boolean);
+  const parts = [...prefix, name, f.商家, f.描述].filter(Boolean);
   const unique = [...new Set(parts)];
   return unique.length > 0 ? unique.join("・") : undefined;
 }
@@ -689,6 +696,18 @@ export function planMozeImport(
     return project.id;
   }
 
+  // ---- 標籤 ----
+  const allTags: Tag[] = [...(existing.tags ?? [])];
+  const newTags: Tag[] = [];
+  function applyTags(tx: Transaction, ...sources: MozeRow[]) {
+    const names = sources.flatMap((r) => splitTags(r.fields.標籤));
+    if (names.length === 0) return;
+    const { ids, created } = resolveTagNames(names, allTags, newId);
+    allTags.push(...created);
+    newTags.push(...created);
+    if (ids.length > 0) tx.tagIds = ids;
+  }
+
   // ---- 交易 ----
   // 指紋用原始列：填不填匯率都是同一列，再匯入才認得出來
   const keys = mozeRowKeys(sourceRows);
@@ -768,6 +787,7 @@ export function planMozeImport(
     if (note) tx.note = note;
     const projectId = resolveProject(row.fields.專案);
     if (projectId) tx.projectId = projectId;
+    applyTags(tx, row);
     transactions.push(withRate(tx, account));
     counts[kind] += 1;
   }
@@ -800,6 +820,7 @@ export function planMozeImport(
     if (note) tx.note = note;
     const projectId = resolveProject(row.fields.專案);
     if (projectId) tx.projectId = projectId;
+    applyTags(tx, row);
     transactions.push(tx);
     counts.adjustment += 1;
   }
@@ -904,6 +925,7 @@ export function planMozeImport(
         if (note) tx.note = note;
         const projectId = resolveProject(row.fields.專案 || inRow.fields.專案);
         if (projectId) tx.projectId = projectId;
+        applyTags(tx, row, inRow);
         transactions.push(tx);
         counts.transfer += 1;
         addRowFee(row, index, tx.id, b);
@@ -932,6 +954,7 @@ export function planMozeImport(
         tx.note = composeNote([...conversionNote(index), action, ...sub], row);
         const projectId = resolveProject(row.fields.專案);
         if (projectId) tx.projectId = projectId;
+        applyTags(tx, row);
         transactions.push(tx);
         counts.debt += 1;
         addRowFee(row, index, undefined, b);
@@ -1020,6 +1043,7 @@ export function planMozeImport(
       accounts: created,
       categories: newCategories,
       projects: newProjects,
+      tags: newTags,
       transactions,
     },
     summary: {
@@ -1029,6 +1053,7 @@ export function planMozeImport(
       newCounterparties,
       newCategories,
       newProjects,
+      newTags,
       transactionCounts: counts,
       adjustmentAccounts,
       convertedRows: [...convertedCounts].map(([currency, count]) => ({
@@ -1051,6 +1076,7 @@ export function isEmptyMozeImport(plan: MozeImportPlan): boolean {
     records.accounts.length === 0 &&
     records.categories.length === 0 &&
     records.projects.length === 0 &&
+    (records.tags?.length ?? 0) === 0 &&
     records.transactions.length === 0
   );
 }

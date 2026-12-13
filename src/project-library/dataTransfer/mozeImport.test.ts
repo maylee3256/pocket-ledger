@@ -133,15 +133,19 @@ describe("planMozeImport：對應規則", () => {
     expect(summary.warnings.join()).not.toContain("「錢包」的 HKD");
   });
 
-  it("收支：分類照搬兩層；名稱、描述、標籤併入備註；金額 0 的略過", () => {
+  it("收支：分類照搬兩層；名稱、描述併入備註，標籤對應 T06 標籤；金額 0 的略過", () => {
     const { records, summary } = plan();
     const categories = records.categories;
     const salary = records.transactions.find((t) => t.type === "income" && t.amount === 50000)!;
     expect(categoryPath(categories, salary.categoryId)).toBe("收入 › 薪水");
-    expect(salary.note).toBe("一月薪水・#薪水");
+    expect(salary.note).toBe("一月薪水");
+    const tagName = (id: string) => summary.newTags.find((t) => t.id === id)?.name;
+    expect(salary.tagIds?.map(tagName)).toEqual(["薪水"]);
     const train = records.transactions.find((t) => t.amount === 3000)!;
     expect(train).toMatchObject({ type: "expense", date: "2024-02-10", time: "09:15" });
-    expect(train.note).toBe("#出國 #東京");
+    expect(train.note).toBeUndefined();
+    expect(train.tagIds?.map(tagName)).toEqual(["出國", "東京"]);
+    expect(records.tags).toEqual(summary.newTags);
     expect(train.projectId).toBe(summary.newProjects[0].id);
     // 名稱跟分類同名不重複寫進備註
     const meal = records.transactions.find((t) => t.amount === 120)!;

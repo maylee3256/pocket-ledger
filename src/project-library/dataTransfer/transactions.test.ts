@@ -733,3 +733,65 @@ describe("X04 專案", () => {
     expect(cleared.fee).not.toHaveProperty("projectId");
   });
 });
+
+describe("T06 標籤", () => {
+  const existing: Transaction = {
+    id: "t9",
+    type: "expense",
+    amount: 80,
+    accountId: "cash",
+    categoryId: "lunch",
+    tagIds: ["trip", "work"],
+    date: "2026-11-01",
+    createdAt: 100,
+    updatedAt: 100,
+  };
+
+  it("新增草稿沒有標籤；選了就存 tagIds（去重），空陣列不存", () => {
+    expect(newTransactionDraft(accounts).tagIds).toEqual([]);
+    expect(
+      transactionFromDraft(draft({ tagIds: ["a", "b", "a"] }), ctx()).transaction?.tagIds,
+    ).toEqual(["a", "b"]);
+    expect(transactionFromDraft(draft({ tagIds: [] }), ctx()).transaction).not.toHaveProperty(
+      "tagIds",
+    );
+  });
+
+  it("draftFromTransaction 帶回原標籤（複本）；修改時清空就刪掉；草稿沒有 tagIds 欄位時沿用", () => {
+    const d = draftFromTransaction(existing, accounts);
+    expect(d.tagIds).toEqual(["trip", "work"]);
+    expect(d.tagIds).not.toBe(existing.tagIds);
+    expect(
+      transactionFromDraft({ ...d, tagIds: [] }, ctx(existing)).transaction,
+    ).not.toHaveProperty("tagIds");
+    const legacy: TransactionDraft = { ...d };
+    delete legacy.tagIds;
+    expect(transactionFromDraft(legacy, ctx(existing)).transaction?.tagIds).toEqual([
+      "trip",
+      "work",
+    ]);
+  });
+
+  it("轉帳的手續費支出跟著轉帳的標籤", () => {
+    const feeCategories = [
+      ...categories,
+      category({ id: DEFAULT_FEE_CATEGORY_ID, name: "手續費", parentId: "food", sortOrder: 9 }),
+    ];
+    const c = { ...ctx({ id: "x1", createdAt: 5 }), categories: feeCategories };
+    const transfer = draft({
+      type: "transfer",
+      accountId: "bank",
+      toAccountId: "cash",
+      categoryId: "",
+      feeInput: "15",
+      tagIds: ["trip"],
+    });
+    const result = transactionFromDraft(transfer, c);
+    expect(result.fee?.tagIds).toEqual(["trip"]);
+    const cleared = transactionFromDraft(
+      { ...transfer, tagIds: [] },
+      { ...c, base: result.transaction!, existingFee: result.fee },
+    );
+    expect(cleared.fee).not.toHaveProperty("tagIds");
+  });
+});

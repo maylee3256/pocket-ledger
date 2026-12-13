@@ -98,6 +98,8 @@ describe("ensureDefaultLedgerData", () => {
       projects: [],
       budgets: [],
       recurring: [],
+      tags: [],
+      templates: [],
     };
 
     const withAccount = createMemorySource({ ...empty, accounts: [own] });

@@ -214,6 +214,28 @@ describe("X04 專案", () => {
   });
 });
 
+describe("T06 標籤", () => {
+  const data = [
+    tx({ id: "a", tagIds: ["trip"], createdAt: 1 }),
+    tx({ id: "ab", tagIds: ["work", "trip"], createdAt: 2 }),
+    tx({ id: "b", tagIds: ["work"], createdAt: 3, categoryId: "food" }),
+    tx({ id: "none", createdAt: 4 }),
+  ];
+  const ids = (query: TransactionQuery) => filterAndSortTransactions(data, query).map((t) => t.id);
+
+  it("貼了任一個所選標籤就符合；沒標籤的不符合；空陣列不限", () => {
+    expect(ids({ tagIds: ["trip"] })).toEqual(["ab", "a"]);
+    expect(ids({ tagIds: ["trip", "work"] })).toEqual(["b", "ab", "a"]);
+    expect(ids({ tagIds: ["gone"] })).toEqual([]);
+    expect(ids({ tagIds: [] })).toHaveLength(4);
+  });
+
+  it("跟其他條件是「且」；不需要帳戶、分類資料", () => {
+    expect(ids({ tagIds: ["work"], categoryIds: ["food"] })).toEqual(["b"]);
+    expect(queryNeedsContext({ tagIds: ["trip"] })).toBe(false);
+  });
+});
+
 describe("排序", () => {
   it("同日同建立時間時用 id 穩定排序", () => {
     const list = filterAndSortTransactions([tx({ id: "a" }), tx({ id: "c" }), tx({ id: "b" })]);
