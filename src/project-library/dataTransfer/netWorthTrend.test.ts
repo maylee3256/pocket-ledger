@@ -143,6 +143,45 @@ describe("netWorthTrend", () => {
     expect(point.missingCurrencies).toEqual([]);
   });
 
+  it("不同月份套用不同匯率：日期 ≤ 月底的最近一筆；之前沒有紀錄用交易匯率，再沒有列缺匯率", () => {
+    const usd = account("usd", "bank", 10_000, {
+      currency: "USD",
+      exchangeRates: [
+        { date: "2026-02-15", rate: "30" },
+        { date: "2026-03-31", rate: "32" },
+        { date: "2026-05-01", rate: "29" },
+      ],
+    });
+    const jpy = account("jpy", "cash", 10_000, { currency: "JPY", sortOrder: 1 });
+    const transactions = [
+      // 1 月：只有交易匯率 31（USD 的紀錄從 2 月中才開始）
+      tx("expense", 1, "usd", "2026-01-10", { rate: "31", baseAmount: 0 }),
+    ];
+    const months = ["2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05"];
+    const points = netWorthTrend([usd, jpy], transactions, months, "TWD");
+    // USD 99.99（10,000 − 1 分）
+    expect(points.map((p) => p.netWorth)).toEqual([
+      0, // 12 月：沒有紀錄也沒有交易匯率 → USD 缺匯率
+      3_100, // 1 月：交易匯率 31（99.99 × 31 = 3,099.69 → 3,100）
+      3_000, // 2 月：2/15 的 30
+      3_200, // 3 月：3/31（當天月底，含）的 32
+      3_200, // 4 月：沿用 3/31 的 32
+      2_900, // 5 月：5/1 的 29
+    ]);
+    expect(points[0].missingCurrencies).toEqual(["JPY", "USD"]);
+    expect(points[1].missingCurrencies).toEqual(["JPY"]);
+  });
+
+  it("R08 之前沒有日期的舊估值匯率：每個月都套用，新的紀錄從它的日期起取代", () => {
+    const usd = account("usd", "bank", 10_000, {
+      currency: "USD",
+      exchangeRate: "30",
+      exchangeRates: [{ date: "2026-03-10", rate: "33" }],
+    });
+    const points = netWorthTrend([usd], [], ["2026-01", "2026-02", "2026-03"], "TWD");
+    expect(points.map((p) => p.netWorth)).toEqual([3_000, 3_000, 3_300]);
+  });
+
   it("月底在所有交易之後時，結果與帳戶頁 A03 總覽完全相同", () => {
     const accounts = [
       account("twd", "bank", 5_000),

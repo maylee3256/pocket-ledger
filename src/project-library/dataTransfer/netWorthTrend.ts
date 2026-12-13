@@ -6,9 +6,12 @@
  *   包含 X02 分期一次產生的未來期數、週期規則先產生的未來交易。
  * - 負債、封存帳戶、D04 餘額調整帳戶、X03 往來對象：照 netWorthSummary（負餘額算負債、封存照算、
  *   adjustment 不算、往來對象照算）。
- * - 外幣（T13）：用「該月底當時的目前匯率」換算 = valuationRates(帳戶估值匯率 → 月底以前最近一筆交易的匯率)。
- *   月底在所有交易之後時，結果就跟 A03 總覽一模一樣。帳戶上的估值匯率沒有日期，所以每個月都會用它；
- *   這是取捨：使用者手動設了估值匯率，就代表要用這個值看外幣資產。
+ * - 外幣（T13）：用「該月底當時的匯率」換算 = valuationRates(asOf = 月底)：
+ *   1. 帳戶估值匯率紀錄中日期 ≤ 月底的最近一筆，所以不同月份會套用不同匯率；
+ *   2. 月底以前沒有紀錄 → 月底（含）以前最近一筆交易的匯率；
+ *   3. 再沒有 → 缺匯率。
+ *   R08 之前沒有日期的單一估值匯率（Account.exchangeRate）視為最早的一筆，每個月都會用到，跟以前一樣。
+ *   月底在所有交易與匯率紀錄之後時，結果就跟 A03 總覽（最新一筆）一模一樣。
  *   沒有匯率的外幣不併入，回報在 missingCurrencies（只列月底餘額不為 0 的幣別）。
  * 金額都是主幣別整數最小單位。
  */
@@ -20,7 +23,7 @@ import { netWorthSummary, type NetWorthSummary } from "./netWorth";
 
 type TrendAccount = Pick<
   Account,
-  "id" | "type" | "currency" | "initialBalance" | "exchangeRate" | "sortOrder"
+  "id" | "type" | "currency" | "initialBalance" | "exchangeRates" | "exchangeRate" | "sortOrder"
 >;
 
 export interface NetWorthTrendPoint {
@@ -48,6 +51,7 @@ export function netWorthAsOf(
     accounts,
     latestRates(upTo, accounts, primaryCurrency),
     primaryCurrency,
+    asOf,
   );
   return netWorthSummary(accounts, balances, primaryCurrency, rates);
 }

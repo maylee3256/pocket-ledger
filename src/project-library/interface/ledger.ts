@@ -43,14 +43,28 @@ export interface Account {
    */
   group?: string;
   /**
-   * T13 估值匯率：1 單位本帳戶幣別 = 多少主幣別（appConfig.defaultCurrency），十進位字串，例如 "31.5"。
-   * 只有外幣帳戶有意義，給淨資產與群組小計換算「目前餘額」用（dataTransfer/currency.ts 的 valuationRates）；
-   * 沒設就用該幣別最近一筆交易的匯率。不影響任何交易的換算（交易自己存 baseAmount）。
-   * 不查詢、不建索引，所以沒有升 Dexie 版本。
+   * 估值匯率紀錄（T13、R08）：每筆是「某天記下的 1 單位本帳戶幣別 = 多少主幣別」，十進位字串，例如 "31.5"。
+   * 只有外幣帳戶有意義，給淨資產、群組小計與淨資產走勢換算餘額用（dataTransfer/currency.ts 的 valuationRates）：
+   * 某天用「日期 ≤ 該天的最近一筆」，A03 總覽用最新一筆；沒有就用該幣別最近一筆交易的匯率。
+   * 不影響任何交易的換算（交易自己存 baseAmount）。存檔時依日期由舊到新排序、同一天只有一筆。
+   * 不查詢、不建索引，所以沒有升 Dexie 版本；舊備份沒有這欄仍合法。
+   */
+  exchangeRates?: AccountRateRecord[];
+  /**
+   * R08 之前的單一估值匯率（沒有日期）。不做升級：讀取時當成一筆「未記日期」、比所有日期都早的紀錄
+   * （currency.ts 的 accountRateRecords），所以舊資料每個月都照舊套用它，舊備份也能直接匯入。
+   * 帳戶表單仍可修改或刪除它，也可替它補上日期（補了就搬進 exchangeRates）。新資料不再寫這欄。
    */
   exchangeRate?: string;
   archived: boolean;
   sortOrder: number;
+}
+
+/** 帳戶估值匯率的一筆紀錄（見 Account.exchangeRates） */
+export interface AccountRateRecord {
+  date: ISODate;
+  /** 1 單位帳戶幣別 = rate 主幣別，標準化後的十進位字串（currency.ts 的 normalizeRateInput） */
+  rate: string;
 }
 
 export type CategoryKind = "expense" | "income";

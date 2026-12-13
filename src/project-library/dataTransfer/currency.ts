@@ -4,7 +4,7 @@
  * 規則（記帳表單、首頁、搜尋、帳戶頁與之後 R01 起的報表共用）：
  * - 主幣別固定是 appConfig.defaultCurrency（docs/plan.md「勾選造成的調整」），呼叫端傳進來。
  * - 匯率一律是「1 單位外幣 = 多少主幣別」，以使用者看得懂的單位表示（例如 USD 31.5、JPY 0.2134），
- *   存成十進位字串（Transaction.rate、Account.exchangeRate），計算時用 BigInt 分數，不經過浮點數。
+ *   存成十進位字串（Transaction.rate、Account.exchangeRates），計算時用 BigInt 分數，不經過浮點數。
  * - 外幣收支在存檔時就把換算結果存成 Transaction.baseAmount（主幣別整數最小單位），
  *   之後加總只讀 baseAmount，不再用匯率重算：改了帳戶的估值匯率或之後記了不同匯率的交易，
  *   舊交易的換算都不變（完成條件「匯率存在交易上不回溯變動」）。
@@ -15,7 +15,14 @@
  * - 轉帳不計入收支，所以轉帳本身不存 baseAmount；跨幣別轉帳另存 toAmount（轉入帳戶幣別），
  *   兩邊餘額各自正確（見 balance.ts）。
  */
-import type { Account, CurrencyCode, ID, Transaction } from "../interface/ledger";
+import type {
+  Account,
+  AccountRateRecord,
+  CurrencyCode,
+  ID,
+  ISODate,
+  Transaction,
+} from "../interface/ledger";
 import { roundHalfUp } from "./amountInput";
 import { minorDigits } from "./money";
 import { compareTransactionsDesc } from "./transactionQuery";
@@ -199,25 +206,117 @@ export function latestRates(
   return rates;
 }
 
+/** 帳戶估值匯率紀錄；date 為空字串代表 R08 之前的單一匯率（Account.exchangeRate，沒有日期） */
+export interface DatedRate {
+  date: ISODate | "";
+  /** 標準匯率字串 */
+  rate: string;
+}
+
+type RateAccount = Pick<Account, "currency" | "exchangeRates" | "exchangeRate" | "sortOrder">;
+
 /**
- * 淨資產與群組小計用的「目前匯率」（不做自動匯率，全部來自使用者輸入）：
- * 1. 帳戶上手動設定的估值匯率（Account.exchangeRate）。同幣別多個帳戶設了不同值時，
- *    取排序最前（sortOrder 最小）的那個，同一個幣別只用一個匯率，總覽才前後一致。
- * 2. 沒設就用 latestRates 的「最近一次用過的匯率」。
- * 3. 都沒有 → 不在結果裡，畫面列為「缺匯率、未換算」。
- * 帳戶設定優先：那是使用者明確指定的估值；交易匯率可能是很久以前記的。
+ * 帳戶的估值匯率紀錄，依日期由舊到新；格式不合的略過（資料入口已擋，這裡只是保險）。
+ * 舊資料只有 exchangeRate 時當成一筆 date = "" 的紀錄：比所有日期都早，所以任何一天都會用到它，
+ * 跟 R08 之前「每個月都套用」的行為一樣，不必寫升級函式、舊備份也能直接匯入。
  */
-export function valuationRates(
-  accounts: readonly Pick<Account, "id" | "currency" | "exchangeRate" | "sortOrder">[],
-  latest: ReadonlyMap<CurrencyCode, CurrencyRate>,
+export function accountRateRecords(
+  account: Pick<Account, "exchangeRates" | "exchangeRate">,
+): DatedRate[] {
+  const records: DatedRate[] = [];
+  const legacy = account.exchangeRate ? normalizeRateInput(account.exchangeRate) : null;
+  if (legacy) records.push({ date: "", rate: legacy });
+  for (const r of account.exchangeRates ?? []) {
+    const rate = typeof r?.rate === "string" ? normalizeRateInput(r.rate) : null;
+    if (rate && typeof r.date === "string") records.push({ date: r.date, rate });
+  }
+  // 穩定排序：同一天（理論上不會有）保留原順序
+  return records.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/**
+ * 某天適用的帳戶估值匯率：日期 ≤ asOf 的最近一筆；asOf 省略（A03 總覽「今天」）用最新一筆。
+ * 都沒有回 undefined，呼叫端改用交易匯率。
+ */
+export function accountRateOn(
+  account: Pick<Account, "exchangeRates" | "exchangeRate">,
+  asOf?: ISODate,
+): DatedRate | undefined {
+  const records = accountRateRecords(account);
+  if (asOf === undefined) return records.at(-1);
+  let found: DatedRate | undefined;
+  for (const r of records) {
+    if (r.date > asOf) break;
+    found = r;
+  }
+  return found;
+}
+
+/**
+ * 帳戶表單存檔時記下估值匯率（表單只有一個匯率欄，不列歷史）：
+ * - 跟最新一筆相同 → 不變（只是打開表單再存，不會多一筆）。
+ * - 不同且最新一筆就是 today → 覆蓋那一筆（同一天改來改去只留最後的值）。
+ * - 不同且最新一筆是更早的日期（或是沒有日期的舊匯率）→ 新增一筆 today；舊紀錄保留，
+ *   淨資產走勢的過去月份才會繼續用當時的匯率。
+ * rate 必須已標準化。回傳新的 exchangeRates／exchangeRate（不改動輸入）。
+ */
+export function recordAccountRate(
+  account: Pick<Account, "exchangeRates" | "exchangeRate">,
+  rate: string,
+  today: ISODate,
+): Pick<Account, "exchangeRates" | "exchangeRate"> {
+  const latest = accountRateOn(account);
+  const records: AccountRateRecord[] = accountRateRecords(account)
+    .filter((r): r is AccountRateRecord => r.date !== "")
+    .map((r) => ({ ...r }));
+  const result: Pick<Account, "exchangeRates" | "exchangeRate"> = {};
+  if (account.exchangeRate) result.exchangeRate = account.exchangeRate;
+  if (latest?.rate !== rate) {
+    const last = records.at(-1);
+    if (last && last.date === today) last.rate = rate;
+    else records.push({ date: today, rate });
+  }
+  if (records.length > 0) result.exchangeRates = records;
+  return result;
+}
+
+/**
+ * 每個外幣在 asOf 那天的「帳戶估值匯率」：同幣別多個帳戶都有紀錄時取日期最近的那筆，
+ * 同一天再取排序最前（sortOrder 最小）的帳戶——同一個幣別只用一個匯率，總覽才前後一致。
+ */
+function manualRatesOn(
+  accounts: readonly RateAccount[],
   primaryCurrency: CurrencyCode,
-): Map<CurrencyCode, string> {
-  const rates = new Map<CurrencyCode, string>();
+  asOf?: ISODate,
+): Map<CurrencyCode, DatedRate> {
+  const rates = new Map<CurrencyCode, DatedRate>();
   const ordered = [...accounts].sort((a, b) => a.sortOrder - b.sortOrder);
   for (const account of ordered) {
-    if (account.currency === primaryCurrency || rates.has(account.currency)) continue;
-    const manual = account.exchangeRate ? normalizeRateInput(account.exchangeRate) : null;
-    if (manual) rates.set(account.currency, manual);
+    if (account.currency === primaryCurrency) continue;
+    const record = accountRateOn(account, asOf);
+    const current = rates.get(account.currency);
+    if (record && (!current || record.date > current.date)) rates.set(account.currency, record);
+  }
+  return rates;
+}
+
+/**
+ * 淨資產、群組小計與淨資產走勢用的匯率（不做自動匯率，全部來自使用者輸入）：
+ * 1. 帳戶上的估值匯率紀錄：日期 ≤ asOf 的最近一筆（asOf 省略 = A03 總覽，用最新一筆）。
+ *    同幣別多個帳戶見 manualRatesOn。
+ * 2. 沒有就用 latest（呼叫端給的「asOf 以前最近一次用過的匯率」，見 latestRates）。
+ * 3. 都沒有 → 不在結果裡，畫面列為「缺匯率、未換算」。
+ * 帳戶紀錄優先：那是使用者明確指定的估值；交易匯率可能是很久以前記的。
+ */
+export function valuationRates(
+  accounts: readonly RateAccount[],
+  latest: ReadonlyMap<CurrencyCode, CurrencyRate>,
+  primaryCurrency: CurrencyCode,
+  asOf?: ISODate,
+): Map<CurrencyCode, string> {
+  const rates = new Map<CurrencyCode, string>();
+  for (const [currency, { rate }] of manualRatesOn(accounts, primaryCurrency, asOf)) {
+    rates.set(currency, rate);
   }
   for (const [currency, { rate }] of latest) {
     if (currency !== primaryCurrency && !rates.has(currency)) rates.set(currency, rate);
@@ -227,17 +326,16 @@ export function valuationRates(
 
 /**
  * 記帳表單的預設匯率：同幣別最近一筆交易用過的值優先（使用者最近實際換匯的價格），
- * 沒有才用帳戶上設定的估值匯率；都沒有回空字串，表單要求使用者輸入。
+ * 沒有才用帳戶上最新一筆估值匯率；都沒有回空字串，表單要求使用者輸入。
  */
 export function defaultRateFor(
   currency: CurrencyCode,
   latest: ReadonlyMap<CurrencyCode, CurrencyRate>,
-  accounts: readonly Pick<Account, "currency" | "exchangeRate" | "sortOrder">[],
+  accounts: readonly RateAccount[],
 ): string {
   const fromTx = latest.get(currency)?.rate;
   if (fromTx) return fromTx;
-  const manual = [...accounts]
-    .sort((a, b) => a.sortOrder - b.sortOrder)
-    .find((a) => a.currency === currency && a.exchangeRate);
-  return (manual?.exchangeRate && normalizeRateInput(manual.exchangeRate)) || "";
+  const sameCurrency = accounts.filter((a) => a.currency === currency);
+  // primaryCurrency 傳空字串：這裡只看同幣別帳戶，不需要排除主幣別
+  return manualRatesOn(sameCurrency, "").get(currency)?.rate ?? "";
 }
