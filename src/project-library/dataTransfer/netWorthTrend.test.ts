@@ -102,7 +102,7 @@ describe("netWorthTrend", () => {
     expect(mar).toMatchObject({ assets: 49_001, liabilities: 12_000, netWorth: 37_001 });
   });
 
-  it("D04 餘額調整帳戶不計入，X03 往來對象照樣計入", () => {
+  it("D04 餘額調整帳戶、X03 往來對象都不計入", () => {
     const bank = account("bank", "bank", 1_000);
     const adj = account("adj", "adjustment", 0);
     const friend = account("friend", "debt", 0);
@@ -111,8 +111,8 @@ describe("netWorthTrend", () => {
       tx("transfer", 200, "bank", "2026-05-02", { toAccountId: "friend" }),
     ];
     const [may] = netWorthTrend([bank, adj, friend], transactions, ["2026-05"], "TWD");
-    // 銀行 1,100 + 應收 200；調整帳戶 −300 不算負債
-    expect(may).toMatchObject({ assets: 1_300, liabilities: 0, netWorth: 1_300 });
+    // 只算銀行 1,100；應收 200 不算資產，調整帳戶 −300 不算負債
+    expect(may).toMatchObject({ assets: 1_100, liabilities: 0, netWorth: 1_100 });
   });
 
   it("外幣用月底當時最近一筆交易的匯率換算；缺匯率的幣別另列", () => {
