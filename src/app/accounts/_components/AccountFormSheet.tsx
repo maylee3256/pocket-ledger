@@ -23,6 +23,7 @@ import {
   type AccountDraftErrors,
 } from "@/project-library/dataTransfer/accounts";
 import { appConfig } from "@/project-library/config/appConfig";
+import { accountRateOn } from "@/project-library/dataTransfer/currency";
 import { minorDigits } from "@/project-library/dataTransfer/money";
 import type { Account } from "@/project-library/interface/ledger";
 
@@ -123,6 +124,7 @@ function AccountForm({
   const currentGroup = normalizeGroupName(draft.group);
   const allowsDecimal = minorDigits(draft.currency) > 0;
   const isForeign = draft.currency !== appConfig.defaultCurrency;
+  const latestRate = account ? accountRateOn(account) : undefined;
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4 px-4">
@@ -251,7 +253,8 @@ function AccountForm({
       </p>
 
       {isForeign && (
-        // T13：外幣帳戶的估值匯率，只影響淨資產與群組小計；每筆交易的換算存在交易上，不受影響
+        // T13：外幣帳戶的估值匯率，只影響淨資產、群組小計與走勢；每筆交易的換算存在交易上，不受影響。
+        // R08：只有一個輸入欄，存檔時跟最新一筆不同就記成今天的一筆（同一天覆蓋），過去的紀錄不列出
         <Field label="估值匯率（選填）" error={errors.exchangeRate}>
           {(id, describedBy) => (
             <div className="space-y-1">
@@ -271,8 +274,13 @@ function AccountForm({
                 <span className="shrink-0 text-muted-foreground">{appConfig.defaultCurrency}</span>
               </div>
               <p className="text-xs text-muted-foreground">
-                用來把餘額換算進淨資產；沒填就用最近一筆 {draft.currency}{" "}
-                交易的匯率。不會改變已記交易的換算。
+                用來把餘額換算進淨資產；改了會記成今天的匯率，之前月份的走勢仍用當時的匯率。
+                {latestRate
+                  ? latestRate.date
+                    ? `目前是 ${latestRate.date} 記的。`
+                    : "目前的匯率沒有記錄日期，套用到所有月份。"
+                  : ` 沒填就用最近一筆 ${draft.currency} 交易的匯率。`}
+                不會改變已記交易的換算。
               </p>
             </div>
           )}

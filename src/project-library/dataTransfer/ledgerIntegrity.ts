@@ -60,10 +60,37 @@ export function assertValidTransaction(
   assertValidRate(tx.rate, `交易 ${tx.id} 的匯率`);
 }
 
-/** 初始餘額可為負（例如信用卡帶著欠款開始記） */
+/** YYYY-MM-DD 且是存在的日期；這裡不用 dayjs，避免資料入口跟 transactions.ts 互相 import */
+function isRealISODate(value: unknown): boolean {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
+/**
+ * 初始餘額可為負（例如信用卡帶著欠款開始記）。
+ * R08 估值匯率紀錄：每筆日期合法、匯率合法、同一天只有一筆（換算規則靠「某天的最近一筆」才唯一）。
+ */
 export function assertValidAccount(account: Account): void {
   assertSafeInteger(account.initialBalance, `帳戶 ${account.id} 的初始餘額`);
   assertValidRate(account.exchangeRate, `帳戶 ${account.id} 的估值匯率`);
+  if (account.exchangeRates === undefined) return;
+  if (!Array.isArray(account.exchangeRates)) {
+    throw new LedgerIntegrityError(`帳戶 ${account.id} 的估值匯率紀錄必須是陣列`);
+  }
+  const dates = new Set<string>();
+  for (const record of account.exchangeRates) {
+    const label = `帳戶 ${account.id} 的估值匯率紀錄`;
+    if (typeof record !== "object" || record === null || !isRealISODate(record.date)) {
+      throw new LedgerIntegrityError(`${label}日期必須是 YYYY-MM-DD，收到 ${String(record?.date)}`);
+    }
+    if (dates.has(record.date)) {
+      throw new LedgerIntegrityError(`${label}同一天只能有一筆，重複 ${record.date}`);
+    }
+    dates.add(record.date);
+    assertValidRate(record.rate ?? "", `${label}（${record.date}）`);
+  }
 }
 
 function assertValidBudget(budget: Budget): void {

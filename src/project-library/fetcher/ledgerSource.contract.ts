@@ -967,6 +967,23 @@ export function runLedgerSourceContract(
         expect((await source.listAccounts()).find((a) => a.id === "usd")).toEqual(usd);
         const list = await source.listTransactions();
         expect(list.find((t) => t.id === "fx")).toEqual(spend);
+        // R08：有日期的估值匯率紀錄一樣保留；日期不合或同一天重複的拒絕
+        const dated = account({
+          id: "usd-dated",
+          currency: "USD",
+          exchangeRates: [
+            { date: "2026-01-31", rate: "31" },
+            { date: "2026-02-28", rate: "32.5" },
+          ],
+        });
+        await source.saveAccount(dated);
+        const datedBackup = await source.exportAll();
+        await source.importAll(backupV1);
+        await source.importAll(datedBackup);
+        expect((await source.listAccounts()).find((a) => a.id === "usd-dated")).toEqual(dated);
+        await expect(
+          source.saveAccount({ ...dated, exchangeRates: [{ date: "2026-13-01", rate: "31" }] }),
+        ).rejects.toThrow(LedgerIntegrityError);
         expect(list.find((t) => t.id === "fx-transfer")).toEqual(transfer);
         await expect(source.saveTransaction(tx({ id: "bad", baseAmount: 1.5 }))).rejects.toThrow(
           LedgerIntegrityError,

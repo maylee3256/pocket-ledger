@@ -19,7 +19,7 @@ import {
   suggestMozeRates,
   type MozeImportExisting,
 } from "./mozeImport";
-import { sumIncomeExpense } from "./transactions";
+import { sumIncomeExpense, todayISO } from "./transactions";
 
 /** 從實際匯出檔的結構裁出、去識別化的小樣本（各記錄類型、同分鐘多組轉帳、換匯、手續費、外幣小數） */
 const SAMPLE = readFileSync(resolve(__dirname, "fixtures/mozeExport.sample.csv"), "utf8");
@@ -317,7 +317,11 @@ describe("planMozeImport：對應規則", () => {
     );
     const train = records.transactions.find((t) => t.amount === 3000)!;
     expect(train).toMatchObject({ rate: "0.2", baseAmount: 600 });
-    expect(byName(summary.newAccounts, "日幣帳戶").exchangeRate).toBe("0.2");
+    // R08：估值匯率記成一筆以匯入日（options.now 的當地日期）為日期的紀錄
+    expect(byName(summary.newAccounts, "日幣帳戶")).toMatchObject({
+      exchangeRates: [{ date: todayISO(new Date(1000)), rate: "0.2" }],
+    });
+    expect(byName(summary.newAccounts, "日幣帳戶")).not.toHaveProperty("exchangeRate");
     expect(summary.warnings.join()).toContain("HKD");
     expect(summary.warnings.join()).not.toContain("JPY");
   });

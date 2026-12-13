@@ -2,8 +2,9 @@
  * 帳戶管理的純函式：類型名稱、可選帳戶、群組（A02）、排序重新編號、表單草稿轉換。
  * 畫面只負責呼叫與存檔，規則集中在這裡才能測試，記帳表單（T01）也能直接共用。
  */
-import type { Account, AccountType, CurrencyCode, ID } from "../interface/ledger";
-import { normalizeRateInput, RATE_INPUT_HINT } from "./currency";
+import type { Account, AccountType, CurrencyCode, ID, ISODate } from "../interface/ledger";
+import dayjs from "dayjs";
+import { accountRateOn, normalizeRateInput, recordAccountRate, RATE_INPUT_HINT } from "./currency";
 import { minorDigits, parseAmount } from "./money";
 import { compareBySortOrder } from "./transactionQuery";
 
@@ -288,7 +289,10 @@ export interface AccountDraft {
   dueDay: string;
   /** A02 群組名稱；空字串為未分組 */
   group: string;
-  /** T13 估值匯率（1 單位帳戶幣別 = ? 主幣別）；空字串為未設定。主幣別帳戶忽略 */
+  /**
+   * T13 估值匯率（1 單位帳戶幣別 = ? 主幣別），預設帶最新一筆紀錄；空字串為不新增紀錄。主幣別帳戶忽略。
+   * 存檔時跟最新一筆不同才記一筆當天的紀錄（currency.ts 的 recordAccountRate）。
+   */
   exchangeRate?: string;
 }
 
@@ -308,6 +312,7 @@ export function draftFromAccount(account?: Account): AccountDraft {
       group: "",
     };
   }
+  const latestRate = accountRateOn(account)?.rate;
   return {
     name: account.name,
     type: account.type,
@@ -316,7 +321,7 @@ export function draftFromAccount(account?: Account): AccountDraft {
     statementDay: account.statementDay?.toString() ?? "",
     dueDay: account.dueDay?.toString() ?? "",
     group: account.group ?? "",
-    ...(account.exchangeRate ? { exchangeRate: account.exchangeRate } : {}),
+    ...(latestRate ? { exchangeRate: latestRate } : {}),
   };
 }
 
@@ -324,12 +329,15 @@ export function draftFromAccount(account?: Account): AccountDraft {
  * 草稿 → 帳戶。新增時 base 給 id 與 sortOrder；修改時給原帳戶，保留封存狀態與排序。
  * 原帳戶的其他欄位（之後功能加的可選欄位）原樣保留，修改時才不會被洗掉。
  * 只有信用卡保留結帳日／繳款日，改成其他類型時清掉，避免留下用不到的欄位。
- * T13 估值匯率只有外幣帳戶（幣別 ≠ primaryCurrency）保留；空白就是未設定。
+ * T13 估值匯率只有外幣帳戶（幣別 ≠ primaryCurrency）保留，改成主幣別時清掉。
+ * R08：匯率是有日期的紀錄。填的值跟最新一筆不同就記一筆 today（同一天覆蓋），見 recordAccountRate；
+ * 空白不新增也不刪除既有紀錄（表單不提供刪除，過去月份的走勢才不會變）。
  */
 export function accountFromDraft(
   draft: AccountDraft,
   base: Pick<Account, "id" | "sortOrder"> & Partial<Account>,
   primaryCurrency: CurrencyCode = "TWD",
+  today: ISODate = dayjs().format("YYYY-MM-DD"),
 ): { account: Account; errors?: undefined } | { account?: undefined; errors: AccountDraftErrors } {
   const errors: AccountDraftErrors = {};
   const name = draft.name.trim();
@@ -373,8 +381,13 @@ export function accountFromDraft(
   delete account.dueDay;
   delete account.group;
   delete account.exchangeRate;
+  delete account.exchangeRates;
   if (group) account.group = group;
-  if (exchangeRate) account.exchangeRate = exchangeRate;
+  if (isForeign) {
+    const rates = exchangeRate ? recordAccountRate(base, exchangeRate, today) : base;
+    if (rates.exchangeRate) account.exchangeRate = rates.exchangeRate;
+    if (rates.exchangeRates?.length) account.exchangeRates = rates.exchangeRates;
+  }
   if (statementDay !== undefined && statementDay !== null) account.statementDay = statementDay;
   if (dueDay !== undefined && dueDay !== null) account.dueDay = dueDay;
   return { account };

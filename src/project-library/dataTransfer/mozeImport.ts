@@ -60,7 +60,7 @@ import { parseCsv } from "./csv";
 import { newCounterparty, normalizeCounterpartyName } from "./debts";
 import { isValidTimeOfDay } from "./ledgerIntegrity";
 import { formatAmount, minorDigits } from "./money";
-import { defaultFeeCategoryId, isValidISODate, TRANSFER_FEE_NOTE } from "./transactions";
+import { defaultFeeCategoryId, isValidISODate, todayISO, TRANSFER_FEE_NOTE } from "./transactions";
 
 export const MOZE_COLUMNS = [
   "帳戶",
@@ -450,6 +450,7 @@ export function planMozeImport(
   options: MozeImportOptions,
 ): MozeImportPlan {
   const { primaryCurrency, newId, now } = options;
+  const importDate = todayISO(new Date(now));
   const rates = new Map<CurrencyCode, string>();
   for (const [c, r] of options.rates ?? []) {
     const normalized = normalizeRateInput(r);
@@ -584,7 +585,8 @@ export function planMozeImport(
         sortOrder: accountSortOrder++,
       };
       const rate = rates.get(currency);
-      if (rate) account.exchangeRate = rate;
+      // R08：估值匯率是有日期的紀錄，記成匯入當天的一筆
+      if (rate) account.exchangeRates = [{ date: importDate, rate }];
       allAccounts.push(account);
       newAccounts.push(account);
     }

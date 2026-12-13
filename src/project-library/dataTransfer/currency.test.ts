@@ -6,10 +6,13 @@ import { buildAccountLedger } from "./accountLedger";
 import {
   baseAmountOf,
   convertAmount,
+  accountRateOn,
+  accountRateRecords,
   defaultRateFor,
   impliedRate,
   latestRates,
   normalizeRateInput,
+  recordAccountRate,
   sumIncomeExpenseInBase,
   valuationRates,
 } from "./currency";
@@ -227,6 +230,75 @@ describe("latestRates / valuationRates / defaultRateFor", () => {
   });
 });
 
+describe("R08 有日期的估值匯率紀錄", () => {
+  const dated = account("usd", "USD", {
+    exchangeRates: [
+      { date: "2026-03-01", rate: "32" },
+      { date: "2026-01-01", rate: "30.50" },
+    ],
+  });
+
+  it("依日期排序；舊的單一匯率當成最早、沒有日期的一筆", () => {
+    expect(accountRateRecords(dated)).toEqual([
+      { date: "2026-01-01", rate: "30.5" },
+      { date: "2026-03-01", rate: "32" },
+    ]);
+    const legacy = account("usd", "USD", {
+      exchangeRate: "29",
+      exchangeRates: dated.exchangeRates,
+    });
+    expect(accountRateRecords(legacy)[0]).toEqual({ date: "", rate: "29" });
+  });
+
+  it("某天用日期 ≤ 該天的最近一筆（含當天）；省略日期用最新一筆；之前沒有紀錄回 undefined", () => {
+    expect(accountRateOn(dated, "2025-12-31")).toBeUndefined();
+    expect(accountRateOn(dated, "2026-02-28")?.rate).toBe("30.5");
+    expect(accountRateOn(dated, "2026-03-01")?.rate).toBe("32");
+    expect(accountRateOn(dated)?.rate).toBe("32");
+    expect(accountRateOn(account("usd", "USD", { exchangeRate: "29" }), "2000-01-01")?.rate).toBe(
+      "29",
+    );
+  });
+
+  it("valuationRates 帶 asOf：該天以前沒有紀錄時用交易匯率；同幣別多帳戶取日期最近的", () => {
+    const latest = new Map([["USD", { rate: "31" }]]);
+    expect(valuationRates([dated], latest, "TWD", "2025-12-31").get("USD")).toBe("31");
+    expect(valuationRates([dated], latest, "TWD", "2026-02-01").get("USD")).toBe("30.5");
+    expect(valuationRates([dated], latest, "TWD").get("USD")).toBe("32");
+    const other = account("usd2", "USD", {
+      sortOrder: 5,
+      exchangeRates: [{ date: "2026-02-01", rate: "31.2" }],
+    });
+    expect(valuationRates([dated, other], new Map(), "TWD", "2026-02-15").get("USD")).toBe("31.2");
+    expect(valuationRates([dated, other], new Map(), "TWD", "2026-03-15").get("USD")).toBe("32");
+  });
+
+  it("recordAccountRate：跟最新一筆相同不變；不同就記今天一筆；同一天再改覆蓋當天那筆", () => {
+    expect(recordAccountRate(dated, "32", "2026-04-01")).toEqual({
+      exchangeRates: accountRateRecords(dated),
+    });
+    const added = recordAccountRate(dated, "33", "2026-04-01");
+    expect(added.exchangeRates?.map((r) => [r.date, r.rate])).toEqual([
+      ["2026-01-01", "30.5"],
+      ["2026-03-01", "32"],
+      ["2026-04-01", "33"],
+    ]);
+    const overwritten = recordAccountRate(added, "33.5", "2026-04-01");
+    expect(overwritten.exchangeRates?.at(-1)).toEqual({ date: "2026-04-01", rate: "33.5" });
+    expect(overwritten.exchangeRates).toHaveLength(3);
+    // 不改動輸入
+    expect(added.exchangeRates?.at(-1)?.rate).toBe("33");
+    // 舊的單一匯率保留成最早的一筆，新值記在今天
+    expect(recordAccountRate({ exchangeRate: "29" }, "30", "2026-04-01")).toEqual({
+      exchangeRate: "29",
+      exchangeRates: [{ date: "2026-04-01", rate: "30" }],
+    });
+    expect(recordAccountRate({ exchangeRate: "29" }, "29", "2026-04-01")).toEqual({
+      exchangeRate: "29",
+    });
+  });
+});
+
 describe("淨資產與群組小計換算", () => {
   const balances = new Map([
     ["twd", 50000],
@@ -409,25 +481,87 @@ describe("資料檢查", () => {
     expect(() => assertValidTransaction({ ...ok, rate: "abc" })).toThrow();
     expect(() => assertValidAccount(account("u", "USD", { exchangeRate: "-1" }))).toThrow();
     expect(() => assertValidAccount(account("u", "USD", { exchangeRate: "31.5" }))).not.toThrow();
+    const rec = (date: string, rate: string) =>
+      account("u", "USD", { exchangeRates: [{ date, rate }] });
+    expect(() => assertValidAccount(rec("2026-02-28", "31.5"))).not.toThrow();
+    expect(() => assertValidAccount(rec("2026-02-30", "31.5"))).toThrow();
+    expect(() => assertValidAccount(rec("2026/02/01", "31.5"))).toThrow();
+    expect(() => assertValidAccount(rec("2026-02-01", "0"))).toThrow();
+    const dup = account("u", "USD", {
+      exchangeRates: [
+        { date: "2026-02-01", rate: "31" },
+        { date: "2026-02-01", rate: "32" },
+      ],
+    });
+    expect(() => assertValidAccount(dup)).toThrow(/同一天/);
   });
 });
 
 describe("帳戶表單的估值匯率", () => {
-  it("外幣帳戶保留標準化後的匯率；主幣別帳戶、空白都不存；格式錯誤擋下", () => {
-    const base = { id: "a", sortOrder: 0 };
-    const draft = { ...draftFromAccount(), name: "美金", currency: "USD", exchangeRate: "31.50" };
-    expect(accountFromDraft(draft, base, "TWD").account?.exchangeRate).toBe("31.5");
-    expect(draftFromAccount(accountFromDraft(draft, base, "TWD").account).exchangeRate).toBe(
-      "31.5",
-    );
-    expect(accountFromDraft({ ...draft, currency: "TWD" }, base, "TWD").account).not.toHaveProperty(
-      "exchangeRate",
-    );
+  const base = { id: "a", sortOrder: 0 };
+  const draft = { ...draftFromAccount(), name: "美金", currency: "USD", exchangeRate: "31.50" };
+
+  it("外幣帳戶記成今天一筆標準化後的紀錄；主幣別帳戶、空白都不存；格式錯誤擋下", () => {
+    const saved = accountFromDraft(draft, base, "TWD", "2026-12-13").account;
+    expect(saved?.exchangeRates).toEqual([{ date: "2026-12-13", rate: "31.5" }]);
+    expect(saved).not.toHaveProperty("exchangeRate");
+    expect(draftFromAccount(saved).exchangeRate).toBe("31.5");
+    const twd = accountFromDraft({ ...draft, currency: "TWD" }, saved!, "TWD").account;
+    expect(twd).not.toHaveProperty("exchangeRates");
+    expect(twd).not.toHaveProperty("exchangeRate");
     expect(
       accountFromDraft({ ...draft, exchangeRate: " " }, base, "TWD").account,
-    ).not.toHaveProperty("exchangeRate");
+    ).not.toHaveProperty("exchangeRates");
     expect(
       accountFromDraft({ ...draft, exchangeRate: "abc" }, base, "TWD").errors?.exchangeRate,
     ).toMatch(/大於 0/);
+  });
+
+  it("修改帳戶：同一天改匯率覆蓋當天那筆；隔天改新增一筆；沒改或清空不動既有紀錄", () => {
+    const day1 = accountFromDraft(draft, base, "TWD", "2026-12-13").account!;
+    const again = accountFromDraft({ ...draft, exchangeRate: "32" }, day1, "TWD", "2026-12-13");
+    expect(again.account?.exchangeRates).toEqual([{ date: "2026-12-13", rate: "32" }]);
+    const day2 = accountFromDraft(
+      { ...draft, exchangeRate: "33" },
+      again.account!,
+      "TWD",
+      "2026-12-14",
+    );
+    expect(day2.account?.exchangeRates).toEqual([
+      { date: "2026-12-13", rate: "32" },
+      { date: "2026-12-14", rate: "33" },
+    ]);
+    const unchanged = accountFromDraft(
+      draftFromAccount(day2.account),
+      day2.account!,
+      "TWD",
+      "2026-12-20",
+    );
+    expect(unchanged.account?.exchangeRates).toEqual(day2.account?.exchangeRates);
+    const cleared = accountFromDraft(
+      { ...draft, exchangeRate: "" },
+      day2.account!,
+      "TWD",
+      "2026-12-20",
+    );
+    expect(cleared.account?.exchangeRates).toEqual(day2.account?.exchangeRates);
+  });
+
+  it("舊資料只有沒日期的 exchangeRate：表單帶出它；改了值才另記今天一筆，舊值保留給過去月份", () => {
+    const legacy = account("a", "USD", { name: "美金", exchangeRate: "30" });
+    expect(draftFromAccount(legacy).exchangeRate).toBe("30");
+    const same = accountFromDraft(draftFromAccount(legacy), legacy, "TWD", "2026-12-13").account;
+    expect(same).toMatchObject({ exchangeRate: "30" });
+    expect(same).not.toHaveProperty("exchangeRates");
+    const changed = accountFromDraft(
+      { ...draftFromAccount(legacy), exchangeRate: "31" },
+      legacy,
+      "TWD",
+      "2026-12-13",
+    ).account;
+    expect(changed).toMatchObject({
+      exchangeRate: "30",
+      exchangeRates: [{ date: "2026-12-13", rate: "31" }],
+    });
   });
 });

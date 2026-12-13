@@ -38,6 +38,9 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   備份格式也不升：舊備份沒有這些欄位仍合法——主幣別交易本來就不需要；T13 之前的外幣收支沒有
  *   baseAmount，報表排除並標示「缺匯率」，不猜匯率補值（補了反而是假資料）；T13 之前不允許跨幣別轉帳，
  *   所以不會有缺 toAmount 的跨幣別轉帳。
+ * - Account.exchangeRates（R08，有日期的估值匯率紀錄）：不查詢、不建索引，不升 Dexie 也不升備份格式。
+ *   舊資料與舊備份只有沒日期的 exchangeRate：不寫升級函式，讀取時當成最早的一筆（currency.ts 的
+ *   accountRateRecords），換算結果跟以前一樣；若硬補日期反而會改變過去月份的走勢。
  * - Transaction.projectId、projects 表（X04）：v1 就已建好 projectId 索引與 projects 表，備份也一直包含 projects，
  *   所以加上專案的讀寫方法不必升 Dexie 版本或備份格式；舊交易沒有 projectId 就是「不屬於專案」。
  * - RecurringRule.anchorDate／endDate（X01）：recurring 表與 nextDate 索引 v1 就有，新欄位不查詢、不建索引。
