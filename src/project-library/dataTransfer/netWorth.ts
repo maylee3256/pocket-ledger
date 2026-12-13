@@ -11,6 +11,8 @@
  *   - D04 餘額調整帳戶（type "adjustment"）不計入：它只是匯入時對沖「餘額調整」用的，餘額沒有實際意義。
  *   - X03 往來對象（type "debt"）不計入：應收應付只在 /debts 看未結金額，不算進資產、負債與淨資產。
  *     借出時錢從一般帳戶轉走，淨資產會跟著減少，等對方還款轉回來才回升。
+ * - 使用者設為「不納入淨資產」的帳戶（Account.excludeFromNetWorth）不計入總覽與走勢；
+ *   群組小計仍計入，小計才會等於該組列出的餘額。
  * - 封存帳戶仍計入：封存只是不在記帳選單出現，裡面的錢或欠款還在；餘額為 0 時本來就沒有影響。
  * - 多幣別（T13）：外幣帳戶的餘額仍以自身幣別累計，總覽時才用「目前匯率」換算成主幣別併入。
  *   目前匯率由呼叫端給（currency.ts 的 valuationRates：帳戶估值匯率 → 最近一筆交易的匯率）；
@@ -24,7 +26,7 @@ import { convertAmount } from "./currency";
 
 /** 淨資產、小計要算的帳戶；type 可省略（只帶餘額欄位的呼叫端），省略視為一般帳戶 */
 type ValuedAccount = Pick<Account, "id" | "currency" | "initialBalance"> &
-  Partial<Pick<Account, "type">>;
+  Partial<Pick<Account, "type" | "excludeFromNetWorth">>;
 
 const counted = (account: ValuedAccount) =>
   account.type === undefined || isRegularAccount({ type: account.type });
@@ -75,6 +77,7 @@ export function netWorthSummary(
   byCurrency.set(primaryCurrency, emptyTotals(primaryCurrency));
 
   for (const account of accounts.filter(counted)) {
+    if (account.excludeFromNetWorth) continue;
     const balance = balances.get(account.id) ?? account.initialBalance;
     let totals = byCurrency.get(account.currency);
     if (!totals) {
@@ -137,11 +140,11 @@ export interface AccountsSubtotal {
 
 /**
  * 帳戶群組小計（A02）：把一組帳戶的餘額依幣別加總，有匯率的外幣再換算併入主幣別。
- * 跟 netWorthSummary 同一套前提：
+ * 跟 netWorthSummary 同一套前提（但不理會 excludeFromNetWorth）：
  * - 餘額照正負相加，信用卡欠款（負餘額）會讓小計變少，等於「資產 − 負債」，跟淨資產同義。
  * - 外幣同幣別先加總再換算一次；缺匯率的外幣只列自身幣別、不併入。
  * - 找不到餘額的帳戶用 initialBalance（與帳戶頁列表一致）。
- * 群組只是顯示方式，上方 A03 總覽仍用 netWorthSummary 算全部帳戶，不受分組影響。
+ * 群組只是顯示方式，上方 A03 總覽仍用 netWorthSummary 計算，不受分組影響。
  */
 export function accountsSubtotal(
   accounts: readonly ValuedAccount[],

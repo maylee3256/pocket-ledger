@@ -322,6 +322,21 @@ function AccountForm({
         </div>
       )}
 
+      <label className="flex items-start gap-3 rounded-lg border p-3">
+        <input
+          type="checkbox"
+          checked={!draft.excludeFromNetWorth}
+          onChange={(e) => update("excludeFromNetWorth", !e.target.checked)}
+          className="mt-0.5 size-5 shrink-0 accent-primary"
+        />
+        <span className="space-y-0.5">
+          <span className="block text-sm font-medium">納入淨資產計算</span>
+          <span className="block text-xs text-muted-foreground">
+            取消後，餘額不計入總資產、總負債與淨資產走勢（含過去月份）。
+          </span>
+        </span>
+      </label>
+
       {saveError && (
         <p role="alert" className="text-sm text-destructive">
           {saveError}

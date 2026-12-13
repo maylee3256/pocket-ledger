@@ -7,7 +7,6 @@ import type {
   RecurringRule,
   Tag,
   Transaction,
-  TransactionTemplate,
 } from "../interface/ledger";
 
 /**
@@ -131,28 +130,6 @@ export function assertValidTag(tag: Tag): void {
   }
 }
 
-/** T09：範本的金額（可省略）一樣是正整數最小單位 */
-export function assertValidTemplate(template: TransactionTemplate): void {
-  const label = `範本 ${template.id}`;
-  if (typeof template.name !== "string" || template.name.trim() === "") {
-    throw new LedgerIntegrityError(`${label} 的名稱不可空白`);
-  }
-  const { prefill } = template;
-  if (typeof prefill !== "object" || prefill === null) {
-    throw new LedgerIntegrityError(`${label} 缺少內容`);
-  }
-  for (const [value, name] of [
-    [prefill.amount, "金額"],
-    [prefill.toAmount, "轉入金額"],
-    [prefill.fee?.amount, "手續費"],
-  ] as const) {
-    if (value === undefined) continue;
-    assertSafeInteger(value, `${label} 的${name}`);
-    if (value <= 0) throw new LedgerIntegrityError(`${label} 的${name}必須大於 0`);
-  }
-  assertValidTagIds(prefill.tagIds, label);
-}
-
 /** 還原前整份檢查，任何一筆有問題就整份拒絕，避免還原到一半 */
 export function assertValidBackup(backup: LedgerBackup): void {
   backup.accounts.forEach(assertValidAccount);
@@ -160,5 +137,4 @@ export function assertValidBackup(backup: LedgerBackup): void {
   backup.budgets.forEach(assertValidBudget);
   backup.recurring.forEach(assertValidRecurring);
   backup.tags.forEach(assertValidTag);
-  backup.templates.forEach(assertValidTemplate);
 }

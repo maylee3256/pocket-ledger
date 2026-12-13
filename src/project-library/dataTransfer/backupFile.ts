@@ -21,7 +21,6 @@ export const BACKUP_TABLE_LABELS: Record<LedgerTableName, string> = {
   budgets: "預算",
   recurring: "週期交易",
   tags: "標籤",
-  templates: "記帳範本",
 };
 
 /** 用當地時間，檔案 App 裡依名稱排序就是時間順序 */

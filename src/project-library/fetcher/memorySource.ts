@@ -2,16 +2,9 @@ import {
   assertValidAccount,
   assertValidBackup,
   assertValidTag,
-  assertValidTemplate,
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
-import { sortTemplates } from "../dataTransfer/transactionPrefill";
-import {
-  removeTagFromRecurring,
-  removeTagFromTemplate,
-  removeTagId,
-  sortTags,
-} from "../dataTransfer/tags";
+import { removeTagFromRecurring, removeTagId, sortTags } from "../dataTransfer/tags";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { refundSourcesToSync, syncRefunds } from "../dataTransfer/refunds";
@@ -46,7 +39,6 @@ import type {
   RecurringRule,
   Tag,
   Transaction,
-  TransactionTemplate,
 } from "../interface/ledger";
 import type { LedgerSource, TransactionQuery } from "./LedgerSource";
 import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
@@ -64,7 +56,6 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
   let budgets = new Map<ID, Budget>();
   let recurring = new Map<ID, RecurringRule>();
   let tags = new Map<ID, Tag>();
-  let templates = new Map<ID, TransactionTemplate>();
 
   const toMap = <T extends { id: ID }>(items: T[]) =>
     new Map(items.map((item) => [item.id, structuredClone(item)]));
@@ -81,7 +72,6 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
     budgets = toMap(backup.budgets);
     recurring = toMap(backup.recurring);
     tags = toMap(backup.tags);
-    templates = toMap(backup.templates);
   }
 
   const source: LedgerSource = {
@@ -170,25 +160,10 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       const rules = values(recurring)
         .map((r) => removeTagFromRecurring(r, id))
         .filter((r) => r !== null);
-      const nextTemplates = values(templates)
-        .map((t) => removeTagFromTemplate(t, id))
-        .filter((t) => t !== null);
       txs.forEach((t) => transactions.set(t.id, t));
       rules.forEach((r) => recurring.set(r.id, r));
-      nextTemplates.forEach((t) => templates.set(t.id, t));
       tags.delete(id);
       return txs.length;
-    },
-
-    async listTemplates() {
-      return sortTemplates(values(templates));
-    },
-    async saveTemplate(template) {
-      assertValidTemplate(template);
-      templates.set(template.id, structuredClone(template));
-    },
-    async deleteTemplate(id) {
-      templates.delete(id);
     },
 
     async listTransactions(query?: TransactionQuery) {
@@ -280,7 +255,6 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
         budgets: values(budgets),
         recurring: values(recurring),
         tags: sortTags(values(tags)),
-        templates: sortTemplates(values(templates)),
       };
     },
     async importAll(backup) {

@@ -1,4 +1,5 @@
 import { Money } from "@/components/Money/Money";
+import type { ReactNode } from "react";
 import type {
   ForeignNetWorthTotals,
   NetWorthSummary,
@@ -6,10 +7,16 @@ import type {
 
 /**
  * 帳戶頁上方的淨資產總覽。規則見 dataTransfer/netWorth.ts：
- * 主幣別一張卡，有匯率的外幣（T13）已換算併入；卡片下方各外幣列一行，顯示自身幣別金額、
- * 用的匯率與約當主幣別；缺匯率的外幣標示「未計入」，並提示到帳戶設定估值匯率。
+ * 置中顯示淨資產、總資產、總負債，有匯率的外幣（T13）已換算併入；children 放走勢圖。
+ * 各外幣的自身幣別金額與匯率收在「外幣明細」；缺匯率的外幣一律在外面提示「未計入」。
  */
-export function NetWorthOverview({ summary }: { summary: NetWorthSummary }) {
+export function NetWorthOverview({
+  summary,
+  children,
+}: {
+  summary: NetWorthSummary;
+  children?: ReactNode;
+}) {
   const { primary, foreign } = summary;
   const missing = foreign.filter((f) => !f.converted);
   return (
@@ -17,39 +24,41 @@ export function NetWorthOverview({ summary }: { summary: NetWorthSummary }) {
       aria-label="淨資產總覽"
       className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4"
     >
-      <div>
+      <div className="text-center">
         <p className="text-xs text-muted-foreground">淨資產（{primary.currency}）</p>
         <Money
           amount={primary.netWorth}
           currency={primary.currency}
           tone="signed"
-          className="block text-2xl font-semibold"
+          className="block text-3xl font-semibold"
         />
+        <p className="mt-1 flex flex-wrap justify-center gap-x-4 text-sm">
+          <span>
+            <span className="text-muted-foreground">總資產 </span>
+            <Money amount={primary.assets} currency={primary.currency} tone="income" />
+          </span>
+          <span>
+            <span className="text-muted-foreground">總負債 </span>
+            <Money amount={primary.liabilities} currency={primary.currency} tone="expense" />
+          </span>
+        </p>
       </div>
-      <dl className="grid grid-cols-2 gap-3 text-sm">
-        <div>
-          <dt className="text-xs text-muted-foreground">資產</dt>
-          <dd>
-            <Money amount={primary.assets} currency={primary.currency} className="font-medium" />
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">負債</dt>
-          <dd>
-            <Money
-              amount={primary.liabilities}
-              currency={primary.currency}
-              className="font-medium"
-            />
-          </dd>
-        </div>
-      </dl>
+      {children}
+      {missing.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {missing.map((f) => f.currency).join("、")}{" "}
+          缺匯率，未計入上方數字。可在該帳戶設定估值匯率，或記一筆該幣別的交易。
+        </p>
+      )}
       {foreign.length > 0 && (
-        <div className="space-y-1 border-t border-primary/20 pt-3">
+        <details className="border-t border-primary/20 pt-2">
+          <summary className="cursor-pointer touch-manipulation py-1 text-xs text-primary">
+            外幣明細
+          </summary>
           <p className="text-xs text-muted-foreground">
             外幣依目前匯率換算併入上方數字（帳戶設定的估值匯率，沒設就用最近一筆交易的匯率）
           </p>
-          <ul aria-label="外幣小計" className="space-y-1 text-sm">
+          <ul aria-label="外幣小計" className="mt-1 space-y-1 text-sm">
             {foreign.map((totals) => (
               <ForeignRow
                 key={totals.currency}
@@ -58,13 +67,7 @@ export function NetWorthOverview({ summary }: { summary: NetWorthSummary }) {
               />
             ))}
           </ul>
-          {missing.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {missing.map((f) => f.currency).join("、")}{" "}
-              缺匯率，未計入上方數字。可在該帳戶設定估值匯率，或記一筆該幣別的交易。
-            </p>
-          )}
-        </div>
+        </details>
       )}
     </section>
   );

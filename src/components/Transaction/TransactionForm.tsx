@@ -20,12 +20,9 @@ import {
   hasAmountOperator,
   normalizeAmountInput,
 } from "@/project-library/dataTransfer/amountInput";
+import { ACCOUNT_TYPE_OPTIONS } from "@/project-library/dataTransfer/accounts";
 import { impliedRate } from "@/project-library/dataTransfer/currency";
-import {
-  draftFromPrefill,
-  prefillFromDraft,
-  suggestTemplateName,
-} from "@/project-library/dataTransfer/transactionPrefill";
+import { draftFromPrefill } from "@/project-library/dataTransfer/transactionPrefill";
 import {
   categoryKindOf,
   changeDraftType,
@@ -56,7 +53,6 @@ import { AmountKeypad, calculatorKeypadLayout, type KeypadKey } from "./AmountKe
 import { ExchangeRateField } from "./ExchangeRateField";
 import { ProjectPicker } from "./ProjectPicker";
 import { TagPicker } from "./TagPicker";
-import { TemplateBar } from "./TemplateBar";
 import { CopyTransactionButton } from "./CopyTransactionButton";
 import { RefundButton } from "./RefundButton";
 
@@ -99,7 +95,7 @@ export function TransactionForm({
   feeTransaction?: Transaction;
   initialType?: TransactionType;
   /**
-   * T09：新增時的初始值（範本、T10 複製一筆）；呼叫端先用 sanitizePrefill 拿掉封存的專案與已刪除的標籤。
+   * T10：新增時的初始值（複製一筆）；呼叫端先用 sanitizePrefill 拿掉封存的專案與已刪除的標籤。
    * 有 transaction（修改）時忽略。
    */
   prefill?: TransactionPrefill;
@@ -288,14 +284,6 @@ export function TransactionForm({
     setActiveField(field);
   }
 
-  /** T09 套用範本：整張草稿換成範本內容（日期今天、時間現在），之前填的不保留 */
-  function applyTemplate(p: TransactionPrefill) {
-    setDraft(fromPrefill(p));
-    setErrors({});
-    setSaveError(undefined);
-    setActiveField("amountInput");
-  }
-
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     void save();
@@ -331,15 +319,6 @@ export function TransactionForm({
   return (
     <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
       <BottomSheetBody className="space-y-4">
-        {!transaction && !recurring && (
-          <TemplateBar
-            onApply={applyTemplate}
-            currentPrefill={() => prefillFromDraft(draft, accounts)}
-            suggestName={(p) => suggestTemplateName(p, categories)}
-            onTextFocus={() => setEditingText(true)}
-            onTextBlur={() => setEditingText(false)}
-          />
-        )}
         <div
           role="radiogroup"
           aria-label="類型"
@@ -766,6 +745,7 @@ function ImpliedRateHint({
   );
 }
 
+/** 帳戶下拉選單：只佔一行，選項依帳戶類型分組 */
 function AccountPicker({
   label,
   accounts,
@@ -783,30 +763,37 @@ function AccountPicker({
   error?: string;
   hint?: string;
 }) {
-  const labelId = useId();
+  const id = useId();
+  const groups = ACCOUNT_TYPE_OPTIONS.map((type) => ({
+    ...type,
+    accounts: accounts.filter((a) => a.type === type.value),
+  })).filter((group) => group.accounts.length > 0);
   return (
     <div className="space-y-2">
-      <h3 id={labelId} className="text-sm font-medium">
+      <label htmlFor={id} className="block text-sm font-medium">
         {label}
-      </h3>
-      <div
-        role="group"
-        aria-labelledby={labelId}
-        className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        // 16px 以上 iOS Safari 才不會在點選時自動放大
+        className="h-10 w-full min-w-0 rounded-md border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
       >
-        {accounts.map((a) => (
-          <Chip
-            key={a.id}
-            pressed={value === a.id}
-            disabled={disabledId === a.id}
-            onClick={() => onChange(a.id)}
-          >
-            {a.name}
-            {a.archived && <span className="text-xs text-muted-foreground">（已封存）</span>}
-            <span className="text-xs text-muted-foreground">{a.currency}</span>
-          </Chip>
+        <option value="" disabled>
+          請選擇帳戶
+        </option>
+        {groups.map((group) => (
+          <optgroup key={group.value} label={group.label}>
+            {group.accounts.map((a) => (
+              <option key={a.id} value={a.id} disabled={disabledId === a.id}>
+                {a.name}
+                {a.archived ? "（已封存）" : ""}（{a.currency}）
+              </option>
+            ))}
+          </optgroup>
         ))}
-      </div>
+      </select>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       <FieldError message={error} />
     </div>

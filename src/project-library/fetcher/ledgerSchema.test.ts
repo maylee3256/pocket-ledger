@@ -45,17 +45,23 @@ describe("LEDGER_DB_SCHEMAS", () => {
     expect(LEDGER_DB_VERSION).toBe(versions[versions.length - 1]);
   });
 
-  it("各版本合起來建立所有 table，且沒有刪掉任何 table", () => {
-    const created = new Set(LEDGER_DB_SCHEMAS.flatMap((s) => Object.keys(s.stores)));
-    expect([...created].sort()).toEqual([...LEDGER_TABLES].sort());
+  it("各版本合起來建立所有 table，只刪掉記帳範本表", () => {
+    const tables = new Set<string>();
     for (const schema of LEDGER_DB_SCHEMAS) {
-      expect(Object.values(schema.stores)).not.toContain(null);
+      for (const [table, spec] of Object.entries(schema.stores)) {
+        if (spec !== null) tables.add(table);
+        else {
+          expect(table).toBe("templates");
+          tables.delete(table);
+        }
+      }
     }
+    expect([...tables].sort()).toEqual([...LEDGER_TABLES].sort());
   });
 });
 
 describe("正式 v1 → v2（T06 標籤、T09 記帳範本）", () => {
-  it("v1 資料庫以目前版本開啟：交易保留、多出 tags 與 templates 表、tagIds 索引可查", async () => {
+  it("v1 資料庫以目前版本開啟：交易保留、多出 tags 表、tagIds 索引可查", async () => {
     const name = newDbName();
     const oldDb = new LedgerDB(name, dexieOptions, [LEDGER_DB_SCHEMAS[0]]);
     await oldDb.transactions.bulkPut([expense("t1"), expense("t2", { amount: 250 })]);
@@ -71,12 +77,29 @@ describe("正式 v1 → v2（T06 標籤、T09 記帳範本）", () => {
       ["t2", 250, undefined],
     ]);
     expect(await db.tags.count()).toBe(0);
-    expect(await db.templates.count()).toBe(0);
 
     await db.transactions.put(expense("t3", { tagIds: ["a", "b"] }));
     expect((await db.transactions.where("tagIds").equals("b").toArray()).map((t) => t.id)).toEqual([
       "t3",
     ]);
+    db.close();
+  });
+});
+
+describe("正式 v2 → v3（移除記帳範本）", () => {
+  it("刪掉 templates 表與資料，其他資料保留", async () => {
+    const name = newDbName();
+    const oldDb = new LedgerDB(name, dexieOptions, LEDGER_DB_SCHEMAS.slice(0, 2));
+    await oldDb.open();
+    await oldDb.table("templates").put({ id: "tpl", name: "早餐", sortOrder: 0 });
+    await oldDb.transactions.put(expense("t1", { tagIds: ["a"] }));
+    oldDb.close();
+
+    const db = new LedgerDB(name, dexieOptions);
+    await db.open();
+    expect(db.verno).toBe(3);
+    expect(db.backendDB().objectStoreNames.contains("templates")).toBe(false);
+    expect((await db.transactions.toArray()).map((t) => t.id)).toEqual(["t1"]);
     db.close();
   });
 });

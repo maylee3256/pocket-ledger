@@ -154,7 +154,7 @@ export function PeriodCompareSection({ month }: { month: MonthKey }) {
         data: chartRows.map((r) => ({
           value: r.diff,
           itemStyle: {
-            color: r.diff > 0 ? theme.series[1] : theme.primary,
+            color: kind === "income" ? theme.income : theme.expense,
             borderRadius: r.diff > 0 ? [0, 3, 3, 0] : [3, 0, 0, 3],
           },
         })),

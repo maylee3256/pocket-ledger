@@ -23,7 +23,14 @@ import { netWorthSummary, type NetWorthSummary } from "./netWorth";
 
 type TrendAccount = Pick<
   Account,
-  "id" | "type" | "currency" | "initialBalance" | "exchangeRates" | "exchangeRate" | "sortOrder"
+  | "id"
+  | "type"
+  | "currency"
+  | "initialBalance"
+  | "exchangeRates"
+  | "exchangeRate"
+  | "sortOrder"
+  | "excludeFromNetWorth"
 >;
 
 export interface NetWorthTrendPoint {

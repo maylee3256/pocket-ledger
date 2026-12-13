@@ -1,19 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type {
-  Account,
-  Category,
-  Transaction,
-  TransactionPrefill,
-  TransactionTemplate,
-} from "../interface/ledger";
-import {
-  draftFromPrefill,
-  prefillFromDraft,
-  prefillFromTransaction,
-  sanitizePrefill,
-  suggestTemplateName,
-  validateTemplateName,
-} from "./transactionPrefill";
+import type { Account, Category, Transaction, TransactionPrefill } from "../interface/ledger";
+import { draftFromPrefill, prefillFromTransaction, sanitizePrefill } from "./transactionPrefill";
 import { transactionFromDraft } from "./transactions";
 
 const account = (o: Partial<Account> & Pick<Account, "id">): Account => ({
@@ -49,7 +36,7 @@ const categories = [
 const now = new Date(2026, 11, 13, 8, 5);
 const opts = { now, primaryCurrency: "TWD", rateFor: (c: string) => (c === "USD" ? "31.5" : "") };
 
-describe("draftFromPrefill（T09 範本帶入、T10 複製一筆）", () => {
+describe("draftFromPrefill（T10 複製一筆）", () => {
   it("日期今天、時間現在；金額、帳戶、分類、專案、標籤、備註帶入", () => {
     const draft = draftFromPrefill(
       {
@@ -233,90 +220,5 @@ describe("sanitizePrefill", () => {
       type: "expense",
     });
     expect(prefill.tagIds).toEqual(["gone", "keep"]);
-  });
-});
-
-describe("prefillFromDraft（存成範本）", () => {
-  const base = draftFromPrefill({ type: "expense" }, accounts, categories, opts);
-
-  it("不含日期、時間、匯率；空白欄位不存", () => {
-    expect(prefillFromDraft({ ...base, accountId: "cash" }, accounts)).toEqual({
-      prefill: { type: "expense", accountId: "cash" },
-    });
-    expect(
-      prefillFromDraft(
-        {
-          ...base,
-          amountInput: "50+10",
-          accountId: "usd",
-          rateInput: "31",
-          categoryId: "lunch",
-          tagIds: ["a", "a"],
-          note: " 早餐 ",
-        },
-        accounts,
-      ),
-    ).toEqual({
-      prefill: {
-        type: "expense",
-        amount: 6000,
-        accountId: "usd",
-        categoryId: "lunch",
-        tagIds: ["a"],
-        note: "早餐",
-      },
-    });
-  });
-
-  it("轉帳存轉入帳戶、跨幣別轉入金額、手續費；金額算式錯誤回錯誤", () => {
-    expect(
-      prefillFromDraft(
-        {
-          ...base,
-          type: "transfer",
-          amountInput: "3150",
-          accountId: "cash",
-          toAccountId: "usd",
-          toAmountInput: "100",
-          feeInput: "15",
-          feeCategoryId: "fee",
-          categoryId: "food",
-        },
-        accounts,
-      ),
-    ).toEqual({
-      prefill: {
-        type: "transfer",
-        amount: 3150,
-        accountId: "cash",
-        toAccountId: "usd",
-        toAmount: 10000,
-        fee: { amount: 15, categoryId: "fee" },
-      },
-    });
-    expect(prefillFromDraft({ ...base, amountInput: "10÷0" }, accounts)).toEqual({
-      error: "金額無法計算，請修正或清空",
-    });
-  });
-});
-
-describe("範本名稱", () => {
-  const templates: TransactionTemplate[] = [
-    { id: "a", name: "Breakfast", sortOrder: 0, createdAt: 0, prefill: { type: "expense" } },
-  ];
-
-  it("空白、太長、不分大小寫重複不合法；改名時跟自己同名可以", () => {
-    expect(validateTemplateName(" ", templates)).toMatch(/請輸入/);
-    expect(validateTemplateName("字".repeat(21), templates)).toMatch(/最多/);
-    expect(validateTemplateName("breakfast", templates)).toMatch(/已經有/);
-    expect(validateTemplateName("breakfast", templates, "a")).toBeNull();
-  });
-
-  it("預設名稱：備註 > 分類名稱 > 類型", () => {
-    expect(
-      suggestTemplateName({ type: "expense", note: "早餐", categoryId: "food" }, categories),
-    ).toBe("早餐");
-    expect(suggestTemplateName({ type: "expense", categoryId: "lunch" }, categories)).toBe("lunch");
-    expect(suggestTemplateName({ type: "transfer" }, categories)).toBe("轉帳");
   });
 });

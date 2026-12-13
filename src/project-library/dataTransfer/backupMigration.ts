@@ -42,9 +42,17 @@ export function migrateBackupV1ToV2(backup: RawBackup): RawBackup {
   };
 }
 
+/** v2 → v3：移除記帳範本功能，丟掉舊備份裡的 templates */
+export function migrateBackupV2ToV3(backup: RawBackup): RawBackup {
+  const next = { ...backup };
+  delete next.templates;
+  return next;
+}
+
 /** 正式的升級鏈；只能在尾端加 */
 export const LEDGER_BACKUP_MIGRATIONS: readonly BackupMigration[] = [
   { from: 1, migrate: migrateBackupV1ToV2 },
+  { from: 2, migrate: migrateBackupV2ToV3 },
 ];
 
 /** 備份檔格式不對（版本太新、缺版本號、缺 table）時丟出；是 LedgerIntegrityError 的一種，呼叫端可一起處理 */

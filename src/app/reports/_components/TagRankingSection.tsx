@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { cn } from "@/libs/shared-library/utils";
 import Link from "next/link";
 import { ChevronRight, Hash } from "lucide-react";
 import { Money } from "@/components/Money/Money";
@@ -110,13 +111,21 @@ export function TagRankingSection({ data }: { data: MonthReportData | undefined 
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                       {row.count} 筆・{sharePercent(row.amount, ranking.total)}%
                     </span>
-                    <Money amount={row.amount} currency={currency} className="w-24 text-right" />
+                    <Money
+                      amount={row.amount}
+                      currency={currency}
+                      tone={kind}
+                      className="w-24 text-right"
+                    />
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                   </span>
                   {/* 長度相對於第一名，一眼看出差距；數值以右邊金額為準 */}
                   <span aria-hidden className="ml-6 block h-1.5 rounded-full bg-muted">
                     <span
-                      className="block h-full rounded-full bg-primary/70"
+                      className={cn(
+                        "block h-full rounded-full",
+                        kind === "income" ? "bg-income" : "bg-expense",
+                      )}
                       style={{ width: `${max > 0 ? (row.amount / max) * 100 : 0}%` }}
                     />
                   </span>

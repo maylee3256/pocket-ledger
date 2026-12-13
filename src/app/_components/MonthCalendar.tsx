@@ -94,7 +94,8 @@ export function MonthCalendar({ month, ledger, accountsById, categoriesById }: M
                     amount={expense}
                     currency={currency}
                     compact
-                    className="block max-w-full truncate px-0.5 text-[10px] leading-tight text-muted-foreground"
+                    tone="expense"
+                    className="block max-w-full truncate px-0.5 text-[10px] leading-tight"
                   />
                 ) : (
                   hasTransactions && (

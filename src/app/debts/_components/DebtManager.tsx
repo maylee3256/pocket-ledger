@@ -58,7 +58,7 @@ export function DebtManager() {
   return (
     <div className="space-y-4 p-4">
       <p className="text-sm text-muted-foreground">
-        借出、借入、代墊與還款。記成你的帳戶與對象之間的轉帳，不計入收支；可以分次還。
+        借出、借入、代墊與還款。記成你的帳戶與對象之間的轉帳，不計入收支。
       </p>
 
       {error && (

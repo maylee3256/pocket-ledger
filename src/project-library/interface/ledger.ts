@@ -56,6 +56,11 @@ export interface Account {
    * 帳戶表單仍可修改或刪除它，也可替它補上日期（補了就搬進 exchangeRates）。新資料不再寫這欄。
    */
   exchangeRate?: string;
+  /**
+   * 使用者選擇不納入淨資產（A03 總覽與 R08 走勢）；沒有值代表納入。只影響淨資產，帳戶列表、群組小計、
+   * 收支報表照舊。不查詢、不建索引，舊資料與舊備份沒有這欄仍合法，所以不升 Dexie 也不升備份格式。
+   */
+  excludeFromNetWorth?: boolean;
   archived: boolean;
   sortOrder: number;
 }
@@ -166,7 +171,7 @@ export interface TransactionInstallment {
 
 /**
  * T06 標籤：跨分類的自由標記（例如「報帳」「生日」）。只有名稱，沒有層級、不封存；
- * 刪除標籤會從所有交易、週期規則與記帳範本拿掉它（dataTransfer/tags.ts）。名稱不分大小寫不可重複。
+ * 刪除標籤會從所有交易、週期規則拿掉它（dataTransfer/tags.ts）。名稱不分大小寫不可重複。
  */
 export interface Tag {
   id: ID;
@@ -175,7 +180,7 @@ export interface Tag {
 }
 
 /**
- * T09 記帳範本與「用初始值開新表單」（TransactionFormProvider 的 openNew）共用的初始值。
+ * 「用初始值開新表單」（TransactionFormProvider 的 openNew）的初始值。
  * 不含日期與時間：帶入時一律用今天、現在（plan.md「範本不含日期，帶入時用今天」）。
  * 也不含匯率：外幣帳戶帶入時用「同幣別上一次的匯率」，避免範本裡的舊匯率被默默沿用。
  * 帳戶、分類、專案、標籤找不到或已封存時，帶入時改用預設值或略過（dataTransfer/transactionPrefill.ts）。
@@ -194,15 +199,6 @@ export interface TransactionPrefill {
   note?: string;
   /** 轉帳手續費（T03）；帶入後存檔時照樣另記一筆支出 */
   fee?: { amount: number; categoryId?: ID };
-}
-
-/** T09 記帳範本：把常用的一筆存起來，記帳表單一鍵帶入 */
-export interface TransactionTemplate {
-  id: ID;
-  name: string;
-  sortOrder: number;
-  createdAt: number;
-  prefill: TransactionPrefill;
 }
 
 export interface Project {
@@ -277,5 +273,4 @@ export interface LedgerBackup {
   /** T06：formatVersion 2 起 */
   tags: Tag[];
   /** T09：formatVersion 2 起 */
-  templates: TransactionTemplate[];
 }

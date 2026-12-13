@@ -74,6 +74,20 @@ describe("netWorthSummary", () => {
     });
   });
 
+  it("設為不納入的帳戶不計入淨資產，群組小計仍計入", () => {
+    const accounts = [
+      account("cash", "cash", 1000),
+      account("trust", "bank", 50000, { excludeFromNetWorth: true }),
+      account("usd-card", "credit", -3000, { currency: "USD", excludeFromNetWorth: true }),
+    ];
+    const balances = accountBalances(accounts, []);
+    expect(netWorthSummary(accounts, balances, "TWD")).toEqual({
+      primary: { currency: "TWD", assets: 1000, liabilities: 0, netWorth: 1000 },
+      foreign: [],
+    });
+    expect(accountsSubtotal(accounts, balances, "TWD").primary?.total).toBe(51000);
+  });
+
   it("沒有帳戶：主幣別三個數字都是 0、沒有外幣", () => {
     expect(summarize([])).toEqual({
       primary: { currency: "TWD", assets: 0, liabilities: 0, netWorth: 0 },

@@ -4,9 +4,9 @@
  * - 名稱前後空白、開頭的「#」忽略（其他 App 匯出的標籤常寫成 #旅行），中間連續空白併成一個。
  * - 名稱不分大小寫不可重複：同名標籤會讓篩選與排行分成兩列，看起來像 bug。
  * - 交易上的 tagIds 不重複、沒有標籤就不存這欄（不存空陣列），查詢與匯出比對才一致。
- * - 刪除標籤：從所有交易、週期規則範本、記帳範本拿掉它，不刪交易。
+ * - 刪除標籤：從所有交易、週期規則範本拿掉它，不刪交易。
  */
-import type { ID, Tag, Transaction, TransactionTemplate, RecurringRule } from "../interface/ledger";
+import type { ID, Tag, Transaction, RecurringRule } from "../interface/ledger";
 import { compareBySortOrder } from "./transactionQuery";
 
 export const TAG_NAME_MAX_LENGTH = 20;
@@ -88,14 +88,6 @@ export function removeTagId<T extends { tagIds?: ID[] }>(item: T, tagId: ID): T 
 export function removeTagFromRecurring(rule: RecurringRule, tagId: ID): RecurringRule | null {
   const template = removeTagId(rule.template, tagId);
   return template ? { ...rule, template } : null;
-}
-
-export function removeTagFromTemplate(
-  template: TransactionTemplate,
-  tagId: ID,
-): TransactionTemplate | null {
-  const prefill = removeTagId(template.prefill, tagId);
-  return prefill ? { ...template, prefill } : null;
 }
 
 /** 貼了這個標籤的交易筆數（設定頁刪除前提示用） */

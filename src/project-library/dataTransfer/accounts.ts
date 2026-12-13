@@ -294,6 +294,8 @@ export interface AccountDraft {
    * 存檔時跟最新一筆不同才記一筆當天的紀錄（currency.ts 的 recordAccountRate）。
    */
   exchangeRate?: string;
+  /** 不納入淨資產；沒有值代表納入 */
+  excludeFromNetWorth?: boolean;
 }
 
 export type AccountDraftErrors = Partial<
@@ -322,6 +324,7 @@ export function draftFromAccount(account?: Account): AccountDraft {
     dueDay: account.dueDay?.toString() ?? "",
     group: account.group ?? "",
     ...(latestRate ? { exchangeRate: latestRate } : {}),
+    ...(account.excludeFromNetWorth ? { excludeFromNetWorth: true } : {}),
   };
 }
 
@@ -382,6 +385,8 @@ export function accountFromDraft(
   delete account.group;
   delete account.exchangeRate;
   delete account.exchangeRates;
+  delete account.excludeFromNetWorth;
+  if (draft.excludeFromNetWorth) account.excludeFromNetWorth = true;
   if (group) account.group = group;
   if (isForeign) {
     const rates = exchangeRate ? recordAccountRate(base, exchangeRate, today) : base;
