@@ -68,6 +68,14 @@ import {
   Wifi,
   Wine,
   Wrench,
+  HandHeart,
+  PaintRoller,
+  Sofa,
+  AirVent,
+  Pencil,
+  Gem,
+  Footprints,
+  ArrowLeftRight,
   type LucideIcon,
 } from "lucide-react";
 
@@ -155,6 +163,14 @@ export const CATEGORY_ICONS = [
   { name: "shapes", label: "雜項", icon: Shapes },
   { name: "ellipsis", label: "更多", icon: Ellipsis },
   { name: "tag", label: "一般", icon: Tag },
+  { name: "hand-heart", label: "孝親", icon: HandHeart },
+  { name: "paint-roller", label: "裝潢", icon: PaintRoller },
+  { name: "sofa", label: "傢俱", icon: Sofa },
+  { name: "air-vent", label: "空調", icon: AirVent },
+  { name: "pencil", label: "文具", icon: Pencil },
+  { name: "gem", label: "飾品", icon: Gem },
+  { name: "footprints", label: "鞋類", icon: Footprints },
+  { name: "arrow-left-right", label: "差額", icon: ArrowLeftRight },
   { name: "circle-ellipsis", label: "其他", icon: CircleEllipsis },
 ] as const satisfies readonly CategoryIconOption[];
 

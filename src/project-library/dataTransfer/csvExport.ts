@@ -153,16 +153,13 @@ export function buildTransactionsCsv({
 }
 
 /** 匯出範圍：全部，或某個月份（YYYY-MM） */
-export type TransactionsCsvRange = { kind: "all" } | { kind: "month"; month: string };
+export type TransactionsCsvRange = { kind: "all" }
 
 /** 範圍 → listTransactions 的 from／to（含頭含尾） */
-export function csvRangeQuery(range: TransactionsCsvRange): { from?: string; to?: string } {
-  if (range.kind === "all") return {};
-  const start = dayjs(`${range.month}-01`);
-  return { from: start.format("YYYY-MM-DD"), to: start.endOf("month").format("YYYY-MM-DD") };
+export function csvRangeQuery(): { from?: string; to?: string } {
+  return {};
 }
 
-export function transactionsCsvFileName(range: TransactionsCsvRange, at: Date | number): string {
-  const scope = range.kind === "all" ? "all" : range.month.replace("-", "");
-  return `pocket-ledger-transactions-${scope}-${dayjs(at).format("YYYYMMDD-HHmm")}.csv`;
+export function transactionsCsvFileName(at: Date | number): string {
+  return `pocket-ledger-transactions-all-${dayjs(at).format("YYYYMMDD-HHmm")}.csv`;
 }

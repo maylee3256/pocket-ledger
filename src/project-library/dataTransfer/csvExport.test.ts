@@ -258,20 +258,13 @@ describe("buildTransactionsCsv", () => {
 
 describe("範圍與檔名", () => {
   it("月份範圍含頭含尾，含閏年二月", () => {
-    expect(csvRangeQuery({ kind: "all" })).toEqual({});
-    expect(csvRangeQuery({ kind: "month", month: "2028-02" })).toEqual({
-      from: "2028-02-01",
-      to: "2028-02-29",
-    });
+    expect(csvRangeQuery()).toEqual({});
   });
 
   it("檔名含範圍與匯出時間", () => {
     const at = new Date(2026, 11, 12, 9, 5);
-    expect(transactionsCsvFileName({ kind: "all" }, at)).toBe(
+    expect(transactionsCsvFileName(at)).toBe(
       "pocket-ledger-transactions-all-20261212-0905.csv",
-    );
-    expect(transactionsCsvFileName({ kind: "month", month: "2026-11" }, at)).toBe(
-      "pocket-ledger-transactions-202611-20261212-0905.csv",
     );
   });
 });

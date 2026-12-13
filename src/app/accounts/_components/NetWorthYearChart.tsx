@@ -75,7 +75,7 @@ export function NetWorthYearChart({
         axisLabel: { color: theme.mutedText, fontSize: 10, hideOverlap: true },
       },
       yAxis: [
-        { ...valueAxis, splitLine: { lineStyle: { color: theme.border } } },
+        { ...valueAxis, show: false, splitLine: { lineStyle: { color: theme.border } } },
         // 淨資產用右軸：量級通常遠大於單月收支，共用一軸長條會被壓扁
         { ...valueAxis, scale: true, splitLine: { show: false } },
       ],

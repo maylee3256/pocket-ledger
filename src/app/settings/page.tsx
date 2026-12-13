@@ -6,7 +6,6 @@ import { FeatureLink } from "./_components/FeatureLink";
 import { CsvImportLink } from "./_components/CsvImportLink";
 import { DebtsLink } from "./_components/DebtsLink";
 import { ProjectsLink } from "./_components/ProjectsLink";
-import { SettingsPlaceholder } from "./_components/SettingsPlaceholder";
 import { StorageStatus } from "./_components/StorageStatus";
 import { ThemeModeSelect } from "./_components/ThemeModeSelect";
 
@@ -45,7 +44,6 @@ export default function Page() {
       />
       <DebtsLink />
       <CsvImportLink />
-      <SettingsPlaceholder />
     </>
   );
 }
