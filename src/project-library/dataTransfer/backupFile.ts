@@ -2,6 +2,7 @@ import dayjs from "dayjs";
 import { LEDGER_TABLES, type LedgerTableName } from "../fetcher/ledgerSchema";
 import type { LedgerBackup } from "../interface/ledger";
 import { BackupFormatError, migrateBackup } from "./backupMigration";
+import { parseCustomReports, type CustomReport } from "./customReport";
 import { assertValidBackup } from "./ledgerIntegrity";
 
 /**
@@ -29,7 +30,9 @@ export function backupFileName(at: Date | number): string {
 }
 
 /** 縮排 2 格：檔案稍大，但出問題時能直接用文字編輯器查看 */
-export function serializeBackup(backup: LedgerBackup): string {
+export function serializeBackup(
+  backup: LedgerBackup & { customReports?: readonly CustomReport[] },
+): string {
   return `${JSON.stringify(backup, null, 2)}\n`;
 }
 
@@ -55,6 +58,8 @@ export interface ParsedBackupFile {
   /** 檔案原本的格式版本（升級前），摘要顯示用 */
   fileFormatVersion: number;
   summary: BackupSummary;
+  /** 備份檔裡的自訂報表；舊備份沒有這欄是 undefined，還原時保留目前的報表 */
+  customReports?: CustomReport[];
 }
 
 /**
@@ -74,7 +79,10 @@ export function parseBackupFile(text: string): ParsedBackupFile {
   const backup = migrateBackup(raw);
   assertValidBackup(backup);
   const fileFormatVersion = (raw as { formatVersion: number }).formatVersion;
-  return { raw, fileFormatVersion, summary: summarizeBackup(backup) };
+  const reports = (raw as { customReports?: unknown }).customReports;
+  const customReports =
+    reports === undefined ? undefined : parseCustomReports(JSON.stringify(reports));
+  return { raw, fileFormatVersion, summary: summarizeBackup(backup), customReports };
 }
 
 /** 「上次備份」的顯示文字；沒有紀錄回「尚未備份」 */

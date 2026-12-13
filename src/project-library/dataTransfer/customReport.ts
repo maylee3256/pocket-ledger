@@ -1,0 +1,403 @@
+/**
+ * 自訂報表的規則。報表分兩種：
+ * - 統計（stat）：一段期間（月、年或自訂起訖）的總覽、分類、排行。
+ * - 比較（compare）：多個月份或年份並排，看各分類的總額與平均。
+ * 兩種都可以用帳戶、分類、標籤、專案篩選。內建報表寫在這裡，自訂報表存 localStorage，匯出備份時一併寫進備份檔。
+ */
+import dayjs from "dayjs";
+import { z } from "zod";
+import type {
+  Account,
+  Category,
+  CategoryKind,
+  CurrencyCode,
+  ID,
+  ISODate,
+  Transaction,
+} from "../interface/ledger";
+import { buildCategoryBreakdown, type CategoryShare } from "./categoryReport";
+import { incomeExpenseEffect, isRefund } from "./currency";
+import { addMonths, monthOf, monthRange, type MonthKey } from "./dailyGroups";
+import { createTransactionMatcher } from "./transactionQuery";
+
+const ids = z.array(z.string()).default([]);
+const filterSchema = z.object({
+  accountIds: ids,
+  categoryIds: ids,
+  tagIds: ids,
+  projectIds: ids,
+});
+export type ReportFilter = z.infer<typeof filterSchema>;
+
+export const EMPTY_FILTER: ReportFilter = {
+  accountIds: [],
+  categoryIds: [],
+  tagIds: [],
+  projectIds: [],
+};
+
+const statSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.literal("stat"),
+  unit: z.enum(["month", "year", "custom"]),
+  /** 只有 custom 使用；留空代表不限 */
+  from: z.string().optional(),
+  to: z.string().optional(),
+  filter: filterSchema,
+});
+
+const compareSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.literal("compare"),
+  unit: z.enum(["month", "year"]),
+  kind: z.enum(["expense", "income"]),
+  /** 沒指定起訖時：到本期為止的最近幾期 */
+  count: z.number().int().positive(),
+  /** 指定區間：month 是 YYYY-MM、year 是 YYYY */
+  from: z.string().optional(),
+  to: z.string().optional(),
+  filter: filterSchema,
+});
+
+const reportSchema = z.discriminatedUnion("type", [statSchema, compareSchema]);
+export type StatReport = z.infer<typeof statSchema>;
+export type CompareReport = z.infer<typeof compareSchema>;
+export type CustomReport = z.infer<typeof reportSchema>;
+export type ReportType = CustomReport["type"];
+
+const stat = (id: string, name: string, unit: StatReport["unit"]): StatReport => ({
+  id,
+  name,
+  type: "stat",
+  unit,
+  filter: EMPTY_FILTER,
+});
+
+const compare = (
+  id: string,
+  name: string,
+  unit: CompareReport["unit"],
+  kind: CategoryKind,
+): CompareReport => ({
+  id,
+  name,
+  type: "compare",
+  unit,
+  kind,
+  count: unit === "month" ? 6 : 3,
+  filter: EMPTY_FILTER,
+});
+
+export const BUILTIN_REPORTS: readonly CustomReport[] = [
+  stat("builtin:monthly", "每月報表", "month"),
+  stat("builtin:yearly", "年度報表", "year"),
+  compare("builtin:expense-category", "支出類別", "month", "expense"),
+  compare("builtin:income-category", "收入類別", "month", "income"),
+  compare("builtin:expense-yearly", "年支出分析", "year", "expense"),
+  compare("builtin:income-yearly", "年收入分析", "year", "income"),
+];
+
+/** 讀回自訂報表；壞掉的項目略過，不讓整頁打不開 */
+export function parseCustomReports(raw: string | null): CustomReport[] {
+  if (!raw) return [];
+  try {
+    const list: unknown = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((item) => {
+      const result = reportSchema.safeParse(item);
+      return result.success ? [result.data] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export interface OpenRange {
+  from?: ISODate;
+  to?: ISODate;
+}
+
+/** 統計報表目前看的期間；month／year 跟著頁面上的月份走 */
+export function statRange(report: StatReport, month: MonthKey): OpenRange {
+  switch (report.unit) {
+    case "month":
+      return monthRange(month);
+    case "year": {
+      const year = month.slice(0, 4);
+      return { from: `${year}-01-01`, to: `${year}-12-31` };
+    }
+    case "custom": {
+      const { from, to } = report;
+      return from && to && from > to ? { from: to, to: from } : { from, to };
+    }
+  }
+}
+
+export function filterReportTransactions(
+  transactions: readonly Transaction[],
+  filter: ReportFilter,
+  categories: readonly Category[],
+): Transaction[] {
+  const matches = createTransactionMatcher(
+    {
+      accountIds: filter.accountIds,
+      categoryIds: filter.categoryIds,
+      tagIds: filter.tagIds,
+    },
+    { categories },
+  );
+  const projects = new Set(filter.projectIds);
+  return transactions.filter(
+    (tx) =>
+      matches(tx) &&
+      (projects.size === 0 || (tx.projectId !== undefined && projects.has(tx.projectId))),
+  );
+}
+
+export type OverviewKey = "expense" | "income" | "transfer" | "debt";
+
+export interface OverviewRow {
+  key: OverviewKey;
+  label: string;
+  count: number;
+  /** 主幣別整數最小單位，一律正數（淨退款可能讓支出變負） */
+  amount: number;
+}
+
+export interface Overview {
+  rows: OverviewRow[];
+  count: number;
+  /** 收入 − 支出；轉帳與借還款只是錢換地方，不計入 */
+  net: number;
+  missingRateCount: number;
+}
+
+const OVERVIEW_LABELS: readonly [OverviewKey, string][] = [
+  ["expense", "支出"],
+  ["income", "收入"],
+  ["transfer", "轉帳"],
+  ["debt", "借還款"],
+];
+
+/** 借還款是「一般帳戶 ⇄ 往來對象」的轉帳（debts.ts）；借出、借入、還款、收款合成一列 */
+function transferKey(tx: Transaction, byId: ReadonlyMap<ID, Account>): OverviewKey | undefined {
+  const types = [tx.accountId, tx.toAccountId].map((id) => (id ? byId.get(id)?.type : undefined));
+  // 餘額調整只是對帳用的沖銷，不算轉帳
+  if (types.includes("adjustment")) return undefined;
+  return types.includes("debt") ? "debt" : "transfer";
+}
+
+export function buildOverview(
+  transactions: readonly Transaction[],
+  accounts: readonly Account[],
+  mainCurrency: CurrencyCode,
+): Overview {
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const rows = new Map(
+    OVERVIEW_LABELS.map(([key, label]) => [key, { key, label, count: 0, amount: 0 }]),
+  );
+  let missingRateCount = 0;
+
+  for (const tx of transactions) {
+    if (tx.type === "transfer") {
+      const key = transferKey(tx, byId);
+      if (!key) continue;
+      const amount =
+        byId.get(tx.accountId)?.currency === mainCurrency
+          ? tx.amount
+          : tx.toAccountId && byId.get(tx.toAccountId)?.currency === mainCurrency
+            ? tx.toAmount
+            : undefined;
+      if (amount === undefined) {
+        missingRateCount++;
+        continue;
+      }
+      const row = rows.get(key)!;
+      row.count++;
+      row.amount += amount;
+      continue;
+    }
+    const effect = incomeExpenseEffect(tx, byId.get(tx.accountId), mainCurrency);
+    if (!effect) {
+      missingRateCount++;
+      continue;
+    }
+    const row = rows.get(effect.kind)!;
+    row.count++;
+    row.amount += effect.amount;
+  }
+
+  const list = [...rows.values()];
+  return {
+    // 支出、收入固定列出；其他沒有紀錄就不佔版面
+    rows: list.filter((r) => r.count > 0 || r.key === "expense" || r.key === "income"),
+    count: list.reduce((sum, r) => sum + r.count, 0),
+    net: rows.get("income")!.amount - rows.get("expense")!.amount,
+    missingRateCount,
+  };
+}
+
+/** 金額最大的幾筆支出（退款不算） */
+export function topExpenses(
+  transactions: readonly Transaction[],
+  accounts: readonly Account[],
+  mainCurrency: CurrencyCode,
+  limit = 3,
+): { transaction: Transaction; amount: number }[] {
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  return transactions
+    .flatMap((transaction) => {
+      if (transaction.type !== "expense" || isRefund(transaction)) return [];
+      const effect = incomeExpenseEffect(
+        transaction,
+        byId.get(transaction.accountId),
+        mainCurrency,
+      );
+      return effect ? [{ transaction, amount: effect.amount }] : [];
+    })
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, limit);
+}
+
+/** 一次最多比較幾期，避免手機上的圖擠成一團 */
+export const MAX_PERIODS = 60;
+
+/** 比較報表的各期 key，由舊到新：month → YYYY-MM、year → YYYY */
+export function comparePeriods(report: CompareReport, today: ISODate): string[] {
+  const { unit } = report;
+  const current = unit === "month" ? monthOf(today) : today.slice(0, 4);
+  const shift = (key: string, delta: number) =>
+    unit === "month" ? addMonths(key, delta) : String(Number(key) + delta);
+  const valid = (key?: string) =>
+    key && (unit === "month" ? /^\d{4}-(0[1-9]|1[0-2])$/ : /^\d{4}$/).test(key) ? key : undefined;
+
+  let to = valid(report.to) ?? current;
+  let from = valid(report.from) ?? shift(to, 1 - report.count);
+  if (from > to) [from, to] = [to, from];
+
+  const keys: string[] = [];
+  for (let key = to; key >= from && keys.length < MAX_PERIODS; key = shift(key, -1)) {
+    keys.unshift(key);
+  }
+  return keys;
+}
+
+export function periodsRange(periods: readonly string[]): { from: ISODate; to: ISODate } {
+  const first = periods[0];
+  const last = periods[periods.length - 1];
+  return first.length === 4
+    ? { from: `${first}-01-01`, to: `${last}-12-31` }
+    : { from: monthRange(first).from, to: monthRange(last).to };
+}
+
+export function periodShortLabel(key: string, index: number): string {
+  if (key.length === 4) return key;
+  const month = Number(key.slice(5));
+  return index === 0 || month === 1 ? `${key.slice(0, 4)}/${month}` : `${month}月`;
+}
+
+export interface CategoryStat {
+  key: string;
+  name: string;
+  icon?: string;
+  /** 與 periods 同順序 */
+  values: number[];
+  total: number;
+  average: number;
+  children: CategoryStat[];
+}
+
+export interface PeriodStats {
+  periods: string[];
+  totals: number[];
+  total: number;
+  average: number;
+  /** 平均的分母：第一個有紀錄的期間起，到本期為止（未來的期間不算） */
+  averagedPeriods: number;
+  /** 依總額由大到小 */
+  rows: CategoryStat[];
+  missingRateCount: number;
+}
+
+export function buildPeriodStats(
+  transactions: readonly Transaction[],
+  categories: readonly Category[],
+  accounts: readonly Account[],
+  kind: CategoryKind,
+  mainCurrency: CurrencyCode,
+  periods: readonly string[],
+  today: ISODate,
+): PeriodStats {
+  const width = periods[0]?.length ?? 7;
+  const breakdowns = periods.map((period) =>
+    buildCategoryBreakdown(
+      transactions.filter((tx) => tx.date.slice(0, width) === period),
+      categories,
+      accounts,
+      kind,
+      mainCurrency,
+    ),
+  );
+  const totals = breakdowns.map((b) => b.total);
+
+  const first = breakdowns.findIndex((b) => b.count > 0);
+  const current = dayjs(today).format("YYYY-MM").slice(0, width);
+  const averagedPeriods =
+    first < 0 ? 0 : periods.filter((p, i) => i >= first && p <= current).length;
+  // 只有未來的紀錄時分母是 0，平均就記 0
+  const averageOf = (values: number[]) =>
+    averagedPeriods === 0
+      ? 0
+      : Math.round(
+          values.reduce((s, v, i) => s + (periods[i] <= current ? v : 0), 0) / averagedPeriods,
+        );
+
+  function merge(lists: CategoryShare[][]): CategoryStat[] {
+    const byKey = new Map<string, (CategoryShare | undefined)[]>();
+    lists.forEach((list, i) => {
+      for (const share of list) {
+        let slots = byKey.get(share.key);
+        if (!slots) byKey.set(share.key, (slots = Array(periods.length).fill(undefined)));
+        slots[i] = share;
+      }
+    });
+    return [...byKey.entries()]
+      .map(([key, slots]) => {
+        const sample = slots.findLast((s) => s)!;
+        const values = slots.map((s) => s?.amount ?? 0);
+        const hasChildren = slots.some((s) => s && s.children.length > 0);
+        return {
+          key,
+          name: sample.name,
+          icon: sample.icon,
+          values,
+          total: values.reduce((sum, v) => sum + v, 0),
+          average: averageOf(values),
+          children: hasChildren
+            ? merge(
+                slots.map((s) => {
+                  if (!s) return [];
+                  // 這一期沒有子分類交易時，整筆算「未細分」，子分類加總才等於主分類
+                  return s.children.length > 0
+                    ? s.children
+                    : [{ ...s, key: `${key}:direct`, name: "未細分", children: [] }];
+                }),
+              )
+            : [],
+        };
+      })
+      .sort((a, b) => b.total - a.total || a.key.localeCompare(b.key));
+  }
+
+  return {
+    periods: [...periods],
+    totals,
+    total: totals.reduce((s, v) => s + v, 0),
+    average: averageOf(totals),
+    averagedPeriods,
+    rows: merge(breakdowns.map((b) => b.slices)),
+    missingRateCount: breakdowns.reduce((s, b) => s + b.missingRateCount, 0),
+  };
+}

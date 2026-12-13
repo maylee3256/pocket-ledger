@@ -1,3 +1,4 @@
+import { BUILTIN_REPORTS } from "./customReport";
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDexieSource, type LedgerDB } from "../fetcher/dexieSource";
@@ -174,5 +175,32 @@ describe.each(sources)("清空後可完整還原（%s）", (_label, newSource) =
     const tooNew = { ...fixture, formatVersion: LEDGER_BACKUP_FORMAT_VERSION + 1 };
     await expect(source.importAll(tooNew)).rejects.toThrow(BackupFormatError);
     expect(await snapshot(source)).toEqual(before);
+  });
+});
+
+describe("分類顏色與自訂報表", () => {
+  const empty = {
+    formatVersion: 3,
+    exportedAt: 0,
+    accounts: [],
+    categories: [
+      { id: "c", name: "飲食", kind: "expense", color: "#ff0000", archived: false, sortOrder: 0 },
+    ],
+    transactions: [],
+    projects: [],
+    budgets: [],
+    recurring: [],
+    tags: [],
+  } satisfies LedgerBackup;
+
+  it("匯出再讀回，顏色與自訂報表都在", () => {
+    const report = { ...BUILTIN_REPORTS[0], id: "mine" };
+    const parsed = parseBackupFile(serializeBackup({ ...empty, customReports: [report] }));
+    expect(parsed.customReports).toEqual([report]);
+    expect((parsed.raw as LedgerBackup).categories[0].color).toBe("#ff0000");
+  });
+
+  it("舊備份沒有自訂報表欄位", () => {
+    expect(parseBackupFile(serializeBackup(empty)).customReports).toBeUndefined();
   });
 });

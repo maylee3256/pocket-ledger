@@ -13,6 +13,7 @@ import {
   serializeBackup,
 } from "@/project-library/dataTransfer/backupFile";
 import { writeLastBackupAt } from "@/project-library/fetcher/backupHistory";
+import { readCustomReports } from "@/project-library/fetcher/reportStorage";
 import { CsvExportRow } from "./CsvExportRow";
 import { PendingSaveBar } from "./PendingSaveBar";
 import { RestoreBackupDialog, type SelectedBackup } from "./RestoreBackupDialog";
@@ -34,9 +35,8 @@ export function BackupSection() {
     void exporter.run(
       async () => {
         const backup = await source.exportAll();
-        return new File([serializeBackup(backup)], backupFileName(backup.exportedAt), {
-          type: BACKUP_FILE_MIME,
-        });
+        const text = serializeBackup({ ...backup, customReports: readCustomReports() });
+        return new File([text], backupFileName(backup.exportedAt), { type: BACKUP_FILE_MIME });
       },
       () => writeLastBackupAt(Date.now()),
     );
