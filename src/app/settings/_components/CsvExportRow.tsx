@@ -7,7 +7,6 @@ import { useLedgerSource } from "@/project-library/contexts/LedgerSourceProvider
 import { CSV_MIME } from "@/project-library/dataTransfer/csv";
 import {
   buildTransactionsCsv,
-  csvRangeQuery,
   transactionsCsvFileName,
 } from "@/project-library/dataTransfer/csvExport";
 import { PendingSaveBar } from "./PendingSaveBar";
@@ -21,7 +20,7 @@ export function CsvExportRow() {
   function handleExport() {
     void exporter.run(async () => {
       const [transactions, accounts, categories, tags] = await Promise.all([
-        source.listTransactions(csvRangeQuery()),
+        source.listTransactions(),
         source.listAccounts(),
         source.listCategories(),
         source.listTags(),

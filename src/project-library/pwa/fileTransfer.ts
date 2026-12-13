@@ -1,9 +1,10 @@
 /**
  * 把 App 產生的檔案（備份 JSON、CSV）交給使用者存檔。只在瀏覽器呼叫。
  *
- * iOS 主畫面 App 裡 <a download> 很不可靠（常常只開預覽、沒有存檔選項），
- * 所以優先用 Web Share API 開分享選單，使用者選「儲存到檔案」就能存進「檔案」App；
- * 不支援分享檔案的瀏覽器（多數桌機 Firefox 等）才退回 Blob URL 下載。
+ * iPhone／iPad（含主畫面 PWA）裡 <a download> 很不可靠（常常只開預覽、沒有存檔選項），
+ * 所以用 Web Share API 開分享選單，使用者選「儲存到檔案」就能存進「檔案」App。
+ * 其他裝置（Mac、Windows 的 Chrome／Safari／Edge 等）一律走 Blob URL 下載：
+ * 桌面瀏覽器即使支援分享，也可能拒絕某些檔案類型。
  */
 
 export type SaveFileResult =
@@ -46,24 +47,43 @@ function errorName(error: unknown): string | undefined {
     : undefined;
 }
 
+/** iPadOS 的 userAgent 跟 Mac 一樣，要靠觸控點數分辨 */
+function isAppleMobile(): boolean {
+  return (
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
 export async function saveFile(
   file: File,
   env: FileTransferEnv = browserEnv(),
 ): Promise<SaveFileResult> {
-  // 只傳 files：iOS 若同時帶 title／text，「儲存到檔案」會多存一個文字檔
+  // Mac、Windows 等桌面瀏覽器直接下載
+  if (!isAppleMobile()) {
+    env.download(file);
+    return "downloaded";
+  }
+
+  // iPhone / iPad 優先使用分享選單
   const data: ShareData = { files: [file] };
+
   if (env.share && env.canShare?.(data)) {
     try {
       await env.share(data);
       return "shared";
     } catch (error) {
       const name = errorName(error);
+
       if (name === "AbortError") return "cancelled";
-      if (name === "NotAllowedError") throw new ShareNeedsGestureError();
-      // 其他錯誤（例如檔案類型不被接受）改走下載，至少還拿得到檔案
+      if (name === "NotAllowedError") {
+        throw new ShareNeedsGestureError();
+      }
+
       console.warn("分享檔案失敗，改用下載", error);
     }
   }
+
   env.download(file);
   return "downloaded";
 }

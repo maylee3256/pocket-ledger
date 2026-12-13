@@ -3,7 +3,6 @@ import type { Account, Category, LedgerBackup, Transaction } from "../interface/
 import { parseCsv, UTF8_BOM } from "./csv";
 import {
   buildTransactionsCsv,
-  csvRangeQuery,
   formatMinorAmount,
   TRANSACTION_CSV_COLUMNS,
   transactionsCsvFileName,
@@ -256,12 +255,8 @@ describe("buildTransactionsCsv", () => {
   });
 });
 
-describe("範圍與檔名", () => {
-  it("月份範圍含頭含尾，含閏年二月", () => {
-    expect(csvRangeQuery()).toEqual({});
-  });
-
-  it("檔名含範圍與匯出時間", () => {
+describe("檔名", () => {
+  it("檔名含匯出時間", () => {
     const at = new Date(2026, 11, 12, 9, 5);
     expect(transactionsCsvFileName(at)).toBe(
       "pocket-ledger-transactions-all-20261212-0905.csv",

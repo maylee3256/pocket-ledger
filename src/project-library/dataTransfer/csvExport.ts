@@ -152,14 +152,6 @@ export function buildTransactionsCsv({
   ]);
 }
 
-/** 匯出範圍：全部，或某個月份（YYYY-MM） */
-export type TransactionsCsvRange = { kind: "all" }
-
-/** 範圍 → listTransactions 的 from／to（含頭含尾） */
-export function csvRangeQuery(): { from?: string; to?: string } {
-  return {};
-}
-
 export function transactionsCsvFileName(at: Date | number): string {
   return `pocket-ledger-transactions-all-${dayjs(at).format("YYYYMMDD-HHmm")}.csv`;
 }
