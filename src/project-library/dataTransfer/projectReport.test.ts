@@ -142,3 +142,41 @@ describe("projectTimeline", () => {
     expect(projectTimeline("none", transactions, accountsById, "TWD").buckets).toEqual([]);
   });
 });
+
+describe("projectCategoryBreakdown 子分類下鑽（R05）", () => {
+  const cats: Category[] = [
+    ...categories,
+    {
+      id: "dinner",
+      name: "晚餐",
+      kind: "expense",
+      parentId: "food",
+      archived: false,
+      sortOrder: 1,
+    },
+  ];
+  const txs: Transaction[] = [
+    tx("expense", 300, "2026-10-02", { categoryId: "lunch" }),
+    tx("expense", 450, "2026-10-02", { categoryId: "dinner" }),
+    tx("expense", 200, "2026-10-03", { categoryId: "food" }),
+    tx("expense", 1_200, "2026-10-04", { categoryId: "traffic" }),
+    tx("expense", 80, "2026-10-05"),
+    tx("expense", 999, "2026-10-05", { projectId: "other" }),
+  ];
+
+  it("每個主分類的子分類（含未細分）加總等於主分類，主分類加總等於專案總支出", () => {
+    const b = projectCategoryBreakdown("trip", txs, cats, accounts, "TWD");
+    const food = b.slices.find((s) => s.key === "food")!;
+    expect(food.amount).toBe(950);
+    expect(food.children.map((c) => c.name)).toEqual(["晚餐", "午餐", "未細分"]);
+    expect(food.children.reduce((n, c) => n + c.amount, 0)).toBe(food.amount);
+    for (const s of b.slices) {
+      if (s.children.length > 0) {
+        expect(s.children.reduce((n, c) => n + c.amount, 0)).toBe(s.amount);
+      }
+    }
+    const summary = summarizeProject("trip", txs, { accountsById, primaryCurrency: "TWD" });
+    expect(b.slices.reduce((n, s) => n + s.amount, 0)).toBe(b.total);
+    expect(b.total).toBe(summary.expense);
+  });
+});
