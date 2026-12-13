@@ -3,6 +3,7 @@
  * 「要刪哪幾筆」「復原還有沒有效」都在這裡，才能用單元測試鎖住。
  */
 import type { ID, Transaction } from "../interface/ledger";
+import { refundsOf } from "./refunds";
 import { findTransferFee, transactionTypeLabel } from "./transactions";
 
 export interface TransactionDeletionPlan {
@@ -15,6 +16,7 @@ export interface TransactionDeletionPlan {
 /**
  * 刪除一筆交易要連帶刪掉哪些：轉帳連同它的手續費支出（T03，deleteTransaction 不會自動處理）；
  * 單獨刪手續費那筆就是一般支出，只刪它自己，轉帳保留。
+ * T12：支出連同它的全部退款；單獨刪退款只刪它自己。
  * transactions 要是資料庫目前的內容（不是畫面上的舊資料），復原才寫得回最新的樣子。
  * 找不到 targetId（例如已在別處刪掉）回 undefined。
  */
@@ -25,7 +27,9 @@ export function planTransactionDeletion(
   const target = transactions.find((t) => t.id === targetId);
   if (!target) return undefined;
   const fee = target.type === "transfer" ? findTransferFee(target.id, transactions) : undefined;
-  const removed = fee ? [target, fee] : [target];
+  // T12：刪支出時它的退款一起刪（留著會變成沒有原交易的負支出），復原時一起寫回
+  const refunds = target.type === "expense" ? refundsOf(target.id, transactions) : [];
+  const removed = [target, ...(fee ? [fee] : []), ...refunds];
   return { removed, deleteIds: removed.map((t) => t.id) };
 }
 
@@ -34,10 +38,13 @@ export function planTransactionDeletion(
  * 也避免隱藏金額（S03）開啟時從提示露出數字。
  */
 export function deletionMessage(removed: readonly Transaction[]): string {
-  const [target] = removed;
+  const [target, ...rest] = removed;
   if (!target) return "已刪除";
-  const withFee = removed.length > 1 ? "（含手續費）" : "";
-  return `已刪除${transactionTypeLabel(target.type)}${withFee}`;
+  if (target.refundOfId) return "已刪除退款";
+  const refundCount = rest.filter((t) => t.refundOfId).length;
+  const extra =
+    refundCount > 0 ? `（含退款 ${refundCount} 筆）` : rest.length > 0 ? "（含手續費）" : "";
+  return `已刪除${transactionTypeLabel(target.type)}${extra}`;
 }
 
 /** 復原按鈕的時限（毫秒）；toast 顯示這麼久，VoiceOver 使用者也來得及找到「復原」 */

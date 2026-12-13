@@ -635,6 +635,40 @@ export function runLedgerSourceContract(
           await source.saveTransactions([]);
           expect(await source.listTransactions()).toHaveLength(1);
         });
+
+        describe("T12 退款跟著原支出的分類與專案", () => {
+          const original = () =>
+            tx({ id: "o1", amount: 1000, categoryId: "food", projectId: "trip" });
+          const refund = () =>
+            tx({
+              id: "r1",
+              type: "income",
+              amount: 300,
+              categoryId: "food",
+              projectId: "trip",
+              refundOfId: "o1",
+            });
+
+          it("原支出改分類、清掉專案時，退款同一次寫入一起改", async () => {
+            await source.saveTransactions([original(), refund()]);
+            await source.saveTransactions([
+              { ...original(), categoryId: "fee", projectId: undefined },
+            ]);
+            const r = (await source.listTransactions()).find((t) => t.id === "r1")!;
+            expect(r.categoryId).toBe("fee");
+            expect(r).not.toHaveProperty("projectId");
+            expect(r.amount).toBe(300);
+          });
+
+          it("分類與專案沒變、或呼叫端同時給了退款時，不改退款", async () => {
+            await source.saveTransactions([original(), refund()]);
+            await source.saveTransactions([{ ...original(), amount: 900 }]);
+            expect((await source.listTransactions()).find((t) => t.id === "r1")).toEqual(refund());
+            const mine = { ...refund(), categoryId: "other" };
+            await source.saveTransactions([{ ...original(), categoryId: "fee" }, mine]);
+            expect((await source.listTransactions()).find((t) => t.id === "r1")).toEqual(mine);
+          });
+        });
       });
 
       it("同 id 再存一次是更新", async () => {

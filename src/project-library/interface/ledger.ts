@@ -143,6 +143,14 @@ export interface Transaction {
    * Dexie v2 起有 multiEntry 索引（*tagIds），刪除標籤時用它找出要拿掉標籤的交易。
    */
   tagIds?: ID[];
+  /**
+   * T12 退款：這筆是哪一筆支出的退款（指向原支出的 id）。退款存成 type "income"，帳戶餘額照收入增加；
+   * 報表、預算、專案把它當成「負的支出」，從原支出的分類與專案扣掉（currency.ts 的 incomeExpenseEffect）。
+   * categoryId、projectId 存原支出當下的值（日期區間與專案索引查得到，不必再找原交易），
+   * 原支出改分類或專案時由 saveTransactions 一併更新（dataTransfer/refunds.ts 的 syncRefunds）。
+   * 規則見 dataTransfer/refunds.ts。不查詢、不建索引，所以沒有升 Dexie 版本。
+   */
+  refundOfId?: ID;
   createdAt: number;
   updatedAt: number;
 }

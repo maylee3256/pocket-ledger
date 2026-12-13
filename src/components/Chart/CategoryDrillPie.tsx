@@ -88,12 +88,15 @@ export function CategoryDrillPie({
         // 扇區之間用卡片底色留 2px 縫，看起來像分隔
         itemStyle: { borderColor: theme.surface, borderWidth: 2, borderRadius: 4 },
         emphasis: { scale: true, scaleSize: 6 },
-        data: pieShares.map((share, i) => ({
-          key: share.key,
-          name: share.name,
-          value: share.amount,
-          itemStyle: { color: colorOf(theme, share, i) },
-        })),
+        // T12：退款多於當期支出的分類淨額是負的，圓餅畫不出來，只在下方列表列出
+        data: pieShares
+          .map((share, i) => ({
+            key: share.key,
+            name: share.name,
+            value: share.amount,
+            itemStyle: { color: colorOf(theme, share, i) },
+          }))
+          .filter((item) => item.value > 0),
       },
     ],
   });

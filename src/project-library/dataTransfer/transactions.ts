@@ -541,6 +541,7 @@ export interface IncomeExpenseSummary {
 
 /**
  * 收支加總（L01 本月收支、R01 月總覽用）。轉帳只是錢在自己帳戶之間移動，不計入收入或支出。
+ * T12 退款（refundOfId）不算收入，而是從支出扣掉（淨額），規則同 currency.ts 的 incomeExpenseEffect。
  * 金額是整數最小單位，只做整數加減。注意：不同幣別的金額直接相加沒有意義，
  * 這裡只給同一幣別的交易用；多幣別要換算成主幣別請用 currency.ts 的 sumIncomeExpenseInBase。
  */
@@ -548,7 +549,8 @@ export function sumIncomeExpense(transactions: readonly Transaction[]): IncomeEx
   let income = 0;
   let expense = 0;
   for (const tx of transactions) {
-    if (tx.type === "income") income += tx.amount;
+    if (tx.type === "income" && tx.refundOfId) expense -= tx.amount;
+    else if (tx.type === "income") income += tx.amount;
     else if (tx.type === "expense") expense += tx.amount;
   }
   return { income, expense, net: income - expense };

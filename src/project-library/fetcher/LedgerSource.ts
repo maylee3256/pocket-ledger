@@ -83,6 +83,8 @@ export interface LedgerSource {
    * 一次寫入多筆交易、並刪除 deleteIds（T03：轉帳 + 手續費支出、清掉手續費時刪舊的那筆）。
    * 全部在同一個交易內完成：任何一筆不合法（LedgerIntegrityError）或寫入失敗，都不改任何資料。
    * 刪除不存在的 id 不報錯；同一個 id 同時在 txs 與 deleteIds 時以寫入為準。
+   * T12：txs 裡的支出改了分類或專案時，它的退款（refundOfId）在同一次寫入改成一樣的值
+   * （dataTransfer/refunds.ts 的 syncRefunds）；txs 裡明確給的退款以呼叫端為準。
    */
   saveTransactions(txs: readonly Transaction[], options?: SaveTransactionsOptions): Promise<void>;
   deleteTransaction(id: ID): Promise<void>;
