@@ -57,6 +57,7 @@ import { ExchangeRateField } from "./ExchangeRateField";
 import { ProjectPicker } from "./ProjectPicker";
 import { TagPicker } from "./TagPicker";
 import { TemplateBar } from "./TemplateBar";
+import { CopyTransactionButton } from "./CopyTransactionButton";
 import { RefundButton } from "./RefundButton";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
@@ -653,6 +654,7 @@ export function TransactionForm({
           onTextFocus={() => setEditingText(true)}
           onTextBlur={() => setEditingText(false)}
         />
+        <CopyTransactionButton transaction={transaction} />
         <RefundButton transaction={transaction} />
         {recurring?.extraFields(draft.date, {
           amountInput: draft.amountInput,

@@ -6,8 +6,9 @@
  * - 報表與預算把退款當「負的支出」（currency.ts 的 incomeExpenseEffect）：從原支出的分類與專案扣掉，
  *   日期用退款當天。所以 11 月買、12 月退，11 月的支出不變、12 月的支出少一筆（可能是負的）；
  *   取捨：歷史月份的數字不會因為之後的退款而改變，跟信用卡帳單、銀行明細的看法一致。
- * - categoryId、projectId 存原支出的值，報表用日期區間或專案索引查到退款時不必回頭找原交易；
- *   原支出改了分類或專案，saveTransactions 會一併改它的退款（refundSourcesToSync + syncRefunds）。
+ * - categoryId、projectId、tagIds 存原支出的值，報表用日期區間、專案索引或標籤篩選查到退款時
+ *   不必回頭找原交易（R06 標籤排行因此也扣得到退款）；原支出改了分類、專案或標籤，
+ *   saveTransactions 會一併改它的退款（refundSourcesToSync + syncRefunds）。
  *
  * 限制：
  * - 只能對支出記退款（收入、轉帳、退款本身都不行）。
@@ -200,11 +201,13 @@ export function refundFromDraft(
     "baseAmount",
     "feeForTransferId",
     "installment",
+    "tagIds",
   ] as const) {
     delete transaction[key];
   }
   if (original.categoryId) transaction.categoryId = original.categoryId;
   if (original.projectId) transaction.projectId = original.projectId;
+  if (original.tagIds?.length) transaction.tagIds = [...original.tagIds];
   if (draft.time) transaction.time = draft.time;
   if (note) transaction.note = note;
 
@@ -222,7 +225,7 @@ export function refundFromDraft(
 }
 
 /**
- * 寫入前判斷：這次要存的支出裡，哪些改了分類或專案（跟資料庫原本的版本比）。
+ * 寫入前判斷：這次要存的支出裡，哪些改了分類、專案或標籤（跟資料庫原本的版本比）。
  * 沒有原版本（新增、復原刪掉的交易）的不算。
  * 回傳空的 Map 時不必再去找退款，一般存檔不會多一次全表掃描。
  */
@@ -235,14 +238,13 @@ export function refundSourcesToSync(
     if (tx.type !== "expense") continue;
     const prev = previousById.get(tx.id);
     if (!prev) continue;
-    if (prev.categoryId !== tx.categoryId || prev.projectId !== tx.projectId)
-      changed.set(tx.id, tx);
+    if (!sameRefundScope(prev, tx)) changed.set(tx.id, tx);
   }
   return changed;
 }
 
 /**
- * 把退款的分類、專案改成跟原支出一致。candidates 是可能的退款（呼叫端可以給全部交易）；
+ * 把退款的分類、專案、標籤改成跟原支出一致。candidates 是可能的退款（呼叫端可以給全部交易）；
  * skipIds 是這次寫入本來就要存的交易（呼叫端明確給的版本優先，不覆蓋）。只回傳真的有變的退款。
  */
 export function syncRefunds(
@@ -255,15 +257,24 @@ export function syncRefunds(
     if (!refund.refundOfId || options.skipIds?.has(refund.id)) continue;
     const original = originals.get(refund.refundOfId);
     if (!original) continue;
-    if (refund.categoryId === original.categoryId && refund.projectId === original.projectId) {
-      continue;
-    }
+    if (sameRefundScope(refund, original)) continue;
     const next: Transaction = { ...refund, updatedAt: options.now ?? Date.now() };
     delete next.categoryId;
     delete next.projectId;
+    delete next.tagIds;
     if (original.categoryId) next.categoryId = original.categoryId;
     if (original.projectId) next.projectId = original.projectId;
+    if (original.tagIds?.length) next.tagIds = [...original.tagIds];
     updated.push(next);
   }
   return updated;
+}
+
+/** 分類、專案、標籤（不計順序與重複）都相同；退款要跟原支出一致的就是這三項 */
+function sameRefundScope(
+  a: Pick<Transaction, "categoryId" | "projectId" | "tagIds">,
+  b: Pick<Transaction, "categoryId" | "projectId" | "tagIds">,
+): boolean {
+  const tags = (t: Pick<Transaction, "tagIds">) => [...new Set(t.tagIds ?? [])].sort().join("|");
+  return a.categoryId === b.categoryId && a.projectId === b.projectId && tags(a) === tags(b);
 }
