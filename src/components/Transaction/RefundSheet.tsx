@@ -7,6 +7,7 @@ import {
   BottomSheetBody,
   BottomSheetFooter,
 } from "@/components/BottomSheet/BottomSheet";
+import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
 import { useToast } from "@/components/Toast/ToastProvider";
@@ -17,6 +18,7 @@ import { appConfig } from "@/project-library/config/appConfig";
 import { useAmountFormatter } from "@/project-library/contexts/HideAmountsProvider";
 import { useLedgerSource } from "@/project-library/contexts/LedgerSourceProvider";
 import { allowsDecimal, amountToInput } from "@/project-library/dataTransfer/amountInput";
+import { transactionColor } from "@/project-library/dataTransfer/categoryColors";
 import { describeTransaction } from "@/project-library/dataTransfer/dailyGroups";
 import {
   draftFromRefund,
@@ -202,9 +204,12 @@ function RefundEditor({
           aria-label="原支出"
           className="flex items-center gap-3 rounded-xl border bg-card p-3"
         >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <CategoryBadge
+            color={transactionColor(original, accountsById, categoriesById)}
+            className="size-9"
+          >
             <CategoryIcon name={d.icon} className="size-4" />
-          </span>
+          </CategoryBadge>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">
               {d.title}

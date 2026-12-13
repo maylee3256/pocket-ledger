@@ -13,8 +13,9 @@ import {
   type CategoryBreakdown,
   type CategoryShare,
 } from "@/project-library/dataTransfer/categoryReport";
-import type { CategoryKind } from "@/project-library/interface/ledger";
+import type { Category, CategoryKind } from "@/project-library/interface/ledger";
 import { Chart, type ChartContext } from "./Chart";
+import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import { CHART_SERIES_COUNT, seriesColor, type ChartTheme } from "./chartTheme";
 import { echarts, type ECElementEvent } from "./echarts";
 
@@ -30,12 +31,15 @@ const KIND_LABEL: Record<CategoryKind, string> = { expense: "支出", income: "�
  */
 export function CategoryDrillPie({
   breakdown,
+  categories,
   kind,
   currency,
   emptyText,
   chartClassName = "h-56",
 }: {
   breakdown: CategoryBreakdown | undefined;
+  /** 用來查各扇區的分類色 */
+  categories: readonly Category[];
   kind: CategoryKind;
   currency: string;
   /** 沒有金額時顯示的文字 */
@@ -51,6 +55,14 @@ export function CategoryDrillPie({
   const pieShares = foldSmallShares(levelShares, CHART_SERIES_COUNT);
   const folded = pieShares.length < levelShares.length;
   const centerLabel = parent ? parent.name : `${KIND_LABEL[kind]}合計`;
+
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  /** 主分類用分類色；子分類只有自己選過色才用。其餘（未分類、未細分）回 undefined，用圖表色 */
+  function ownColor(share: CategoryShare): string | undefined {
+    const category = share.categoryId ? byId.get(share.categoryId) : undefined;
+    if (!category) return undefined;
+    return parent ? category.color : categoryColor(category);
+  }
 
   function drillInto(share: CategoryShare) {
     if (!parent && share.children.length > 0) setDrillKey(share.key);
@@ -94,7 +106,7 @@ export function CategoryDrillPie({
             key: share.key,
             name: share.name,
             value: share.amount,
-            itemStyle: { color: colorOf(theme, share, i) },
+            itemStyle: { color: ownColor(share) ?? colorOf(theme, share, i) },
           }))
           .filter((item) => item.value > 0),
       },
@@ -125,6 +137,7 @@ export function CategoryDrillPie({
           />
           <ShareList
             shares={levelShares}
+            colorFor={ownColor}
             total={levelTotal}
             coloredCount={folded ? CHART_SERIES_COUNT - 1 : pieShares.length}
             currency={currency}
@@ -145,12 +158,14 @@ function colorOf(theme: ChartTheme, share: CategoryShare, index: number): string
 /** 圖下方的列表：兼當圖例與數值表，每列顯示色點、名稱、占比、金額；有子分類的可點進去 */
 function ShareList({
   shares,
+  colorFor,
   total,
   coloredCount,
   currency,
   onDrill,
 }: {
   shares: CategoryShare[];
+  colorFor: (share: CategoryShare) => string | undefined;
   total: number;
   coloredCount: number;
   currency: string;
@@ -162,7 +177,7 @@ function ShareList({
         const canDrill = !!onDrill && share.children.length > 0;
         const content = (
           <>
-            <ColorDot index={i} colored={i < coloredCount} />
+            <ColorDot color={colorFor(share)} index={i} colored={i < coloredCount} />
             <CategoryIcon
               name={share.key === UNCATEGORIZED_KEY ? undefined : share.icon}
               className="size-4 shrink-0 text-muted-foreground"
@@ -200,12 +215,22 @@ function ShareList({
 }
 
 /** 列表的色點跟扇區同色（CSS 變數直接用，不必經過 ChartTheme） */
-function ColorDot({ index, colored }: { index: number; colored: boolean }) {
+function ColorDot({
+  color,
+  index,
+  colored,
+}: {
+  color: string | undefined;
+  index: number;
+  colored: boolean;
+}) {
   return (
     <span
       aria-hidden
       className="size-2.5 shrink-0 rounded-full"
-      style={{ backgroundColor: colored ? `var(--chart-${index + 1})` : "var(--chart-other)" }}
+      style={{
+        backgroundColor: color ?? (colored ? `var(--chart-${index + 1})` : "var(--chart-other)"),
+      }}
     />
   );
 }

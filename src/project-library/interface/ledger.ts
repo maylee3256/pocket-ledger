@@ -76,6 +76,8 @@ export interface Category {
   /** 兩層分類：有值代表子分類 */
   parentId?: ID;
   icon?: string;
+  /** 使用者選的顏色（#rrggbb）；沒有值用預設色（dataTransfer/categoryColors.ts）。不建索引 */
+  color?: string;
   archived: boolean;
   sortOrder: number;
 }

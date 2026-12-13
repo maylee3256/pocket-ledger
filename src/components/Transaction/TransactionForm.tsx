@@ -1,8 +1,10 @@
 "use client";
 
+import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { BottomSheetBody, BottomSheetFooter } from "@/components/BottomSheet/BottomSheet";
+import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Button } from "@/libs/design-system/components/button";
 import { Input } from "@/libs/design-system/components/input";
@@ -477,7 +479,9 @@ export function TransactionForm({
                         pressed={feeCategoryId === category.id}
                         onClick={() => update({ feeCategoryId: category.id })}
                       >
-                        <CategoryIcon name={category.icon} className="size-4" />
+                        <CategoryBadge color={categoryColor(category)} className="size-5">
+                          <CategoryIcon name={category.icon} className="size-3" />
+                        </CategoryBadge>
                         {label}
                       </Chip>
                     ))}
@@ -535,9 +539,12 @@ export function TransactionForm({
                     onClick={() => update({ categoryId: category.id })}
                     className="group flex min-w-0 flex-col items-center gap-1 rounded-lg py-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
-                    <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors group-aria-pressed:bg-primary group-aria-pressed:text-primary-foreground">
+                    <CategoryBadge
+                      color={categoryColor(category)}
+                      className="size-10 ring-offset-2 ring-offset-background group-aria-pressed:ring-2 group-aria-pressed:ring-foreground"
+                    >
                       <CategoryIcon name={category.icon} className="size-5" />
-                    </span>
+                    </CategoryBadge>
                     <span className="w-full truncate text-center text-xs group-aria-pressed:font-medium">
                       {category.name}
                     </span>
@@ -564,7 +571,12 @@ export function TransactionForm({
                     pressed={draft.categoryId === child.id}
                     onClick={() => update({ categoryId: child.id })}
                   >
-                    <CategoryIcon name={child.icon} className="size-4" />
+                    <CategoryBadge
+                      color={categoryColor(child, selectedNode.category)}
+                      className="size-5"
+                    >
+                      <CategoryIcon name={child.icon} className="size-3" />
+                    </CategoryBadge>
                     {child.name}
                   </Chip>
                 ))}

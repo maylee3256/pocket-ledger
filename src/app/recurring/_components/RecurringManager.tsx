@@ -1,8 +1,10 @@
 "use client";
 
+import { transactionColor } from "@/project-library/dataTransfer/categoryColors";
 import { useEffect, useState } from "react";
 import dayjs from "dayjs";
 import { ChevronRight, Plus, Repeat } from "lucide-react";
+import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
@@ -118,13 +120,20 @@ export function RecurringManager() {
                   aria-label={`修改週期交易「${title}」`}
                   className="flex min-h-14 w-full items-center gap-3 px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                  <CategoryBadge
+                    color={transactionColor(
+                      transactionFromRule(rule),
+                      accountsById,
+                      categoriesById,
+                    )}
+                    className="size-9"
+                  >
                     {rule.template.type === "transfer" ? (
                       <Repeat className="size-4" aria-hidden />
                     ) : (
                       <CategoryIcon name={d.icon} className="size-4" />
                     )}
-                  </span>
+                  </CategoryBadge>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className={cn("truncate", ended && "text-muted-foreground")}>
                       {title}

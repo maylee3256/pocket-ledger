@@ -4,7 +4,6 @@ import { AppShell } from "@/components/Layout/AppShell";
 import { PwaRegistrar } from "@/components/Pwa/PwaRegistrar";
 import { appConfig, withBasePath } from "@/project-library/config/appConfig";
 import { AppProvider } from "@/project-library/contexts";
-import { accentInitScript } from "@/project-library/contexts/AccentColorProvider";
 import { themeInitScript } from "@/project-library/contexts/ThemeProvider";
 import "@/styles/globals.css";
 
@@ -45,12 +44,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="zh-Hant-TW"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-      // themeInitScript / accentInitScript 會在 hydrate 前改 <html> 的 class 與 data-accent
+      // themeInitScript 會在 hydrate 前改 <html> 的 class
       suppressHydrationWarning
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-        <script dangerouslySetInnerHTML={{ __html: accentInitScript }} />
       </head>
       <body className="min-h-full">
         <PwaRegistrar />

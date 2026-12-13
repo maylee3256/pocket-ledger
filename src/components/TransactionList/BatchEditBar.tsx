@@ -1,5 +1,6 @@
 "use client";
 
+import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { Tag, Trash2, WalletCards } from "lucide-react";
 import {
@@ -7,6 +8,7 @@ import {
   BottomSheetBody,
   BottomSheetFooter,
 } from "@/components/BottomSheet/BottomSheet";
+import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import {
   useDeleteTransactions,
@@ -245,7 +247,9 @@ function BatchCategorySheet({
                   disabled={busy || countType(kind) === 0}
                   onClick={() => apply(category.id)}
                 >
-                  <CategoryIcon name={category.icon} className="size-4 text-primary" />
+                  <CategoryBadge color={categoryColor(category)} className="size-6">
+                    <CategoryIcon name={category.icon} className="size-3.5" />
+                  </CategoryBadge>
                   <span className="font-medium">{category.name}</span>
                 </OptionButton>
                 {children.length > 0 && (

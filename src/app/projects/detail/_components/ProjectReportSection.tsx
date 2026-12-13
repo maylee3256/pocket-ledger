@@ -12,6 +12,7 @@ import {
   type ProjectTimelineBucket,
   type TimelineUnit,
 } from "@/project-library/dataTransfer/projectReport";
+import type { Category } from "@/project-library/interface/ledger";
 import type { ProjectDetailData } from "./ProjectDetail";
 
 /**
@@ -35,7 +36,11 @@ export function ProjectReportSection({ data }: { data: ProjectDetailData }) {
 
   return (
     <>
-      <CategorySection breakdown={breakdown} currency={currency} />
+      <CategorySection
+        breakdown={breakdown}
+        categories={[...categoriesById.values()]}
+        currency={currency}
+      />
       <TimelineSection unit={timeline.unit} buckets={timeline.buckets} currency={currency} />
     </>
   );
@@ -43,9 +48,11 @@ export function ProjectReportSection({ data }: { data: ProjectDetailData }) {
 
 function CategorySection({
   breakdown,
+  categories,
   currency,
 }: {
   breakdown: CategoryBreakdown;
+  categories: Category[];
   currency: string;
 }) {
   return (
@@ -55,6 +62,7 @@ function CategorySection({
       </h2>
       <CategoryDrillPie
         breakdown={breakdown}
+        categories={categories}
         kind="expense"
         currency={currency}
         emptyText="這個專案沒有支出"

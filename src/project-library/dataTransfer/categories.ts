@@ -1,4 +1,5 @@
 import type { Budget, Category, CategoryKind, ID, RecurringRule } from "../interface/ledger";
+import { isHexColor } from "./categoryColors";
 import { LedgerIntegrityError } from "./ledgerIntegrity";
 import { compareBySortOrder } from "./transactionQuery";
 
@@ -119,6 +120,10 @@ export function validateCategory(draft: Category, categories: readonly Category[
   if (!name) throw new CategoryRuleError("請輸入分類名稱");
   if (name.length > CATEGORY_NAME_MAX_LENGTH) {
     throw new CategoryRuleError(`分類名稱最多 ${CATEGORY_NAME_MAX_LENGTH} 個字`);
+  }
+
+  if (draft.color !== undefined && !isHexColor(draft.color)) {
+    throw new CategoryRuleError("顏色格式不正確");
   }
 
   const others = categories.filter((c) => c.id !== draft.id);

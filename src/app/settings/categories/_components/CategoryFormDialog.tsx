@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { Archive, ArchiveRestore, Merge, Trash2 } from "lucide-react";
+import { CategoryColorPicker } from "@/components/Category/CategoryColorPicker";
 import { CategoryIconPicker } from "@/components/Category/CategoryIconPicker";
 import { FALLBACK_CATEGORY_ICON } from "@/components/Category/categoryIcons";
 import { Button } from "@/libs/design-system/components/button";
@@ -20,6 +21,7 @@ import {
   nextSortOrder,
   validateCategory,
 } from "@/project-library/dataTransfer/categories";
+import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import { categoryMergeTargets } from "@/project-library/dataTransfer/categoryMerge";
 import type { Category, CategoryKind, ID } from "@/project-library/interface/ledger";
 
@@ -56,6 +58,7 @@ export function CategoryFormDialog({
   const kind = existing?.kind ?? target.kind!;
   const [name, setName] = useState(existing?.name ?? "");
   const [icon, setIcon] = useState<string>(existing?.icon ?? FALLBACK_CATEGORY_ICON);
+  const [color, setColor] = useState(existing?.color);
   const [parentId, setParentId] = useState<ID | "">(existing?.parentId ?? target.parentId ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -121,6 +124,7 @@ export function CategoryFormDialog({
             : nextSortOrder(categories, kind, nextParent),
       };
       if (nextParent) draft.parentId = nextParent;
+      if (color) draft.color = color;
       validateCategory(draft, categories);
       await source.saveCategory(draft);
     });
@@ -137,7 +141,9 @@ export function CategoryFormDialog({
           <DialogTitle>
             {existing ? "編輯分類" : parentId ? `新增${kindLabel}子分類` : `新增${kindLabel}主分類`}
           </DialogTitle>
-          <DialogDescription className="sr-only">分類名稱、所屬主分類與圖示</DialogDescription>
+          <DialogDescription className="sr-only">
+            分類名稱、所屬主分類、顏色與圖示
+          </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -174,6 +180,20 @@ export function CategoryFormDialog({
               </span>
             )}
           </label>
+
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium">顏色</span>
+            <CategoryColorPicker
+              value={color}
+              fallback={categoryColor(
+                { id: existing?.id ?? "", name, kind, archived: false, sortOrder: 0 },
+                categories.find((c) => c.id === parentId),
+              )}
+              // 還沒存檔的支出主分類沒有 id，預設色要存檔後才確定
+              fallbackUnknown={!existing && kind === "expense" && !parentId}
+              onChange={setColor}
+            />
+          </div>
 
           <div className="space-y-1.5">
             <span className="text-sm font-medium">圖示</span>

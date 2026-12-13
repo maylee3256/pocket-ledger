@@ -1,6 +1,5 @@
 import { Bookmark, CalendarRange, Hash, PiggyBank, Repeat } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
-import { AccentColorSelect } from "./_components/AccentColorSelect";
 import { BackupSection } from "./_components/BackupSection";
 import { CategoriesLink } from "./_components/CategoriesLink";
 import { FeatureLink } from "./_components/FeatureLink";
@@ -16,7 +15,6 @@ export default function Page() {
     <>
       <PageHeader title="設定" />
       <ThemeModeSelect />
-      <AccentColorSelect />
       <StorageStatus />
       <BackupSection />
       <CategoriesLink />

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Check } from "lucide-react";
+import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
 import { RefundSheet } from "@/components/Transaction/RefundSheet";
@@ -10,6 +11,7 @@ import { useTransactionForm } from "@/components/Transaction/TransactionFormProv
 import { useRefundOriginals } from "@/components/Transaction/useRefundOriginals";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
+import { transactionColor } from "@/project-library/dataTransfer/categoryColors";
 import {
   describeTransaction,
   formatDayHeading,
@@ -254,18 +256,13 @@ function TransactionRow({
           {selected && <Check className="size-3.5" strokeWidth={3} />}
         </span>
       )}
-      <span
-        className={cn(
-          "flex size-9 shrink-0 items-center justify-center rounded-full",
-          isTransfer ? "bg-muted text-muted-foreground" : "bg-primary/10 text-primary",
-        )}
-      >
+      <CategoryBadge color={transactionColor(tx, accountsById, categoriesById)} className="size-9">
         {isTransfer ? (
           <ArrowLeftRight className="size-4" aria-hidden />
         ) : (
           <CategoryIcon name={d.icon} className="size-4" />
         )}
-      </span>
+      </CategoryBadge>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-sm font-medium" title={d.fullTitle}>
           {tx.refundOfId && (

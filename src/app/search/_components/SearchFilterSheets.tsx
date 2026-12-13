@@ -1,5 +1,6 @@
 "use client";
 
+import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import { useId, type ReactNode } from "react";
 import { Check, Hash } from "lucide-react";
 import {
@@ -7,6 +8,7 @@ import {
   BottomSheetBody,
   BottomSheetFooter,
 } from "@/components/BottomSheet/BottomSheet";
+import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Button } from "@/libs/design-system/components/button";
 import { Input } from "@/libs/design-system/components/input";
@@ -294,9 +296,9 @@ export function CategoryFilterSheet({
                           onChange((ids) => toggleCategoryId(ids, category.id, childIdsOf))
                         }
                       >
-                        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                        <CategoryBadge color={categoryColor(category)} className="size-7">
                           <CategoryIcon name={category.icon} className="size-4" />
-                        </span>
+                        </CategoryBadge>
                         <span className="min-w-0 truncate font-medium">{category.name}</span>
                         {archivedLabel(category)}
                       </OptionRow>
@@ -312,10 +314,15 @@ export function CategoryFilterSheet({
                               onClick={() => onChange((ids) => toggleId(ids, child.id))}
                               className="flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
                             >
-                              <CategoryIcon
-                                name={child.icon ?? category.icon}
-                                className="size-3.5"
-                              />
+                              <CategoryBadge
+                                color={categoryColor(child, category)}
+                                className="size-5"
+                              >
+                                <CategoryIcon
+                                  name={child.icon ?? category.icon}
+                                  className="size-3"
+                                />
+                              </CategoryBadge>
                               {child.name}
                               {child.archived && (
                                 <span className="text-muted-foreground">（封存）</span>

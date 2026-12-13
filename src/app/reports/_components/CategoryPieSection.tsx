@@ -36,6 +36,7 @@ export function CategoryPieSection({ data }: { data: MonthReportData | undefined
       <CategoryDrillPie
         key={kind}
         breakdown={breakdown}
+        categories={data?.categories ?? []}
         kind={kind}
         currency={currency}
         emptyText={data ? `這個月沒有${KIND_LABEL[kind]}` : "載入中…"}

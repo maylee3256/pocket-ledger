@@ -98,6 +98,7 @@ export function CategoryManager() {
                     <li key={child.id}>
                       <CategoryRow
                         category={child}
+                        parent={node.category}
                         parentArchived={node.category.archived}
                         isFirst={j === 0}
                         isLast={j === node.children.length - 1}

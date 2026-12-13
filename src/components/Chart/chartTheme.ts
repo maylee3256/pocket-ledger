@@ -76,7 +76,7 @@ function readTheme(): ChartTheme {
   };
 }
 
-// <html> 的 class（.dark）與 data-accent 一變就重讀；快照要快取，useSyncExternalStore 才不會無限重畫
+// <html> 的 class（.dark）一變就重讀；快照要快取，useSyncExternalStore 才不會無限重畫
 let cached: ChartTheme | null = null;
 const listeners = new Set<() => void>();
 let observer: MutationObserver | null = null;
@@ -90,7 +90,7 @@ function subscribe(listener: () => void) {
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "data-accent", "style"],
+      attributeFilter: ["class", "style"],
     });
   }
   return () => {
