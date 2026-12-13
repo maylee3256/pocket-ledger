@@ -2,8 +2,10 @@ import {
   assertValidAccount,
   assertValidBackup,
   assertValidTag,
+  assertValidTemplate,
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
+import { sortTemplates } from "../dataTransfer/transactionPrefill";
 import {
   removeTagFromRecurring,
   removeTagFromTemplate,
@@ -177,6 +179,17 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       return txs.length;
     },
 
+    async listTemplates() {
+      return sortTemplates(values(templates));
+    },
+    async saveTemplate(template) {
+      assertValidTemplate(template);
+      templates.set(template.id, structuredClone(template));
+    },
+    async deleteTemplate(id) {
+      templates.delete(id);
+    },
+
     async listTransactions(query?: TransactionQuery) {
       // 分類展開與名稱比對要用到的資料只在需要時才複製
       const context = queryNeedsContext(query)
@@ -262,7 +275,7 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
         budgets: values(budgets),
         recurring: values(recurring),
         tags: sortTags(values(tags)),
-        templates: values(templates).sort(compareBySortOrder),
+        templates: sortTemplates(values(templates)),
       };
     },
     async importAll(backup) {

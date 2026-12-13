@@ -11,6 +11,7 @@ import type {
   RecurringRule,
   Tag,
   Transaction,
+  TransactionTemplate,
   TransactionType,
 } from "../interface/ledger";
 
@@ -65,6 +66,16 @@ export interface LedgerSource {
    * 刪除不存在的 id 不報錯、回 0。
    */
   deleteTag(id: ID): Promise<number>;
+
+  /** T09 記帳範本；依 sortOrder 排序 */
+  listTemplates(): Promise<TransactionTemplate[]>;
+  /**
+   * 新增或更新（同 id 覆蓋）。名稱空白、金額不是正整數丟 LedgerIntegrityError；
+   * 重複名稱由呼叫端先用 transactionPrefill.ts 的 validateTemplateName 檢查。
+   */
+  saveTemplate(template: TransactionTemplate): Promise<void>;
+  /** 刪除範本；不影響任何交易。刪除不存在的 id 不報錯 */
+  deleteTemplate(id: ID): Promise<void>;
 
   listTransactions(query?: TransactionQuery): Promise<Transaction[]>;
   saveTransaction(tx: Transaction): Promise<void>;

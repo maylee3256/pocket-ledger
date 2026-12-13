@@ -13,6 +13,7 @@ import type {
   RecurringRule,
   Tag,
   Transaction,
+  TransactionTemplate,
 } from "../interface/ledger";
 import type { LedgerSource, TransactionQuery } from "./LedgerSource";
 import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
@@ -928,6 +929,64 @@ export function runLedgerSourceContract(
           transactions: [tx({ id: "a", tagIds: ["trip"] })],
         });
         expect(await source.listTags()).toEqual([tag("trip", "旅行")]);
+      });
+    });
+
+    describe("記帳範本（T09）", () => {
+      const template = (o: Partial<TransactionTemplate> = {}): TransactionTemplate => ({
+        id: "tpl",
+        name: "早餐",
+        sortOrder: 0,
+        createdAt: 1,
+        prefill: { type: "expense", amount: 60, accountId: "cash", categoryId: "food" },
+        ...o,
+      });
+
+      it("存入後依 sortOrder 讀回；同 id 再存是更新；刪除不存在的 id 不報錯", async () => {
+        await source.saveTemplate(template({ id: "b", name: "午餐", sortOrder: 1 }));
+        await source.saveTemplate(template({ id: "a", sortOrder: 0 }));
+        await source.saveTemplate(template({ id: "b", name: "便當", sortOrder: 1 }));
+        expect((await source.listTemplates()).map((t) => [t.id, t.name])).toEqual([
+          ["a", "早餐"],
+          ["b", "便當"],
+        ]);
+        await source.deleteTemplate("a");
+        await source.deleteTemplate("missing");
+        expect((await source.listTemplates()).map((t) => t.id)).toEqual(["b"]);
+      });
+
+      it("可選欄位原樣保存（轉帳手續費、標籤、沒有金額）", async () => {
+        const transfer = template({
+          prefill: {
+            type: "transfer",
+            accountId: "cash",
+            toAccountId: "bank",
+            fee: { amount: 15, categoryId: "fee" },
+            tagIds: ["trip"],
+          },
+        });
+        await source.saveTemplate(transfer);
+        expect(await source.listTemplates()).toEqual([transfer]);
+      });
+
+      it("名稱空白、金額不是正整數時拒絕", async () => {
+        await expect(source.saveTemplate(template({ name: " " }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+        await expect(
+          source.saveTemplate(template({ prefill: { type: "expense", amount: 1.5 } })),
+        ).rejects.toThrow(LedgerIntegrityError);
+        expect(await source.listTemplates()).toEqual([]);
+      });
+
+      it("匯出再還原保留範本", async () => {
+        await source.saveTemplate(template());
+        const backup = await source.exportAll();
+        expect(backup.templates).toEqual([template()]);
+        await source.importAll(emptyBackup());
+        expect(await source.listTemplates()).toEqual([]);
+        await source.importAll(backup);
+        expect(await source.listTemplates()).toEqual([template()]);
       });
     });
 

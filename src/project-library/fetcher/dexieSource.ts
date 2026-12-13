@@ -3,8 +3,10 @@ import {
   assertValidAccount,
   assertValidBackup,
   assertValidTag,
+  assertValidTemplate,
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
+import { sortTemplates } from "../dataTransfer/transactionPrefill";
 import {
   removeTagFromRecurring,
   removeTagFromTemplate,
@@ -221,6 +223,17 @@ export function createDexieSource(
       );
     },
 
+    async listTemplates() {
+      return sortTemplates(await db.templates.toArray());
+    },
+    async saveTemplate(template) {
+      assertValidTemplate(template);
+      await db.templates.put(template);
+    },
+    async deleteTemplate(id) {
+      await db.templates.delete(id);
+    },
+
     async listTransactions(query?: TransactionQuery) {
       // 有專案就用 projectId 索引、有期間就用 date 索引先縮小範圍，其餘條件交給共用的純函式。
       // 分類條件與關鍵字要用到帳戶、分類資料（L02），在同一個唯讀交易內一起讀，資料才一致。
@@ -334,7 +347,7 @@ export function createDexieSource(
         budgets: await db.budgets.toArray(),
         recurring: await db.recurring.toArray(),
         tags: sortTags(await db.tags.toArray()),
-        templates: (await db.templates.toArray()).sort(compareBySortOrder),
+        templates: sortTemplates(await db.templates.toArray()),
       }));
     },
     async importAll(input) {
