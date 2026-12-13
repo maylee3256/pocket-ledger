@@ -3,7 +3,7 @@
  * 新圖表（R03 長條／折線、R04、R08）在這裡加上對應的 Chart 與 Component，其他檔案不要直接
  * import "echarts"（整包）。
  */
-import { BarChart, PieChart } from "echarts/charts";
+import { BarChart, LineChart, PieChart } from "echarts/charts";
 import {
   GridComponent,
   LegendComponent,
@@ -15,10 +15,12 @@ import { CanvasRenderer } from "echarts/renderers";
 
 echarts.use([
   PieChart,
-  // R03 收支趨勢、R04 期間比較的長條圖；直角座標要 Grid，系列切換要 Legend
+  // R03 收支趨勢、R04 期間比較、R05 專案時間分布的長條圖；直角座標要 Grid，系列切換要 Legend
   BarChart,
   GridComponent,
   LegendComponent,
+  // R08 淨資產走勢（折線）
+  LineChart,
   TitleComponent,
   TooltipComponent,
   CanvasRenderer,

@@ -11,6 +11,7 @@ import type { Account, Category, Transaction } from "@/project-library/interface
 import { CategoryPieSection } from "./CategoryPieSection";
 import { IncomeTrendSection } from "./IncomeTrendSection";
 import { MonthlyOverviewSection } from "./MonthlyOverviewSection";
+import { NetWorthTrendSection } from "./NetWorthTrendSection";
 import { PeriodCompareSection } from "./PeriodCompareSection";
 import { ReportMonthSwitcher } from "./ReportMonthSwitcher";
 
@@ -68,6 +69,7 @@ export function ReportsView() {
       <CategoryPieSection data={current} />
       <IncomeTrendSection month={month} />
       <PeriodCompareSection month={month} />
+      <NetWorthTrendSection />
     </div>
   );
 }

@@ -28,6 +28,7 @@ import type {
   Transaction,
 } from "@/project-library/interface/ledger";
 import { ProjectFormDialog } from "../../_components/ProjectFormDialog";
+import { ProjectReportSection } from "./ProjectReportSection";
 
 /**
  * 一個專案頁要用的資料，查一次、分給各區塊。R05 專案報表的分類分布、時間分布
@@ -137,7 +138,8 @@ export function ProjectDetail() {
       }
     >
       <ProjectSummarySection data={data} />
-      {/* R05：分類分布、時間分布的區塊放在這裡（總覽之下、交易列表之上） */}
+      {/* R05：分類支出、時間分布（總覽之下、交易列表之上） */}
+      <ProjectReportSection data={data} />
       <ProjectTransactionsSection data={data} />
 
       {editing && (
