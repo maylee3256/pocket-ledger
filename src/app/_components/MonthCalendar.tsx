@@ -18,13 +18,14 @@ import {
   type MonthKey,
   type MonthlyLedger,
 } from "@/project-library/dataTransfer/dailyGroups";
-import type { Account, Category, ID, ISODate } from "@/project-library/interface/ledger";
+import type { Account, Category, Project, ID, ISODate } from "@/project-library/interface/ledger";
 
 export interface MonthCalendarProps {
   month: MonthKey;
   ledger: MonthlyLedger;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
+  projectsById: ReadonlyMap<ID, Project>;
 }
 
 /**
@@ -32,7 +33,7 @@ export interface MonthCalendarProps {
  * 點日期在下方用共用的 DailyTransactionList 列出當日交易，點一下編輯、左滑刪除都照舊。
  * 格子排法在 dataTransfer/calendar.ts（有月初月底、跨年、閏年的測試），這裡只負責畫。
  */
-export function MonthCalendar({ month, ledger, accountsById, categoriesById }: MonthCalendarProps) {
+export function MonthCalendar({ month, ledger, accountsById, categoriesById, projectsById }: MonthCalendarProps) {
   const amountText = useAmountFormatter();
   const today = dayjs().format("YYYY-MM-DD");
   // 選取的日期跟著月份走：切到別的月份就換成該月的預設（本月是今天，其他月份先不選）
@@ -64,9 +65,8 @@ export function MonthCalendar({ month, ledger, accountsById, categoriesById }: M
             const hasTransactions = groupsByDate.has(cell.date);
             const isSelected = cell.date === selected;
             const isToday = cell.date === today;
-            const label = `${formatDayHeading(cell.date)}${
-              expense ? `，支出 ${amountText(expense, currency)}` : ""
-            }${hasTransactions ? "" : "，沒有交易"}`;
+            const label = `${formatDayHeading(cell.date)}${expense ? `，支出 ${amountText(expense, currency)}` : ""
+              }${hasTransactions ? "" : "，沒有交易"}`;
             return (
               <button
                 key={cell.date}
@@ -115,6 +115,7 @@ export function MonthCalendar({ month, ledger, accountsById, categoriesById }: M
             groups={[selectedGroup]}
             accountsById={accountsById}
             categoriesById={categoriesById}
+            projectsById={projectsById}
           />
         ) : (
           <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">

@@ -29,7 +29,7 @@ import {
   type MonthKey,
 } from "@/project-library/dataTransfer/dailyGroups";
 import { todayISO } from "@/project-library/dataTransfer/transactions";
-import type { Account, Category, ID, Transaction } from "@/project-library/interface/ledger";
+import type { Account, Category, ID, Project, Transaction } from "@/project-library/interface/ledger";
 import type { LedgerSource } from "@/project-library/fetcher/LedgerSource";
 import { CreditCardStatementSection } from "./CreditCardStatementSection";
 
@@ -37,6 +37,7 @@ interface LoadedDetail {
   id: ID;
   accounts: Account[];
   categories: Category[];
+  projects: Project[];
   transactions: Transaction[];
 }
 
@@ -65,10 +66,11 @@ export function AccountDetail() {
     Promise.all([
       source.listAccounts(),
       source.listCategories(),
+      source.listProjects(),
       source.listTransactions({ accountId: id }),
     ])
-      .then(([accounts, categories, transactions]) => {
-        if (!cancelled) setLoaded({ id, accounts, categories, transactions });
+      .then(([accounts, categories, projects, transactions]) => {
+        if (!cancelled) setLoaded({ id, accounts, categories, projects, transactions });
       })
       .catch((e: unknown) => {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : "讀取失敗");
@@ -136,6 +138,7 @@ export function AccountDetail() {
   const shown = selectedMonth === ALL ? months : months.filter((m) => m.month === selectedMonth);
   const accountsById = new Map(current.accounts.map((a) => [a.id, a]));
   const categoriesById = new Map(current.categories.map((c) => [c.id, c]));
+  const projectsById = new Map(current.projects.map((p) => [p.id, p]));
 
   return (
     <DetailShell title={account.name}>
@@ -193,6 +196,7 @@ export function AccountDetail() {
               account={account}
               accountsById={accountsById}
               categoriesById={categoriesById}
+              projectsById={projectsById}
               byId={ledger.byId}
               reconcile={
                 // 換帳戶時 reconcileMode 不會重置，這裡也要擋非信用卡
@@ -277,6 +281,7 @@ function MonthSection({
   account,
   accountsById,
   categoriesById,
+  projectsById,
   byId,
   reconcile,
 }: {
@@ -284,6 +289,7 @@ function MonthSection({
   account: Account;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
+  projectsById: ReadonlyMap<ID, Project>;
   byId: ReadonlyMap<ID, AccountLedgerEntry>;
   /** A05 對帳模式：點一列切換「已核對」，不開編輯、不能左滑刪除 */
   reconcile?: { onToggle: (tx: Transaction) => void; onToggleDay: (group: DailyGroup) => void };
@@ -324,6 +330,7 @@ function MonthSection({
         groups={groups}
         accountsById={accountsById}
         categoriesById={categoriesById}
+        projectsById={projectsById}
         selectedIds={reconciledIds}
         onSelect={reconcile?.onToggle}
         onToggleDay={reconcile?.onToggleDay}

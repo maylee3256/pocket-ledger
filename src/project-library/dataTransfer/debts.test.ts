@@ -214,7 +214,7 @@ describe("提示與顯示", () => {
 
   it("列表標題：跟對象之間的轉帳顯示「應收應付」", () => {
     const byId = new Map(accounts.map((a) => [a.id, a]));
-    const display = describeTransaction(entry({ action: "lend" }), byId, new Map());
+    const display = describeTransaction(entry({ action: "lend" }), byId, new Map(), new Map());
     expect(display.title).toBe("應收應付");
     expect(display.accountLabel).toBe("bank → 小美");
   });

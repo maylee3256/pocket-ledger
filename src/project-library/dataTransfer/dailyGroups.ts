@@ -9,6 +9,7 @@ import type {
   CurrencyCode,
   ID,
   ISODate,
+  Project,
   Transaction,
 } from "../interface/ledger";
 import { isAdjustmentAccount, isDebtAccount } from "./accounts";
@@ -146,6 +147,8 @@ export interface TransactionDisplay {
   secondary?: { amount: number; currency: CurrencyCode; approx: boolean };
   /** T13：外幣收支缺匯率（T13 之前的舊資料），不計入加總；列表標示讓使用者知道要補 */
   missingRate?: boolean;
+  /** 專案說明 */
+  projectLabel?: string;
 }
 
 const UNKNOWN_ACCOUNT = "（帳戶已刪除）";
@@ -160,10 +163,12 @@ export function describeTransaction(
   tx: Transaction,
   accountsById: ReadonlyMap<ID, Account>,
   categoriesById: ReadonlyMap<ID, Category>,
+  projectsById: ReadonlyMap<ID, Project>,
   /** 主幣別；給了才會算外幣收支的 secondary（換算金額） */
   primaryCurrency?: CurrencyCode,
 ): TransactionDisplay {
   const account = accountsById.get(tx.accountId);
+  const project = tx.projectId ? projectsById?.get(tx.projectId) : undefined;
   const accountName = account?.name ?? UNKNOWN_ACCOUNT;
   if (tx.type === "transfer") {
     const to = tx.toAccountId ? accountsById.get(tx.toAccountId) : undefined;
@@ -186,6 +191,7 @@ export function describeTransaction(
         to && tx.toAmount !== undefined && to.currency !== account?.currency
           ? { amount: transferInAmount(tx), currency: to.currency, approx: false }
           : undefined,
+      projectLabel: project?.name ?? undefined
     };
   }
   const category = tx.categoryId ? categoriesById.get(tx.categoryId) : undefined;
@@ -204,5 +210,6 @@ export function describeTransaction(
         ? { amount: tx.baseAmount, currency: primaryCurrency, approx: true }
         : undefined,
     missingRate: isForeign && tx.baseAmount === undefined,
+    projectLabel: project?.name ?? undefined
   };
 }

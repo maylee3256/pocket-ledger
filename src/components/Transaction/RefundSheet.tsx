@@ -31,7 +31,7 @@ import {
   type RefundDraftErrors,
 } from "@/project-library/dataTransfer/refunds";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "@/project-library/dataTransfer/transactions";
-import type { Account, Category, Transaction } from "@/project-library/interface/ledger";
+import type { Account, Category, Project, Transaction } from "@/project-library/interface/ledger";
 import { useDeleteTransaction } from "./TransactionDeletionProvider";
 
 /**
@@ -90,6 +90,7 @@ export function RefundSheet({
 interface Loaded {
   accounts: Account[];
   categories: Category[];
+  projects: Project[];
   transactions: Transaction[];
   original?: Transaction;
 }
@@ -116,12 +117,12 @@ function RefundEditor({
   useEffect(() => {
     let cancelled = false;
     // 從資料庫重讀：還能退多少要看最新的退款，不用畫面上可能過時的資料
-    Promise.all([source.listAccounts(), source.listCategories(), source.listTransactions()])
-      .then(([accounts, categories, transactions]) => {
+    Promise.all([source.listAccounts(), source.listCategories(), source.listProjects(), source.listTransactions()])
+      .then(([accounts, categories, projects, transactions]) => {
         if (cancelled) return;
         const originalId = givenOriginal?.id ?? refund?.refundOfId;
         const original = transactions.find((t) => t.id === originalId);
-        setLoaded({ accounts, categories, transactions, original });
+        setLoaded({ accounts, categories, projects, transactions, original });
         if (original) {
           setDraft(
             refund
@@ -141,7 +142,7 @@ function RefundEditor({
   if (!loaded) {
     return <p className="p-8 text-center text-sm text-muted-foreground">讀取中…</p>;
   }
-  const { original, accounts, categories, transactions } = loaded;
+  const { original, accounts, categories, projects, transactions } = loaded;
   if (!original || !draft) {
     return (
       <BottomSheetBody>
@@ -154,7 +155,8 @@ function RefundEditor({
 
   const accountsById = new Map(accounts.map((a) => [a.id, a]));
   const categoriesById = new Map(categories.map((c) => [c.id, c]));
-  const d = describeTransaction(original, accountsById, categoriesById);
+  const projectsById = new Map(projects.map((c) => [c.id, c]));
+  const d = describeTransaction(original, accountsById, categoriesById, projectsById);
   const currency = d.currency ?? appConfig.defaultCurrency;
   const refunded = refundedAmount(original.id, transactions, refund?.id);
   const remaining = refundableAmount(original, transactions, refund?.id);

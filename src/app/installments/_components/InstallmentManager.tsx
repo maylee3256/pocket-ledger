@@ -22,13 +22,14 @@ import {
   type InstallmentGroup,
 } from "@/project-library/dataTransfer/installments";
 import { todayISO } from "@/project-library/dataTransfer/transactions";
-import type { Account, Category, CurrencyCode } from "@/project-library/interface/ledger";
+import type { Account, Category, CurrencyCode, Project } from "@/project-library/interface/ledger";
 import { InstallmentSheet } from "./InstallmentSheet";
 
 export interface InstallmentLists {
   groups: InstallmentGroup[];
   accounts: Account[];
   categories: Category[];
+  projects: Project[];
   /** 外幣 → 新分期的預設匯率（同幣別上一次用的值），跟記帳表單同一套 */
   rateDefaults: Map<CurrencyCode, string>;
 }
@@ -54,8 +55,13 @@ export function InstallmentManager() {
   useEffect(() => {
     let cancelled = false;
     // 分期沒有索引，讀全部交易在記憶體分組（同 D04 匯入比對指紋）
-    Promise.all([source.listTransactions(), source.listAccounts(), source.listCategories()])
-      .then(([transactions, accounts, categories]) => {
+    Promise.all([
+      source.listTransactions(),
+      source.listAccounts(),
+      source.listCategories(),
+      source.listProjects()
+    ])
+      .then(([transactions, accounts, categories, projects]) => {
         const primary = appConfig.defaultCurrency;
         const latest = latestRates(transactions, accounts, primary);
         const rateDefaults = new Map(
@@ -65,7 +71,7 @@ export function InstallmentManager() {
             .filter(([, r]) => r),
         );
         if (!cancelled) {
-          setLists({ groups: groupInstallments(transactions), accounts, categories, rateDefaults });
+          setLists({ groups: groupInstallments(transactions), accounts, categories, projects, rateDefaults });
         }
       })
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
@@ -79,6 +85,7 @@ export function InstallmentManager() {
 
   const accountsById = new Map(lists?.accounts.map((a) => [a.id, a]));
   const categoriesById = new Map(lists?.categories.map((c) => [c.id, c]));
+  const projectsById = new Map(lists?.projects.map((p) => [p.id, p]));
   const today = todayISO();
 
   return (
@@ -108,6 +115,7 @@ export function InstallmentManager() {
               { ...first, installment: undefined },
               accountsById,
               categoriesById,
+              projectsById
             );
             const paid = paidInstallmentCount(group, today);
             const done = paid >= group.transactions.length;

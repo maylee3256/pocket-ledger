@@ -25,7 +25,7 @@ import {
   suggestedDebtActions,
   type DebtAction,
 } from "@/project-library/dataTransfer/debts";
-import type { Account, Category, ID, Transaction } from "@/project-library/interface/ledger";
+import type { Account, Category, ID, Project, Transaction } from "@/project-library/interface/ledger";
 import { CounterpartyFormDialog } from "../../_components/CounterpartyFormDialog";
 import { DebtEntryDialog } from "../../_components/DebtEntryDialog";
 
@@ -33,6 +33,7 @@ interface Loaded {
   id: ID;
   accounts: Account[];
   categories: Category[];
+  projects: Project[];
   transactions: Transaction[];
 }
 
@@ -56,10 +57,11 @@ export function DebtDetail() {
     Promise.all([
       source.listAccounts(),
       source.listCategories(),
+      source.listProjects(),
       source.listTransactions({ accountId: id }),
     ])
-      .then(([accounts, categories, transactions]) => {
-        if (!cancelled) setLoaded({ id, accounts, categories, transactions });
+      .then(([accounts, categories, projects, transactions]) => {
+        if (!cancelled) setLoaded({ id, accounts, categories, projects, transactions });
       })
       .catch((e: unknown) => {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : "讀取失敗");
@@ -163,6 +165,7 @@ export function DebtDetail() {
             groups={groupTransactionsByDay(current.transactions, () => false)}
             accountsById={accountsById}
             categoriesById={new Map(current.categories.map((c) => [c.id, c]))}
+            projectsById={new Map(current.projects.map((p) => [p.id, p]))}
             showYear={showYear}
             renderAmount={(tx) => (
               <EntryAmount entry={ledger.byId.get(tx.id)} currency={counterparty.currency} />

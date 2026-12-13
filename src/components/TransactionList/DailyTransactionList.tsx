@@ -17,13 +17,14 @@ import {
   formatDayHeading,
   type DailyGroup,
 } from "@/project-library/dataTransfer/dailyGroups";
-import type { Account, Category, ID, Transaction } from "@/project-library/interface/ledger";
+import type { Account, Category, ID, Project, Transaction } from "@/project-library/interface/ledger";
 import { SwipeToDelete } from "./SwipeToDelete";
 
 export interface DailyTransactionListProps {
   groups: readonly DailyGroup[];
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
+  projectsById: ReadonlyMap<ID, Project>;
   /**
    * 點一筆交易。省略時預設開啟「修改交易」表單（L04）；
    * 想改成別的行為（例如批次選取）時傳入覆蓋。
@@ -60,6 +61,7 @@ export function DailyTransactionList({
   groups,
   accountsById,
   categoriesById,
+  projectsById,
   onSelect,
   renderAmount,
   showYear,
@@ -123,6 +125,7 @@ export function DailyTransactionList({
                     tx={tx}
                     accountsById={accountsById}
                     categoriesById={categoriesById}
+                    projectsById={projectsById}
                     original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
                     onSelect={select}
                     renderAmount={renderAmount}
@@ -138,12 +141,13 @@ export function DailyTransactionList({
                       )
                     }
                     onDelete={() => deleteTransaction(tx)}
-                    deleteLabel={`刪除${describeTransaction(tx, accountsById, categoriesById).title}`}
+                    deleteLabel={`刪除${describeTransaction(tx, accountsById, categoriesById, projectsById).title}`}
                   >
                     <TransactionRow
                       tx={tx}
                       accountsById={accountsById}
                       categoriesById={categoriesById}
+                      projectsById={projectsById}
                       original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
                       onSelect={select}
                       renderAmount={renderAmount}
@@ -154,6 +158,7 @@ export function DailyTransactionList({
                     tx={tx}
                     accountsById={accountsById}
                     categoriesById={categoriesById}
+                    projectsById={projectsById}
                     original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
                     renderAmount={renderAmount}
                   />
@@ -224,6 +229,7 @@ function TransactionRow({
   tx,
   accountsById,
   categoriesById,
+  projectsById,
   original,
   onSelect,
   renderAmount,
@@ -232,6 +238,7 @@ function TransactionRow({
   tx: Transaction;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
+  projectsById: ReadonlyMap<ID, Project>;
   /** T12：退款的原支出（讀到才有），副標題標出是哪一筆的退款 */
   original?: Transaction;
   onSelect?: (tx: Transaction) => void;
@@ -239,7 +246,7 @@ function TransactionRow({
   /** 選取模式（L05）才有值 */
   selected?: boolean;
 }) {
-  const d = describeTransaction(tx, accountsById, categoriesById, appConfig.defaultCurrency);
+  const d = describeTransaction(tx, accountsById, categoriesById, projectsById, appConfig.defaultCurrency);
   const isTransfer = tx.type === "transfer";
   const content = (
     <>
@@ -270,13 +277,16 @@ function TransactionRow({
               退款
             </span>
           )}
-          <span className="truncate">{d.title}</span>
+          <span className="truncate">
+            {d.title}
+            {tx.note ? `・${tx.note}` : ""}
+          </span>
         </span>
         <span className="block truncate text-xs text-muted-foreground">
           {tx.refundOfId && original && `${refundOfLabel(original)}・`}
-          {tx.time ? `${tx.time}・` : ""}
+          {/* {tx.time ? `${tx.time}・` : ""} */}
           {d.accountLabel}
-          {tx.note ? `・${tx.note}` : ""}
+          {d.projectLabel ? `・${d.projectLabel}` : ""}
         </span>
       </span>
       {renderAmount ? (

@@ -272,6 +272,7 @@ function ProjectTransactionsSection({ data }: { data: ProjectDetailData }) {
   // 專案常跨年或不在今年，日期標題不是全在今年就加年份
   const thisYear = String(new Date().getFullYear());
   const showYear = transactions.some((t) => !t.date.startsWith(thisYear));
+  const projectsById = new Map(data.projects.map((p) => [p.id, p]));
   return (
     <section aria-label="專案交易" className="space-y-2">
       <h2 className="px-1 text-sm font-semibold">交易</h2>
@@ -279,6 +280,7 @@ function ProjectTransactionsSection({ data }: { data: ProjectDetailData }) {
         groups={groups}
         accountsById={data.accountsById}
         categoriesById={data.categoriesById}
+        projectsById={projectsById}
         showYear={showYear}
       />
     </section>

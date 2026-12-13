@@ -20,7 +20,7 @@ import {
   monthRange,
   type MonthlyLedger,
 } from "@/project-library/dataTransfer/dailyGroups";
-import type { Account, Category, ID } from "@/project-library/interface/ledger";
+import type { Account, Category, ID, Project } from "@/project-library/interface/ledger";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
 import { BackupReminder } from "./BackupReminder";
 import { BudgetAlerts } from "./BudgetAlerts";
@@ -33,6 +33,7 @@ interface LoadedMonth {
   ledger: MonthlyLedger;
   accountsById: Map<ID, Account>;
   categoriesById: Map<ID, Category>;
+  projectsById: Map<ID, Project>;
 }
 
 /**
@@ -54,15 +55,17 @@ export function TransactionsHome() {
     Promise.all([
       source.listAccounts(),
       source.listCategories(),
+      source.listProjects(),
       source.listTransactions(monthRange(month)),
     ])
-      .then(([accounts, categories, transactions]) => {
+      .then(([accounts, categories, projects, transactions]) => {
         if (cancelled) return;
         setLoaded({
           month,
           ledger: buildMonthlyLedger(transactions, accounts, appConfig.defaultCurrency),
           accountsById: new Map(accounts.map((a) => [a.id, a])),
           categoriesById: new Map(categories.map((c) => [c.id, c])),
+          projectsById: new Map(projects.map((p) => [p.id, p]))
         });
       })
       .catch((e: unknown) => console.error("讀取本月明細失敗", e));
@@ -145,6 +148,7 @@ export function TransactionsHome() {
           ledger={current.ledger}
           accountsById={current.accountsById}
           categoriesById={current.categoriesById}
+          projectsById={current.projectsById}
         />
       )}
 
@@ -157,6 +161,7 @@ export function TransactionsHome() {
             groups={current.ledger.groups}
             accountsById={current.accountsById}
             categoriesById={current.categoriesById}
+            projectsById={current.projectsById}
           />
         ))}
     </div>

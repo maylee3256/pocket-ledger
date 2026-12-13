@@ -25,6 +25,7 @@ import type {
   Account,
   Category,
   CurrencyCode,
+  Project,
   RecurringRule,
 } from "@/project-library/interface/ledger";
 import { RecurringRuleSheet } from "./RecurringRuleSheet";
@@ -33,6 +34,7 @@ export interface RecurringLists {
   rules: RecurringRule[];
   accounts: Account[];
   categories: Category[];
+  projects: Project[];
   /** 外幣 → 新規則的預設匯率（同幣別上一次用的值），跟記帳表單同一套 */
   rateDefaults: Map<CurrencyCode, string>;
 }
@@ -58,8 +60,8 @@ export function RecurringManager() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([source.listRecurringRules(), source.listAccounts(), source.listCategories()])
-      .then(async ([rules, accounts, categories]) => {
+    Promise.all([source.listRecurringRules(), source.listAccounts(), source.listCategories(), source.listProjects()])
+      .then(async ([rules, accounts, categories, projects]) => {
         const primary = appConfig.defaultCurrency;
         const foreign = [...new Set(accounts.map((a) => a.currency))].filter((c) => c !== primary);
         // 沒有外幣帳戶就不必讀全部交易
@@ -72,7 +74,7 @@ export function RecurringManager() {
             .map((c) => [c, defaultRateFor(c, latest, accounts)] as const)
             .filter(([, r]) => r),
         );
-        if (!cancelled) setLists({ rules, accounts, categories, rateDefaults });
+        if (!cancelled) setLists({ rules, accounts, categories, projects, rateDefaults });
       })
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {
@@ -85,6 +87,7 @@ export function RecurringManager() {
 
   const accountsById = new Map(lists?.accounts.map((a) => [a.id, a]));
   const categoriesById = new Map(lists?.categories.map((c) => [c.id, c]));
+  const projectsById = new Map(lists?.projects.map((p) => [p.id, p]));
 
   return (
     <div className="space-y-4 p-4">
@@ -109,7 +112,7 @@ export function RecurringManager() {
       ) : (
         <ul className="divide-y rounded-lg border" aria-label="週期交易">
           {lists.rules.map((rule) => {
-            const d = describeTransaction(transactionFromRule(rule), accountsById, categoriesById);
+            const d = describeTransaction(transactionFromRule(rule), accountsById, categoriesById, projectsById);
             const ended = isRecurringRuleEnded(rule);
             const title = rule.template.note || d.title;
             return (

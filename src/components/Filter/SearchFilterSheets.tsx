@@ -363,10 +363,9 @@ export function TagFilterSheet({
   return (
     <BottomSheet open={open} onOpenChange={onOpenChange} title="標籤" description="可複選">
       <BottomSheetBody className="space-y-3">
-        <p className="text-xs text-muted-foreground">可複選；貼了任一個所選標籤的交易都會列出。</p>
         {tags.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            還沒有標籤。記帳時在表單的「標籤」欄新增，或到「設定 → 標籤」管理。
+            還沒有標籤。
           </p>
         ) : (
           <div className="divide-y overflow-hidden rounded-xl border">

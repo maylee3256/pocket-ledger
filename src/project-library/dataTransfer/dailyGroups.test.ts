@@ -235,15 +235,15 @@ describe("describeTransaction：T13 換算金額", () => {
       baseAmount: 331,
       date: "2026-12-01",
     });
-    expect(describeTransaction(fx, accountsById, none, "TWD").secondary).toEqual({
+    expect(describeTransaction(fx, accountsById, none, none, "TWD").secondary).toEqual({
       amount: 331,
       currency: "TWD",
       approx: true,
     });
     const legacy = tx({ type: "expense", amount: 1000, accountId: "jpy", date: "2026-12-01" });
-    expect(describeTransaction(legacy, accountsById, none, "TWD").missingRate).toBe(true);
+    expect(describeTransaction(legacy, accountsById, none, none, "TWD").missingRate).toBe(true);
     const local = tx({ type: "expense", amount: 100, date: "2026-12-01" });
-    const d = describeTransaction(local, accountsById, none, "TWD");
+    const d = describeTransaction(local, accountsById, none, none, "TWD");
     expect(d.secondary).toBeUndefined();
     expect(d.missingRate).toBe(false);
   });
@@ -256,13 +256,13 @@ describe("describeTransaction：T13 換算金額", () => {
       toAmount: 10000,
       date: "2026-12-01",
     });
-    expect(describeTransaction(cross, accountsById, none, "TWD").secondary).toEqual({
+    expect(describeTransaction(cross, accountsById, none, none, "TWD").secondary).toEqual({
       amount: 10000,
       currency: "USD",
       approx: false,
     });
     const same = tx({ type: "transfer", amount: 5, toAccountId: "cash", date: "2026-12-01" });
-    expect(describeTransaction(same, accountsById, none, "TWD").secondary).toBeUndefined();
+    expect(describeTransaction(same, accountsById, none, none, "TWD").secondary).toBeUndefined();
   });
 });
 
@@ -300,6 +300,7 @@ describe("describeTransaction", () => {
       tx({ type: "expense", amount: 1, date: "2026-12-01", categoryId: "breakfast" }),
       accounts,
       categories,
+      new Map()
     );
     expect(d).toMatchObject({
       title: "早餐",
@@ -315,6 +316,7 @@ describe("describeTransaction", () => {
       tx({ type: "expense", amount: 1, date: "2026-12-01", categoryId: "coffee" }),
       accounts,
       categories,
+      new Map()
     );
     expect(d.icon).toBe("coffee");
   });
@@ -324,6 +326,7 @@ describe("describeTransaction", () => {
       tx({ type: "transfer", amount: 1, date: "2026-12-01", toAccountId: "bank" }),
       accounts,
       categories,
+      new Map()
     );
     expect(d).toMatchObject({ title: "轉帳", accountLabel: "現金 → 銀行" });
   });
@@ -333,6 +336,7 @@ describe("describeTransaction", () => {
       tx({ type: "expense", amount: 1, date: "2026-12-01", accountId: "x", categoryId: "y" }),
       accounts,
       categories,
+      new Map()
     );
     expect(d).toMatchObject({ title: "未分類", accountLabel: "（帳戶已刪除）" });
     expect(d.currency).toBeUndefined();

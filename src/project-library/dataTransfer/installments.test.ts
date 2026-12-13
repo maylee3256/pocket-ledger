@@ -180,6 +180,7 @@ describe("groupInstallments / installmentTemplate", () => {
         ],
       ]),
       new Map(),
+      new Map(),
     );
     expect(d.accountLabel).toBe("信用卡・分期 1/6");
   });

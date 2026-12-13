@@ -39,7 +39,7 @@ import {
   type SearchFilters,
 } from "@/project-library/dataTransfer/transactionSearch";
 import { todayISO, TRANSACTION_TYPE_OPTIONS } from "@/project-library/dataTransfer/transactions";
-import type { Account, Category, ID, Tag as LedgerTag } from "@/project-library/interface/ledger";
+import type { Account, Category, ID, Tag as LedgerTag, Project } from "@/project-library/interface/ledger";
 import {
   AccountFilterSheet,
   CategoryFilterSheet,
@@ -56,6 +56,7 @@ interface LoadedResult {
   tags: LedgerTag[];
   accountsById: Map<ID, Account>;
   categoriesById: Map<ID, Category>;
+  projectsById: Map<ID, Project>;
   tagsById: Map<ID, LedgerTag>;
 }
 
@@ -106,10 +107,11 @@ export function TransactionSearch() {
     Promise.all([
       source.listAccounts(),
       source.listCategories(),
+      source.listProjects(),
       source.listTransactions(JSON.parse(queryKey)),
       source.listTags(),
     ])
-      .then(([accounts, categories, transactions, tags]) => {
+      .then(([accounts, categories, projects, transactions, tags]) => {
         if (cancelled) return;
         setLoaded({
           key: queryKey,
@@ -119,6 +121,7 @@ export function TransactionSearch() {
           tags,
           accountsById: new Map(accounts.map((a) => [a.id, a])),
           categoriesById: new Map(categories.map((c) => [c.id, c])),
+          projectsById: new Map(projects.map((p) => [p.id, p])),
           tagsById: new Map(tags.map((t) => [t.id, t])),
         });
       })
@@ -257,6 +260,7 @@ export function TransactionSearch() {
             groups={current.ledger.groups}
             accountsById={current.accountsById}
             categoriesById={current.categoriesById}
+            projectsById={current.projectsById}
             showYear={shouldShowYear(range, today)}
             {...(selection.active && {
               selectedIds: selection.selectedIds,
@@ -379,9 +383,8 @@ function ResultSummary({
         </SummaryItem>
       </div>
       <p className="pt-2 text-center text-xs text-muted-foreground">
-        轉帳不計入收支
         {result?.ledger.missingRateCount
-          ? `・${result.ledger.missingRateCount} 筆外幣交易缺匯率未計入（點該筆補填匯率）`
+          ? `${result.ledger.missingRateCount} 筆外幣交易缺匯率未計入（點該筆補填匯率）`
           : ""}
       </p>
     </section>
