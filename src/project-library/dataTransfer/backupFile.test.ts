@@ -28,6 +28,8 @@ function emptyBackup(): LedgerBackup {
     projects: [],
     budgets: [],
     recurring: [],
+    tags: [],
+    templates: [],
   };
 }
 
@@ -54,6 +56,9 @@ describe("parseBackupFile", () => {
         projects: fixture.projects.length,
         budgets: fixture.budgets.length,
         recurring: fixture.recurring.length,
+        // v1 沒有這兩個 table，升級後是空的
+        tags: 0,
+        templates: 0,
       },
     });
   });

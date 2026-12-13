@@ -58,11 +58,12 @@ export function CsvImport() {
     setBusy(true);
     try {
       const rows = parseMozeCsv(await file.text());
-      const [accounts, categories, projects, transactions] = await Promise.all([
+      const [accounts, categories, projects, transactions, tags] = await Promise.all([
         source.listAccounts(),
         source.listCategories(),
         source.listProjects(),
         source.listTransactions(),
+        source.listTags(),
       ]);
       const suggested = suggestMozeRates(rows, appConfig.defaultCurrency);
       setRateInputs(suggested);
@@ -72,7 +73,7 @@ export function CsvImport() {
         selected: {
           fileName: file.name,
           rows,
-          existing: { accounts, categories, projects, transactions },
+          existing: { accounts, categories, projects, transactions, tags },
           idPrefix: newId(),
           now: Date.now(),
         },
@@ -133,7 +134,7 @@ export function CsvImport() {
         <>
           <p className="text-sm text-muted-foreground">
             匯入其他記帳 App 匯出的 CSV（欄位：帳戶、幣種、記錄類型、主類別、子類別、金額、手續費、
-            折扣、名稱、商家、日期、時間、專案、描述、標籤、對象）。缺少的帳戶、分類、專案與往來對象會自動建立；
+            折扣、名稱、商家、日期、時間、專案、描述、標籤、對象）。缺少的帳戶、分類、專案、標籤與往來對象會自動建立；
             匯入前會先顯示摘要。
           </p>
           <p className="text-sm text-muted-foreground">
@@ -211,6 +212,9 @@ export function CsvImport() {
                   </li>
                 )}
                 <li>分類 {plan.summary.newCategories.length} 個</li>
+                {plan.summary.newTags.length > 0 && (
+                  <li>標籤：{plan.summary.newTags.map((t) => t.name).join("、")}</li>
+                )}
                 {plan.summary.newProjects.length > 0 && (
                   <li>專案：{plan.summary.newProjects.map((p) => p.name).join("、")}</li>
                 )}

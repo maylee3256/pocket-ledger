@@ -14,6 +14,7 @@ import { MonthlyOverviewSection } from "./MonthlyOverviewSection";
 import { NetWorthTrendSection } from "./NetWorthTrendSection";
 import { PeriodCompareSection } from "./PeriodCompareSection";
 import { ReportMonthSwitcher } from "./ReportMonthSwitcher";
+import { TagRankingSection } from "./TagRankingSection";
 
 /**
  * 報表頁各區塊共用的「這個月」資料，查一次、分給各區塊。
@@ -67,6 +68,7 @@ export function ReportsView() {
       <ReportMonthSwitcher />
       <MonthlyOverviewSection data={current} />
       <CategoryPieSection data={current} />
+      <TagRankingSection data={current} />
       <IncomeTrendSection month={month} />
       <PeriodCompareSection month={month} />
       <NetWorthTrendSection />

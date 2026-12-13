@@ -32,10 +32,12 @@ describe("網址參數", () => {
       to: "2027-01-05",
       accountIds: ["cash", "a&b"],
       categoryIds: ["food"],
+      tagIds: ["trip", "work"],
       types: ["expense", "transfer"],
       keyword: "便當 lunch",
     });
     expect(parse(serializeSearchFilters(f))).toEqual(f);
+    expect(serializeSearchFilters(filters({ tagIds: ["trip"] }))).toBe("tag=trip");
   });
 
   it("不合法的值忽略或回到預設", () => {
@@ -47,6 +49,7 @@ describe("網址參數", () => {
     });
     expect(parse("period=custom&from=2026-02-30").from).toBeUndefined();
     expect(parse("account=&account=cash").accountIds).toEqual(["cash"]);
+    expect(parse("tag=&tag=trip&tag=trip").tagIds).toEqual(["trip"]);
   });
 
   it("自訂起訖顛倒時對調", () => {
@@ -131,6 +134,7 @@ describe("轉成查詢", () => {
           to: "2027-01-05",
           accountIds: ["cash"],
           categoryIds: ["food"],
+          tagIds: ["trip"],
           types: ["expense"],
           keyword: "  便當 ",
         }),
@@ -141,6 +145,7 @@ describe("轉成查詢", () => {
       to: "2027-01-05",
       accountIds: ["cash"],
       categoryIds: ["food"],
+      tagIds: ["trip"],
       types: ["expense"],
       keyword: "便當",
     });
@@ -151,6 +156,7 @@ describe("轉成查詢", () => {
     expect(countExtraFilters(filters({ period: "thisYear" }))).toBe(0);
     expect(countExtraFilters(filters({ accountIds: ["a", "b"], keyword: "x" }))).toBe(2);
     expect(countExtraFilters(filters({ keyword: " " }))).toBe(0);
+    expect(countExtraFilters(filters({ tagIds: ["trip"] }))).toBe(1);
   });
 });
 

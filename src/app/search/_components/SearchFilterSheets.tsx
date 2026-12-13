@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Check, Hash } from "lucide-react";
 import {
   BottomSheet,
   BottomSheetBody,
@@ -29,6 +29,7 @@ import type {
   CategoryKind,
   ID,
   ISODate,
+  Tag,
 } from "@/project-library/interface/ledger";
 
 type PeriodChange = Pick<SearchFilters, "period" | "from" | "to">;
@@ -331,6 +332,49 @@ export function CategoryFilterSheet({
           );
         })}
         {categories.length === 0 && <p className="text-sm text-muted-foreground">還沒有分類</p>}
+      </BottomSheetBody>
+      <DoneFooter
+        onClear={selected.length ? () => onChange(() => []) : undefined}
+        onDone={() => onOpenChange(false)}
+      />
+    </BottomSheet>
+  );
+}
+
+/** T06 標籤篩選：貼了任一個所選標籤就列出 */
+export function TagFilterSheet({
+  open,
+  onOpenChange,
+  tags,
+  selected,
+  onChange,
+}: SheetProps & {
+  tags: readonly Tag[];
+  selected: readonly ID[];
+  onChange: SelectionChange;
+}) {
+  return (
+    <BottomSheet open={open} onOpenChange={onOpenChange} title="標籤" description="可複選">
+      <BottomSheetBody className="space-y-3">
+        <p className="text-xs text-muted-foreground">可複選；貼了任一個所選標籤的交易都會列出。</p>
+        {tags.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            還沒有標籤。記帳時在表單的「標籤」欄新增，或到「設定 → 標籤」管理。
+          </p>
+        ) : (
+          <div className="divide-y overflow-hidden rounded-xl border">
+            {tags.map((tag) => (
+              <OptionRow
+                key={tag.id}
+                pressed={selected.includes(tag.id)}
+                onClick={() => onChange((ids) => toggleId(ids, tag.id))}
+              >
+                <Hash className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 truncate">{tag.name}</span>
+              </OptionRow>
+            ))}
+          </div>
+        )}
       </BottomSheetBody>
       <DoneFooter
         onClear={selected.length ? () => onChange(() => []) : undefined}

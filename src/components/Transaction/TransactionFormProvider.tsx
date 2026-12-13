@@ -21,13 +21,17 @@ import {
 import { appConfig } from "@/project-library/config/appConfig";
 import { defaultRateFor, latestRates } from "@/project-library/dataTransfer/currency";
 import type { LedgerSource } from "@/project-library/fetcher/LedgerSource";
+import { sanitizePrefill } from "@/project-library/dataTransfer/transactionPrefill";
 import { findTransferFee, transactionTypeLabel } from "@/project-library/dataTransfer/transactions";
 import type {
   Account,
   Category,
   CurrencyCode,
   ID,
+  Project,
+  Tag,
   Transaction,
+  TransactionPrefill,
   TransactionType,
 } from "@/project-library/interface/ledger";
 import { useDeleteTransaction } from "./TransactionDeletionProvider";
@@ -36,8 +40,14 @@ import { TransactionForm, type TransactionFormSubmission } from "./TransactionFo
 export interface OpenTransactionFormOptions {
   /** 修改既有交易（L04）；省略為新增 */
   transaction?: Transaction;
-  /** 新增時預設的類型 */
+  /** 新增時預設的類型；有 prefill 時以 prefill.type 為準 */
   type?: TransactionType;
+  /**
+   * T09：用初始值開「新增」表單（範本、T10 複製一筆）。日期今天、時間現在、匯率用同幣別上一次的；
+   * 封存的帳戶／分類／專案、已刪除的標籤會略過（規則見 dataTransfer/transactionPrefill.ts）。
+   * 跟 transaction 同時給時忽略（修改優先）。建議用 useOpenNewTransaction()。
+   */
+  prefill?: TransactionPrefill;
 }
 
 const TransactionFormContext = createContext<
@@ -57,6 +67,9 @@ interface LedgerLists {
   categories: Category[];
   /** T13 外幣 → 記帳表單的預設匯率（同幣別上一次用的值） */
   rateDefaults: Map<CurrencyCode, string>;
+  /** T09：帶入初始值前，拿掉封存的專案與已刪除的標籤（sanitizePrefill） */
+  projects: Project[];
+  tags: Tag[];
 }
 
 /**
@@ -97,10 +110,15 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([source.listAccounts(), source.listCategories()])
-      .then(async ([accounts, categories]) => {
+    Promise.all([
+      source.listAccounts(),
+      source.listCategories(),
+      source.listProjects(),
+      source.listTags(),
+    ])
+      .then(async ([accounts, categories, projects, tags]) => {
         const rateDefaults = await loadRateDefaults(source, accounts);
-        if (!cancelled) setLists({ accounts, categories, rateDefaults });
+        if (!cancelled) setLists({ accounts, categories, rateDefaults, projects, tags });
       })
       .catch((e: unknown) => console.error("讀取帳戶與分類失敗", e));
     return () => {
@@ -153,6 +171,10 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   );
 
   const editing = form.options.transaction;
+  const prefill =
+    !editing && form.options.prefill && lists
+      ? sanitizePrefill(form.options.prefill, lists)
+      : undefined;
 
   // 不靠滑動的刪除路徑（L04）：鍵盤、VoiceOver 使用者也刪得到；可以復原，所以不再多問一次
   const handleDelete = useCallback(() => {
@@ -195,6 +217,7 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
             transaction={editing}
             feeTransaction={form.fee}
             initialType={form.options.type}
+            prefill={prefill}
             preferredAccountId={lastAccountId}
             rateDefaults={lists.rateDefaults}
             onSubmit={handleSubmit}
@@ -207,9 +230,27 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** 開啟記帳表單：openTransactionForm() 新增；openTransactionForm({ transaction }) 修改 */
+/**
+ * 開啟記帳表單：openTransactionForm() 新增；openTransactionForm({ transaction }) 修改；
+ * openTransactionForm({ prefill }) 用初始值新增（同 useOpenNewTransaction）。
+ */
 export function useTransactionForm(): (options?: OpenTransactionFormOptions) => void {
   const open = useContext(TransactionFormContext);
   if (!open) throw new Error("useTransactionForm 必須在 TransactionFormProvider 內使用");
   return open;
+}
+
+/**
+ * T09：用初始值開一張「新增」表單，給範本與 T10 複製一筆用。
+ *
+ *   const openNew = useOpenNewTransaction();
+ *   openNew({ type: "expense", amount: 60, accountId, categoryId, tagIds, note: "早餐" });
+ *   // T10：openNew(prefillFromTransaction(tx, findTransferFee(tx.id, all)))
+ *
+ * 存檔是全新的一筆（新 id、建立時間），日期今天、時間現在；不能用的欄位會略過或改用預設，
+ * 使用者在表單上確認後才寫入。
+ */
+export function useOpenNewTransaction(): (prefill: TransactionPrefill) => void {
+  const open = useTransactionForm();
+  return useCallback((prefill: TransactionPrefill) => open({ prefill }), [open]);
 }

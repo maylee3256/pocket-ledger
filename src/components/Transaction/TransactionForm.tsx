@@ -20,6 +20,11 @@ import {
 } from "@/project-library/dataTransfer/amountInput";
 import { impliedRate } from "@/project-library/dataTransfer/currency";
 import {
+  draftFromPrefill,
+  prefillFromDraft,
+  suggestTemplateName,
+} from "@/project-library/dataTransfer/transactionPrefill";
+import {
   categoryKindOf,
   changeDraftType,
   draftFromTransaction,
@@ -42,11 +47,14 @@ import type {
   ID,
   ISODate,
   Transaction,
+  TransactionPrefill,
   TransactionType,
 } from "@/project-library/interface/ledger";
 import { AmountKeypad, calculatorKeypadLayout, type KeypadKey } from "./AmountKeypad";
 import { ExchangeRateField } from "./ExchangeRateField";
 import { ProjectPicker } from "./ProjectPicker";
+import { TagPicker } from "./TagPicker";
+import { TemplateBar } from "./TemplateBar";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
 const NO_DECIMAL: ReadonlySet<KeypadKey> = new Set(["."]);
@@ -75,6 +83,7 @@ export function TransactionForm({
   transaction,
   feeTransaction,
   initialType,
+  prefill,
   preferredAccountId,
   rateDefaults = NO_RATES,
   recurring,
@@ -85,6 +94,11 @@ export function TransactionForm({
   transaction?: Transaction;
   feeTransaction?: Transaction;
   initialType?: TransactionType;
+  /**
+   * T09：新增時的初始值（範本、T10 複製一筆）；呼叫端先用 sanitizePrefill 拿掉封存的專案與已刪除的標籤。
+   * 有 transaction（修改）時忽略。
+   */
+  prefill?: TransactionPrefill;
   /** 新增時優先選的帳戶（例如上一次用的），不可選時改用第一個 */
   preferredAccountId?: ID;
   /** T13 外幣 → 預設匯率（同幣別上一次用的，見 currency.ts 的 defaultRateFor） */
@@ -107,7 +121,14 @@ export function TransactionForm({
   onSubmit: (submission: TransactionFormSubmission) => Promise<void>;
 }) {
   const rateFor = (c: CurrencyCode) => rateDefaults.get(c) ?? "";
+  const fromPrefill = (p: TransactionPrefill) =>
+    draftFromPrefill(p, accounts, categories, {
+      preferredAccountId,
+      rateFor,
+      primaryCurrency: PRIMARY_CURRENCY,
+    });
   const [draft, setDraft] = useState<TransactionDraft>(() => {
+    if (!transaction && prefill) return fromPrefill(prefill);
     if (!transaction) {
       return newTransactionDraft(accounts, {
         type: initialType,
@@ -263,6 +284,14 @@ export function TransactionForm({
     setActiveField(field);
   }
 
+  /** T09 套用範本：整張草稿換成範本內容（日期今天、時間現在），之前填的不保留 */
+  function applyTemplate(p: TransactionPrefill) {
+    setDraft(fromPrefill(p));
+    setErrors({});
+    setSaveError(undefined);
+    setActiveField("amountInput");
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     void save();
@@ -298,6 +327,15 @@ export function TransactionForm({
   return (
     <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
       <BottomSheetBody className="space-y-4">
+        {!transaction && !recurring && (
+          <TemplateBar
+            onApply={applyTemplate}
+            currentPrefill={() => prefillFromDraft(draft, accounts)}
+            suggestName={(p) => suggestTemplateName(p, categories)}
+            onTextFocus={() => setEditingText(true)}
+            onTextBlur={() => setEditingText(false)}
+          />
+        )}
         <div
           role="radiogroup"
           aria-label="類型"
@@ -595,6 +633,12 @@ export function TransactionForm({
           date={draft.date}
           keepId={transaction?.projectId}
           onChange={(projectId) => update({ projectId })}
+        />
+        <TagPicker
+          value={draft.tagIds ?? []}
+          onChange={(tagIds) => update({ tagIds })}
+          onTextFocus={() => setEditingText(true)}
+          onTextBlur={() => setEditingText(false)}
         />
         {recurring?.extraFields(draft.date, {
           amountInput: draft.amountInput,

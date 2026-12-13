@@ -11,9 +11,11 @@ import type {
   LedgerBackup,
   Project,
   RecurringRule,
+  Tag,
   Transaction,
+  TransactionTemplate,
 } from "../interface/ledger";
-import type { LedgerSource } from "./LedgerSource";
+import type { LedgerSource, TransactionQuery } from "./LedgerSource";
 import { LEDGER_BACKUP_FORMAT_VERSION } from "./ledgerSchema";
 
 /**
@@ -818,6 +820,176 @@ export function runLedgerSourceContract(
       });
     });
 
+    describe("標籤（T06）", () => {
+      const tag = (id: string, name: string, sortOrder = 0): Tag => ({ id, name, sortOrder });
+
+      it("存入後依 sortOrder 讀回；同 id 再存是改名；名稱空白拒絕", async () => {
+        await source.saveTag(tag("b", "旅行", 1));
+        await source.saveTag(tag("a", "報帳", 0));
+        await source.saveTag(tag("b", "出差", 1));
+        expect(await source.listTags()).toEqual([tag("a", "報帳", 0), tag("b", "出差", 1)]);
+        await expect(source.saveTag(tag("c", "  "))).rejects.toThrow(LedgerIntegrityError);
+        expect(await source.listTags()).toHaveLength(2);
+      });
+
+      it("交易的 tagIds 原樣保存；重複或空陣列拒絕", async () => {
+        await source.saveTransaction(tx({ id: "t1", tagIds: ["b", "a"] }));
+        expect((await source.listTransactions())[0].tagIds).toEqual(["b", "a"]);
+        await expect(source.saveTransaction(tx({ id: "t2", tagIds: ["a", "a"] }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+        await expect(source.saveTransaction(tx({ id: "t3", tagIds: [] }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+      });
+
+      it("依標籤查詢：貼了任一個就符合，可跟期間、類型同時用", async () => {
+        await source.saveTransactions([
+          tx({ id: "a", tagIds: ["trip"], date: "2026-12-01" }),
+          tx({ id: "ab", tagIds: ["trip", "work"], date: "2026-12-02" }),
+          tx({ id: "b", tagIds: ["work"], date: "2026-12-03", type: "income" }),
+          tx({ id: "none", date: "2026-12-04" }),
+          tx({ id: "old", tagIds: ["trip"], date: "2026-11-30" }),
+        ]);
+        const ids = async (query: TransactionQuery) =>
+          (await source.listTransactions(query)).map((t) => t.id);
+        expect(await ids({ tagIds: ["trip"] })).toEqual(["ab", "a", "old"]);
+        expect(await ids({ tagIds: ["trip", "work"], from: "2026-12-01" })).toEqual([
+          "b",
+          "ab",
+          "a",
+        ]);
+        expect(await ids({ tagIds: ["work"], types: ["expense"] })).toEqual(["ab"]);
+        expect(await ids({ tagIds: [] })).toHaveLength(5);
+      });
+
+      it("刪除標籤：從交易、週期規則、記帳範本拿掉，交易保留；只剩它時整欄拿掉", async () => {
+        await source.saveTag(tag("trip", "旅行"));
+        await source.saveTag(tag("work", "公務", 1));
+        await source.saveTransactions([
+          tx({ id: "a", tagIds: ["trip"] }),
+          tx({ id: "ab", tagIds: ["work", "trip"] }),
+          tx({ id: "b", tagIds: ["work"] }),
+        ]);
+        await source.saveRecurringRule({
+          id: "r1",
+          frequency: "monthly",
+          interval: 1,
+          nextDate: "2027-01-01",
+          template: {
+            type: "expense",
+            amount: 100,
+            accountId: "cash",
+            categoryId: "food",
+            tagIds: ["trip"],
+          },
+        });
+        await source.importAll({
+          ...(await source.exportAll()),
+          templates: [
+            {
+              id: "tpl",
+              name: "早餐",
+              sortOrder: 0,
+              createdAt: 1,
+              prefill: { type: "expense", tagIds: ["trip", "work"] },
+            },
+          ],
+        });
+
+        expect(await source.deleteTag("trip")).toBe(2);
+        expect(await source.listTags()).toEqual([tag("work", "公務", 1)]);
+        const byId = new Map((await source.listTransactions()).map((t) => [t.id, t]));
+        expect(byId.get("a")).toEqual(tx({ id: "a" }));
+        expect(byId.get("ab")?.tagIds).toEqual(["work"]);
+        expect(byId.get("b")?.tagIds).toEqual(["work"]);
+        expect((await source.listRecurringRules())[0].template).not.toHaveProperty("tagIds");
+        expect((await source.exportAll()).templates[0].prefill.tagIds).toEqual(["work"]);
+        expect(await source.deleteTag("missing")).toBe(0);
+      });
+
+      it("匯出再還原保留標籤與交易的 tagIds", async () => {
+        await source.saveTag(tag("trip", "旅行"));
+        await source.saveTransaction(tx({ id: "a", tagIds: ["trip"] }));
+        const backup = await source.exportAll();
+        expect(backup.tags).toEqual([tag("trip", "旅行")]);
+        await source.importAll(emptyBackup());
+        expect(await source.listTags()).toEqual([]);
+        await source.importAll(backup);
+        expect(await source.listTags()).toEqual([tag("trip", "旅行")]);
+        expect((await source.listTransactions())[0].tagIds).toEqual(["trip"]);
+      });
+
+      it("D04 importRecords 可帶新標籤", async () => {
+        await source.importRecords({
+          accounts: [],
+          categories: [],
+          projects: [],
+          tags: [tag("trip", "旅行")],
+          transactions: [tx({ id: "a", tagIds: ["trip"] })],
+        });
+        expect(await source.listTags()).toEqual([tag("trip", "旅行")]);
+      });
+    });
+
+    describe("記帳範本（T09）", () => {
+      const template = (o: Partial<TransactionTemplate> = {}): TransactionTemplate => ({
+        id: "tpl",
+        name: "早餐",
+        sortOrder: 0,
+        createdAt: 1,
+        prefill: { type: "expense", amount: 60, accountId: "cash", categoryId: "food" },
+        ...o,
+      });
+
+      it("存入後依 sortOrder 讀回；同 id 再存是更新；刪除不存在的 id 不報錯", async () => {
+        await source.saveTemplate(template({ id: "b", name: "午餐", sortOrder: 1 }));
+        await source.saveTemplate(template({ id: "a", sortOrder: 0 }));
+        await source.saveTemplate(template({ id: "b", name: "便當", sortOrder: 1 }));
+        expect((await source.listTemplates()).map((t) => [t.id, t.name])).toEqual([
+          ["a", "早餐"],
+          ["b", "便當"],
+        ]);
+        await source.deleteTemplate("a");
+        await source.deleteTemplate("missing");
+        expect((await source.listTemplates()).map((t) => t.id)).toEqual(["b"]);
+      });
+
+      it("可選欄位原樣保存（轉帳手續費、標籤、沒有金額）", async () => {
+        const transfer = template({
+          prefill: {
+            type: "transfer",
+            accountId: "cash",
+            toAccountId: "bank",
+            fee: { amount: 15, categoryId: "fee" },
+            tagIds: ["trip"],
+          },
+        });
+        await source.saveTemplate(transfer);
+        expect(await source.listTemplates()).toEqual([transfer]);
+      });
+
+      it("名稱空白、金額不是正整數時拒絕", async () => {
+        await expect(source.saveTemplate(template({ name: " " }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+        await expect(
+          source.saveTemplate(template({ prefill: { type: "expense", amount: 1.5 } })),
+        ).rejects.toThrow(LedgerIntegrityError);
+        expect(await source.listTemplates()).toEqual([]);
+      });
+
+      it("匯出再還原保留範本", async () => {
+        await source.saveTemplate(template());
+        const backup = await source.exportAll();
+        expect(backup.templates).toEqual([template()]);
+        await source.importAll(emptyBackup());
+        expect(await source.listTemplates()).toEqual([]);
+        await source.importAll(backup);
+        expect(await source.listTemplates()).toEqual([template()]);
+      });
+    });
+
     describe("匯入新增（D04 importRecords）", () => {
       it("一次新增帳戶、分類、專案與交易，保留現有資料", async () => {
         await source.saveAccount(account({ id: "old" }));
@@ -1118,6 +1290,8 @@ function emptyBackup(): LedgerBackup {
     projects: [],
     budgets: [],
     recurring: [],
+    tags: [],
+    templates: [],
   };
 }
 
@@ -1175,8 +1349,19 @@ function sampleBackup(): LedgerBackup {
         amount: 120,
         note: "便當",
         projectId: "trip",
+        tagIds: ["tag-trip"],
         createdAt: 1,
       }),
+    ],
+    tags: [{ id: "tag-trip", name: "旅行", sortOrder: 0 }],
+    templates: [
+      {
+        id: "tpl",
+        name: "早餐",
+        sortOrder: 0,
+        createdAt: 1,
+        prefill: { type: "expense", amount: 60, accountId: "cash", categoryId: "lunch" },
+      },
     ],
     projects: [
       {

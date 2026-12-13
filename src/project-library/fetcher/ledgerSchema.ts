@@ -61,7 +61,7 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */
-export const LEDGER_BACKUP_FORMAT_VERSION = 1;
+export const LEDGER_BACKUP_FORMAT_VERSION = 2;
 
 export const LEDGER_TABLES = [
   "accounts",
@@ -70,6 +70,8 @@ export const LEDGER_TABLES = [
   "projects",
   "budgets",
   "recurring",
+  "tags",
+  "templates",
 ] as const;
 
 export type LedgerTableName = (typeof LEDGER_TABLES)[number];
@@ -101,6 +103,17 @@ export const LEDGER_DB_SCHEMAS: readonly LedgerDbSchema[] = [
       projects: "id",
       budgets: "id",
       recurring: "id, nextDate",
+    },
+  },
+  {
+    // T06 標籤、T09 記帳範本：兩張新表，加上交易的 tagIds multiEntry 索引（刪除標籤時找出貼了它的交易）。
+    // 舊交易沒有 tagIds 就是沒標籤，不必補值，所以沒有 upgrade。
+    // 備份格式同時升到 v2（backupMigration.ts 的 v1 → v2 補上空的 tags、templates）。
+    version: 2,
+    stores: {
+      transactions: "id, date, accountId, toAccountId, categoryId, projectId, *tagIds",
+      tags: "id, sortOrder",
+      templates: "id, sortOrder",
     },
   },
 ];

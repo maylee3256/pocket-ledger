@@ -25,6 +25,8 @@ export interface SearchFilters {
   to?: ISODate;
   accountIds: ID[];
   categoryIds: ID[];
+  /** T06 標籤多選：貼了任一個就符合 */
+  tagIds: ID[];
   types: TransactionType[];
   keyword: string;
 }
@@ -33,6 +35,7 @@ export const DEFAULT_SEARCH_FILTERS: SearchFilters = {
   period: "thisMonth",
   accountIds: [],
   categoryIds: [],
+  tagIds: [],
   types: [],
   keyword: "",
 };
@@ -44,6 +47,7 @@ const PARAM = {
   to: "to",
   account: "account",
   category: "category",
+  tag: "tag",
   type: "type",
   keyword: "q",
 } as const;
@@ -69,6 +73,7 @@ export function parseSearchFilters(params: SearchParamsLike): SearchFilters {
     period,
     accountIds: unique(params.getAll(PARAM.account).filter(Boolean)),
     categoryIds: unique(params.getAll(PARAM.category).filter(Boolean)),
+    tagIds: unique(params.getAll(PARAM.tag).filter(Boolean)),
     types: unique(params.getAll(PARAM.type).filter((t) => TYPES.has(t))) as TransactionType[],
     keyword: params.get(PARAM.keyword) ?? "",
   };
@@ -96,6 +101,7 @@ export function serializeSearchFilters(filters: SearchFilters): string {
   }
   for (const id of filters.accountIds) params.append(PARAM.account, id);
   for (const id of filters.categoryIds) params.append(PARAM.category, id);
+  for (const id of filters.tagIds) params.append(PARAM.tag, id);
   for (const type of filters.types) params.append(PARAM.type, type);
   if (filters.keyword) params.set(PARAM.keyword, filters.keyword);
   return params.toString();
@@ -129,6 +135,7 @@ export function toTransactionQuery(filters: SearchFilters, today: ISODate): Tran
   const query: TransactionQuery = { ...resolveSearchPeriod(filters, today) };
   if (filters.accountIds.length) query.accountIds = filters.accountIds;
   if (filters.categoryIds.length) query.categoryIds = filters.categoryIds;
+  if (filters.tagIds.length) query.tagIds = filters.tagIds;
   if (filters.types.length) query.types = filters.types;
   const keyword = filters.keyword.trim();
   if (keyword) query.keyword = keyword;
@@ -158,11 +165,12 @@ export function formatSearchPeriod(filters: SearchFilters): string {
   return "全部期間";
 }
 
-/** 期間以外，使用者另外設了幾項條件（帳戶、分類、類型、關鍵字）；給「清除條件」判斷用 */
+/** 期間以外，使用者另外設了幾項條件（帳戶、分類、標籤、類型、關鍵字）；給「清除條件」判斷用 */
 export function countExtraFilters(filters: SearchFilters): number {
   return (
     (filters.accountIds.length ? 1 : 0) +
     (filters.categoryIds.length ? 1 : 0) +
+    (filters.tagIds.length ? 1 : 0) +
     (filters.types.length ? 1 : 0) +
     (filters.keyword.trim() ? 1 : 0)
   );

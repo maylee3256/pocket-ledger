@@ -2,9 +2,12 @@ import { normalizeRateInput } from "./currency";
 import type {
   Account,
   Budget,
+  ID,
   LedgerBackup,
   RecurringRule,
+  Tag,
   Transaction,
+  TransactionTemplate,
 } from "../interface/ledger";
 
 /**
@@ -40,9 +43,24 @@ function assertValidRate(rate: string | undefined, label: string): void {
  * 交易金額：正整數，方向由 type 決定；有 time（T05）時必須是 HH:mm，同日排序才會正確。
  * T13：baseAmount 是主幣別整數（極小的外幣金額可能換算成 0，所以允許 0）；toAmount 是正整數；rate 是匯率字串。
  */
+/** T06：tagIds 是不重複的非空字串陣列；空陣列也不收（沒有標籤就不存這欄，查詢與比對才一致） */
+function assertValidTagIds(tagIds: unknown, label: string): void {
+  if (tagIds === undefined) return;
+  if (
+    !Array.isArray(tagIds) ||
+    tagIds.length === 0 ||
+    tagIds.some((id) => typeof id !== "string" || id === "") ||
+    new Set(tagIds).size !== tagIds.length
+  ) {
+    throw new LedgerIntegrityError(
+      `${label} 的標籤必須是不重複的 id 陣列，收到 ${JSON.stringify(tagIds)}`,
+    );
+  }
+}
+
 export function assertValidTransaction(
   tx: Pick<Transaction, "id" | "amount" | "time"> &
-    Partial<Pick<Transaction, "rate" | "baseAmount" | "toAmount">>,
+    Partial<Pick<Transaction, "rate" | "baseAmount" | "toAmount">> & { tagIds?: ID[] },
 ): void {
   assertSafeInteger(tx.amount, `交易 ${tx.id} 的金額`);
   if (tx.amount <= 0) throw new LedgerIntegrityError(`交易 ${tx.id} 的金額必須大於 0`);
@@ -58,6 +76,7 @@ export function assertValidTransaction(
     if (tx.toAmount <= 0) throw new LedgerIntegrityError(`交易 ${tx.id} 的轉入金額必須大於 0`);
   }
   assertValidRate(tx.rate, `交易 ${tx.id} 的匯率`);
+  assertValidTagIds(tx.tagIds, `交易 ${tx.id}`);
 }
 
 /** YYYY-MM-DD 且是存在的日期；這裡不用 dayjs，避免資料入口跟 transactions.ts 互相 import */
@@ -98,7 +117,40 @@ function assertValidBudget(budget: Budget): void {
 }
 
 function assertValidRecurring(rule: RecurringRule): void {
-  assertValidTransaction({ id: `週期 ${rule.id}`, amount: rule.template.amount });
+  assertValidTransaction({
+    id: `週期 ${rule.id}`,
+    amount: rule.template.amount,
+    tagIds: rule.template.tagIds,
+  });
+}
+
+/** T06：標籤名稱不可空白；重複名稱由呼叫端用 tags.ts 的 validateTagName 檢查 */
+export function assertValidTag(tag: Tag): void {
+  if (typeof tag.name !== "string" || tag.name.trim() === "") {
+    throw new LedgerIntegrityError(`標籤 ${tag.id} 的名稱不可空白`);
+  }
+}
+
+/** T09：範本的金額（可省略）一樣是正整數最小單位 */
+export function assertValidTemplate(template: TransactionTemplate): void {
+  const label = `範本 ${template.id}`;
+  if (typeof template.name !== "string" || template.name.trim() === "") {
+    throw new LedgerIntegrityError(`${label} 的名稱不可空白`);
+  }
+  const { prefill } = template;
+  if (typeof prefill !== "object" || prefill === null) {
+    throw new LedgerIntegrityError(`${label} 缺少內容`);
+  }
+  for (const [value, name] of [
+    [prefill.amount, "金額"],
+    [prefill.toAmount, "轉入金額"],
+    [prefill.fee?.amount, "手續費"],
+  ] as const) {
+    if (value === undefined) continue;
+    assertSafeInteger(value, `${label} 的${name}`);
+    if (value <= 0) throw new LedgerIntegrityError(`${label} 的${name}必須大於 0`);
+  }
+  assertValidTagIds(prefill.tagIds, label);
 }
 
 /** 還原前整份檢查，任何一筆有問題就整份拒絕，避免還原到一半 */
@@ -107,4 +159,6 @@ export function assertValidBackup(backup: LedgerBackup): void {
   backup.transactions.forEach(assertValidTransaction);
   backup.budgets.forEach(assertValidBudget);
   backup.recurring.forEach(assertValidRecurring);
+  backup.tags.forEach(assertValidTag);
+  backup.templates.forEach(assertValidTemplate);
 }

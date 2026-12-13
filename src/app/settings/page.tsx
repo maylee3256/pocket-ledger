@@ -1,4 +1,4 @@
-import { CalendarRange, PiggyBank, Repeat } from "lucide-react";
+import { Bookmark, CalendarRange, Hash, PiggyBank, Repeat } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { AccentColorSelect } from "./_components/AccentColorSelect";
 import { BackupSection } from "./_components/BackupSection";
@@ -21,6 +21,18 @@ export default function Page() {
       <BackupSection />
       <CategoriesLink />
       <ProjectsLink description="旅行、裝修等跨分類的收支" />
+      <FeatureLink
+        href="/tags"
+        icon={Hash}
+        label="標籤"
+        description="一筆可貼多個，例如報帳、生日；搜尋可依標籤篩選"
+      />
+      <FeatureLink
+        href="/templates"
+        icon={Bookmark}
+        label="記帳範本"
+        description="常記的交易存成範本，記帳時一鍵帶入"
+      />
       <FeatureLink
         href="/recurring"
         icon={Repeat}

@@ -104,7 +104,7 @@ describe("buildTransactionsCsv", () => {
     const { csv, header } = exportAndParse();
     expect(csv.startsWith(UTF8_BOM)).toBe(true);
     expect(csv.split("\r\n")[0]).toBe(
-      `${UTF8_BOM}日期,時間,類型,金額,幣別,帳戶,轉入帳戶,主分類,子分類,備註,轉入金額,匯率,主幣別金額`,
+      `${UTF8_BOM}日期,時間,類型,金額,幣別,帳戶,轉入帳戶,主分類,子分類,備註,轉入金額,匯率,主幣別金額,標籤`,
     );
     expect(header).toEqual(TRANSACTION_CSV_COLUMNS.map((c) => c.header));
   });
@@ -163,6 +163,7 @@ describe("buildTransactionsCsv", () => {
         轉入金額: "",
         匯率: "",
         主幣別金額: "100",
+        標籤: "",
       },
       {
         日期: "2026-12-02",
@@ -178,6 +179,7 @@ describe("buildTransactionsCsv", () => {
         轉入金額: "",
         匯率: "",
         主幣別金額: "100",
+        標籤: "",
       },
       {
         日期: "2026-12-03",
@@ -193,6 +195,7 @@ describe("buildTransactionsCsv", () => {
         轉入金額: "",
         匯率: "",
         主幣別金額: "",
+        標籤: "",
       },
     ]);
   });
@@ -282,5 +285,27 @@ describe("T05 時間欄", () => {
     expect(header.slice(0, 2)).toEqual(["日期", "時間"]);
     const byDate = Object.fromEntries(records.map((r) => [r["日期"], r["時間"]]));
     expect(byDate).toEqual({ "2026-12-01": "08:15", "2026-12-02": "" });
+  });
+});
+
+describe("T06 標籤欄", () => {
+  it("多個標籤以分號分隔、依貼上順序；已刪除的標籤略過；沒有標籤留空", () => {
+    const csv = buildTransactionsCsv({
+      transactions: [
+        tx({ id: "t1", tagIds: ["b", "gone", "a"] }),
+        tx({ id: "t2", date: "2026-12-02" }),
+      ],
+      accounts,
+      categories,
+      defaultCurrency: "TWD",
+      tags: [
+        { id: "a", name: "報帳", sortOrder: 0 },
+        { id: "b", name: "旅行", sortOrder: 1 },
+      ],
+    });
+    const [header, ...rows] = parseCsv(csv);
+    const at = header.indexOf("標籤");
+    expect(header.at(-1)).toBe("標籤");
+    expect(rows.map((r) => r[at])).toEqual(["旅行;報帳", ""]);
   });
 });

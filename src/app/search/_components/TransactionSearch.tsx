@@ -6,6 +6,7 @@ import {
   CalendarRange,
   CheckSquare,
   ChevronDown,
+  Hash,
   Search,
   SearchX,
   Tag,
@@ -38,8 +39,13 @@ import {
   type SearchFilters,
 } from "@/project-library/dataTransfer/transactionSearch";
 import { todayISO, TRANSACTION_TYPE_OPTIONS } from "@/project-library/dataTransfer/transactions";
-import type { Account, Category, ID } from "@/project-library/interface/ledger";
-import { AccountFilterSheet, CategoryFilterSheet, PeriodFilterSheet } from "./SearchFilterSheets";
+import type { Account, Category, ID, Tag as LedgerTag } from "@/project-library/interface/ledger";
+import {
+  AccountFilterSheet,
+  CategoryFilterSheet,
+  PeriodFilterSheet,
+  TagFilterSheet,
+} from "./SearchFilterSheets";
 
 interface LoadedResult {
   /** 這份結果對應的查詢；條件變了但新結果還沒回來時不顯示舊的，避免筆數與條件對不上 */
@@ -47,11 +53,13 @@ interface LoadedResult {
   ledger: MonthlyLedger;
   accounts: Account[];
   categories: Category[];
+  tags: LedgerTag[];
   accountsById: Map<ID, Account>;
   categoriesById: Map<ID, Category>;
+  tagsById: Map<ID, LedgerTag>;
 }
 
-type OpenSheet = "period" | "account" | "category" | undefined;
+type OpenSheet = "period" | "account" | "category" | "tag" | undefined;
 
 /** 關鍵字停止輸入多久後才寫入網址並查詢；打字時不必每個字都掃一次全部交易 */
 const KEYWORD_DEBOUNCE_MS = 250;
@@ -99,16 +107,19 @@ export function TransactionSearch() {
       source.listAccounts(),
       source.listCategories(),
       source.listTransactions(JSON.parse(queryKey)),
+      source.listTags(),
     ])
-      .then(([accounts, categories, transactions]) => {
+      .then(([accounts, categories, transactions, tags]) => {
         if (cancelled) return;
         setLoaded({
           key: queryKey,
           ledger: buildMonthlyLedger(transactions, accounts, appConfig.defaultCurrency),
           accounts,
           categories,
+          tags,
           accountsById: new Map(accounts.map((a) => [a.id, a])),
           categoriesById: new Map(categories.map((c) => [c.id, c])),
+          tagsById: new Map(tags.map((t) => [t.id, t])),
         });
       })
       .catch((e: unknown) => console.error("搜尋交易失敗", e));
@@ -187,6 +198,16 @@ export function TransactionSearch() {
         >
           {selectionLabel("分類", filters.categoryIds, loaded?.categoriesById)}
         </FilterChip>
+        {/* T06：沒有任何標籤、也沒有用標籤篩選（例如從 R06 排行點進來）時不顯示 */}
+        {(filters.tagIds.length > 0 || (loaded?.tags.length ?? 0) > 0) && (
+          <FilterChip
+            icon={<Hash />}
+            active={filters.tagIds.length > 0}
+            onClick={() => setOpenSheet("tag")}
+          >
+            {selectionLabel("標籤", filters.tagIds, loaded?.tagsById)}
+          </FilterChip>
+        )}
       </div>
 
       <div className="flex items-center gap-2">
@@ -275,6 +296,13 @@ export function TransactionSearch() {
         categories={loaded?.categories ?? []}
         selected={filters.categoryIds}
         onChange={(change) => updateFilters((f) => ({ ...f, categoryIds: change(f.categoryIds) }))}
+      />
+      <TagFilterSheet
+        open={openSheet === "tag"}
+        onOpenChange={(open) => setOpenSheet(open ? "tag" : undefined)}
+        tags={loaded?.tags ?? []}
+        selected={filters.tagIds}
+        onChange={(change) => updateFilters((f) => ({ ...f, tagIds: change(f.tagIds) }))}
       />
     </div>
   );

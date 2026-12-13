@@ -37,10 +37,11 @@ export function CsvExportRow() {
 
   function handleExport() {
     void exporter.run(async () => {
-      const [transactions, accounts, categories] = await Promise.all([
+      const [transactions, accounts, categories, tags] = await Promise.all([
         source.listTransactions(csvRangeQuery(range)),
         source.listAccounts(),
         source.listCategories(),
+        source.listTags(),
       ]);
       if (transactions.length === 0) {
         throw new Error(kind === "all" ? "還沒有任何交易" : `${month} 沒有交易`);
@@ -49,6 +50,7 @@ export function CsvExportRow() {
         transactions,
         accounts,
         categories,
+        tags,
         defaultCurrency: appConfig.defaultCurrency,
       });
       return new File([csv], transactionsCsvFileName(range, Date.now()), { type: CSV_MIME });

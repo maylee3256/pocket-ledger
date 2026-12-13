@@ -2,8 +2,17 @@ import Dexie, { type DexieOptions, type EntityTable } from "dexie";
 import {
   assertValidAccount,
   assertValidBackup,
+  assertValidTag,
+  assertValidTemplate,
   assertValidTransaction,
 } from "../dataTransfer/ledgerIntegrity";
+import { sortTemplates } from "../dataTransfer/transactionPrefill";
+import {
+  removeTagFromRecurring,
+  removeTagFromTemplate,
+  removeTagId,
+  sortTags,
+} from "../dataTransfer/tags";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
@@ -34,7 +43,9 @@ import type {
   LedgerBackup,
   Project,
   RecurringRule,
+  Tag,
   Transaction,
+  TransactionTemplate,
 } from "../interface/ledger";
 import type { LedgerSource, TransactionQuery } from "./LedgerSource";
 import {
@@ -53,6 +64,8 @@ export class LedgerDB extends Dexie {
   projects!: EntityTable<Project, "id">;
   budgets!: EntityTable<Budget, "id">;
   recurring!: EntityTable<RecurringRule, "id">;
+  tags!: EntityTable<Tag, "id">;
+  templates!: EntityTable<TransactionTemplate, "id">;
 
   /** schemas 只給測試模擬版本升級用；正式一律用 LEDGER_DB_SCHEMAS */
   constructor(
@@ -178,6 +191,49 @@ export function createDexieSource(
       );
     },
 
+    async listTags() {
+      return sortTags(await db.tags.toArray());
+    },
+    async saveTag(tag) {
+      assertValidTag(tag);
+      await db.tags.put(tag);
+    },
+    async deleteTag(id) {
+      // 刪標籤與拿掉引用在同一個讀寫交易：中途失敗整個回滾，不會留下指向已刪標籤的交易
+      return db.transaction(
+        "rw",
+        [db.tags, db.transactions, db.recurring, db.templates],
+        async () => {
+          const txs = (await db.transactions.where("tagIds").equals(id).toArray())
+            .map((t) => removeTagId(t, id))
+            .filter((t) => t !== null);
+          await db.transactions.bulkPut(txs);
+          // 規則與範本通常只有幾筆，不建索引，整表讀出來改
+          const rules = (await db.recurring.toArray())
+            .map((r) => removeTagFromRecurring(r, id))
+            .filter((r) => r !== null);
+          await db.recurring.bulkPut(rules);
+          const templates = (await db.templates.toArray())
+            .map((t) => removeTagFromTemplate(t, id))
+            .filter((t) => t !== null);
+          await db.templates.bulkPut(templates);
+          await db.tags.delete(id);
+          return txs.length;
+        },
+      );
+    },
+
+    async listTemplates() {
+      return sortTemplates(await db.templates.toArray());
+    },
+    async saveTemplate(template) {
+      assertValidTemplate(template);
+      await db.templates.put(template);
+    },
+    async deleteTemplate(id) {
+      await db.templates.delete(id);
+    },
+
     async listTransactions(query?: TransactionQuery) {
       // 有專案就用 projectId 索引、有期間就用 date 索引先縮小範圍，其餘條件交給共用的純函式。
       // 分類條件與關鍵字要用到帳戶、分類資料（L02），在同一個唯讀交易內一起讀，資料才一致。
@@ -264,14 +320,16 @@ export function createDexieSource(
     async importRecords(records) {
       records.accounts.forEach(assertValidAccount);
       records.transactions.forEach(assertValidTransaction);
-      // 四個表在同一個讀寫交易：任何一步失敗 Dexie 會整個回滾，不會只建了帳戶沒寫交易
+      records.tags?.forEach(assertValidTag);
+      // 所有表在同一個讀寫交易：任何一步失敗 Dexie 會整個回滾，不會只建了帳戶沒寫交易
       await db.transaction(
         "rw",
-        [db.accounts, db.categories, db.projects, db.transactions],
+        [db.accounts, db.categories, db.projects, db.transactions, db.tags],
         async () => {
           await db.accounts.bulkPut([...records.accounts]);
           await db.categories.bulkPut([...records.categories]);
           await db.projects.bulkPut([...records.projects]);
+          await db.tags.bulkPut([...(records.tags ?? [])]);
           await db.transactions.bulkPut([...records.transactions]);
         },
       );
@@ -288,6 +346,8 @@ export function createDexieSource(
         projects: await db.projects.toArray(),
         budgets: await db.budgets.toArray(),
         recurring: await db.recurring.toArray(),
+        tags: sortTags(await db.tags.toArray()),
+        templates: sortTemplates(await db.templates.toArray()),
       }));
     },
     async importAll(input) {
@@ -304,6 +364,8 @@ export function createDexieSource(
           db.projects.bulkPut(backup.projects),
           db.budgets.bulkPut(backup.budgets),
           db.recurring.bulkPut(backup.recurring),
+          db.tags.bulkPut(backup.tags),
+          db.templates.bulkPut(backup.templates),
         ]);
       });
     },

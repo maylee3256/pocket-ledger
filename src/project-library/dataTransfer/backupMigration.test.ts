@@ -4,14 +4,16 @@ import {
   BackupFormatError,
   LEDGER_BACKUP_MIGRATIONS,
   migrateBackup,
+  migrateBackupV1ToV2,
   type BackupMigration,
   type RawBackup,
 } from "./backupMigration";
 import backupV1 from "./fixtures/ledgerBackup.v1.json";
+import backupV2 from "./fixtures/ledgerBackup.v2.json";
 import { assertValidBackup, LedgerIntegrityError } from "./ledgerIntegrity";
 
 /** 每一版格式各留一份 fixture；新增版本時在這裡補一行 */
-const FIXTURES: Record<number, unknown> = { 1: backupV1 };
+const FIXTURES: Record<number, unknown> = { 1: backupV1, 2: backupV2 };
 
 const emptyV1 = (): RawBackup => ({
   formatVersion: 1,
@@ -44,7 +46,56 @@ describe("正式升級鏈", () => {
   });
 
   it("目前版本的備份原樣通過", () => {
-    expect(migrateBackup(backupV1)).toEqual(backupV1);
+    expect(migrateBackup(backupV2)).toEqual(backupV2);
+  });
+});
+
+describe("v1 → v2（T06 標籤、T09 記帳範本）", () => {
+  it("v1 備份補上空的 tags、templates，其他資料原樣保留", () => {
+    const migrated = migrateBackup(backupV1);
+    expect(migrated.formatVersion).toBe(2);
+    expect(migrated.tags).toEqual([]);
+    expect(migrated.templates).toEqual([]);
+    expect(migrated).toEqual({ ...backupV1, formatVersion: 2, tags: [], templates: [] });
+    // v1 交易沒有標籤欄，升級後也不會多出空陣列
+    expect(migrated.transactions.every((t) => !("tagIds" in t))).toBe(true);
+  });
+
+  it("已經有 tags、templates 時保留，不改動輸入", () => {
+    const input = { ...emptyV1(), tags: [{ id: "x", name: "X", sortOrder: 0 }] };
+    const snapshot = structuredClone(input);
+    expect(migrateBackupV1ToV2(input).tags).toEqual(input.tags);
+    expect(input).toEqual(snapshot);
+  });
+
+  it("v2 fixture 的標籤、範本與交易的 tagIds 通過驗證", () => {
+    const migrated = migrateBackup(backupV2);
+    expect(migrated.tags.map((t) => t.name)).toEqual(["報帳", "旅行"]);
+    expect(migrated.templates).toHaveLength(2);
+    expect(migrated.transactions.find((t) => t.id === "t1")?.tagIds).toEqual([
+      "tag-reimburse",
+      "tag-trip",
+    ]);
+  });
+
+  it.each([
+    ["重複的標籤", { tagIds: ["a", "a"] }],
+    ["空陣列", { tagIds: [] }],
+    ["不是陣列", { tagIds: "a" }],
+  ])("交易的 tagIds 不合法（%s）時整份拒絕", (_, patch) => {
+    const bad = structuredClone(backupV2) as unknown as RawBackup;
+    (bad.transactions as RawBackup[])[0] = { ...(bad.transactions as RawBackup[])[0], ...patch };
+    expect(() => assertValidBackup(migrateBackup(bad))).toThrow(LedgerIntegrityError);
+  });
+
+  it("範本金額不是正整數、名稱空白時拒絕", () => {
+    const bad = structuredClone(backupV2) as unknown as RawBackup;
+    const templates = bad.templates as { name: string; prefill: { amount?: number } }[];
+    templates[0].prefill.amount = 1.5;
+    expect(() => assertValidBackup(migrateBackup(bad))).toThrow(/範本.*金額/);
+    templates[0].prefill.amount = 60;
+    templates[0].name = " ";
+    expect(() => assertValidBackup(migrateBackup(bad))).toThrow(/名稱不可空白/);
   });
 });
 
@@ -82,11 +133,12 @@ describe("版本檢查", () => {
 });
 
 describe("升級鏈（測試專用的模擬版本）", () => {
-  // 模擬未來的欄位調整：v2 把交易的 note 改名為 memo，v3 幫帳戶補 color 預設值
+  // 模擬未來的欄位調整：v2 把交易的 note 改名為 memo，v3 幫帳戶補 color 預設值。
+  // 目前的 table 清單已含 v2 的 tags、templates，所以模擬的 v1 → v2 也要補上它們
   const v1ToV2: BackupMigration = {
     from: 1,
     migrate: (backup) => ({
-      ...backup,
+      ...migrateBackupV1ToV2(backup),
       transactions: (backup.transactions as Record<string, unknown>[]).map(({ note, ...rest }) =>
         note === undefined ? rest : { ...rest, memo: note },
       ),
@@ -131,7 +183,7 @@ describe("升級鏈（測試專用的模擬版本）", () => {
     expect(fromV1.accounts.every((a) => (a as unknown as RawBackup).color === "gray")).toBe(true);
 
     order.length = 0;
-    migrateBackup({ ...emptyV1(), formatVersion: 2 }, options);
+    migrateBackup({ ...emptyV1(), formatVersion: 2, tags: [], templates: [] }, options);
     expect(order).toEqual([2]);
   });
 
@@ -143,7 +195,7 @@ describe("升級鏈（測試專用的模擬版本）", () => {
       from: 1,
       migrate: (b) => {
         (b.transactions as RawBackup[]).length = 0;
-        return b;
+        return migrateBackupV1ToV2(b);
       },
     };
     migrateBackup(input, { migrations: [mutating], currentVersion: 2 });
