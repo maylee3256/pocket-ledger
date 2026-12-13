@@ -27,7 +27,7 @@ function summarize(accounts: Account[], transactions: Transaction[] = []) {
 }
 
 describe("netWorthSummary", () => {
-  it("D04 餘額調整帳戶不計入淨資產（往來對象照樣計入）", () => {
+  it("D04 餘額調整帳戶、X03 往來對象都不計入淨資產", () => {
     const bank = account("bank", "bank", 1000);
     const adjustment = account("adj", "adjustment", 0);
     const debt = account("friend", "debt", 0);
@@ -55,9 +55,17 @@ describe("netWorthSummary", () => {
     ];
     expect(summarize([bank, adjustment, debt], tx).primary).toEqual({
       currency: "TWD",
-      assets: 700,
+      assets: 500,
       liabilities: 0,
-      netWorth: 700,
+      netWorth: 500,
+    });
+    // 應付（往來對象負餘額）也不算負債
+    const owe = account("lender", "debt", -800);
+    expect(summarize([bank, owe]).primary).toEqual({
+      currency: "TWD",
+      assets: 1000,
+      liabilities: 0,
+      netWorth: 1000,
     });
     const accounts = [bank, adjustment];
     expect(accountsSubtotal(accounts, accountBalances(accounts, tx), "TWD").primary).toEqual({

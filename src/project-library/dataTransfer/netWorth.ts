@@ -7,8 +7,10 @@
  *   - 信用卡溢繳（正餘額）→ 資產：那是發卡行欠你的錢，下期會抵掉帳單；
  *     若改成「從負債扣掉」，在只有一張溢繳卡時負債會變成負數，畫面反而難懂。淨資產兩種做法相同。
  *   - 非信用卡帳戶透支（例如銀行負餘額）→ 同樣計入負債，因為那也是欠銀行的錢。
- * - D04 餘額調整帳戶（type "adjustment"）不計入：它只是匯入時對沖「餘額調整」用的，餘額沒有實際意義；
- *   群組小計也一樣。X03 往來對象照樣計入（應收是資產、應付是負債）。
+ * - 只算一般帳戶（accounts.ts 的 isRegularAccount），群組小計也一樣：
+ *   - D04 餘額調整帳戶（type "adjustment"）不計入：它只是匯入時對沖「餘額調整」用的，餘額沒有實際意義。
+ *   - X03 往來對象（type "debt"）不計入：應收應付只在 /debts 看未結金額，不算進資產、負債與淨資產。
+ *     借出時錢從一般帳戶轉走，淨資產會跟著減少，等對方還款轉回來才回升。
  * - 封存帳戶仍計入：封存只是不在記帳選單出現，裡面的錢或欠款還在；餘額為 0 時本來就沒有影響。
  * - 多幣別（T13）：外幣帳戶的餘額仍以自身幣別累計，總覽時才用「目前匯率」換算成主幣別併入。
  *   目前匯率由呼叫端給（currency.ts 的 valuationRates：帳戶估值匯率 → 最近一筆交易的匯率）；
@@ -17,7 +19,7 @@
  * 金額都是整數最小單位（見 money.ts）。
  */
 import type { Account, CurrencyCode, ID } from "../interface/ledger";
-import { isAdjustmentAccount } from "./accounts";
+import { isRegularAccount } from "./accounts";
 import { convertAmount } from "./currency";
 
 /** 淨資產、小計要算的帳戶；type 可省略（只帶餘額欄位的呼叫端），省略視為一般帳戶 */
@@ -25,7 +27,7 @@ type ValuedAccount = Pick<Account, "id" | "currency" | "initialBalance"> &
   Partial<Pick<Account, "type">>;
 
 const counted = (account: ValuedAccount) =>
-  account.type === undefined || !isAdjustmentAccount({ type: account.type });
+  account.type === undefined || isRegularAccount({ type: account.type });
 
 export interface NetWorthTotals {
   currency: CurrencyCode;

@@ -78,8 +78,8 @@ export function AccountsManager() {
     };
   }, [source, revision]);
 
-  // X03 往來對象不列在帳戶頁（在 /debts 管理），但淨資產照樣計入：應收是資產、應付是負債。
-  // D04 餘額調整帳戶也不列，淨資產與小計也不計入（netWorth.ts 自己排除）
+  // X03 往來對象不列在帳戶頁（在 /debts 管理）；D04 餘額調整帳戶也不列。
+  // 兩者都不計入淨資產與小計（netWorth.ts 自己排除）
   const allAccounts = useMemo(() => data?.accounts ?? [], [data]);
   const accounts = useMemo(() => allAccounts.filter(isRegularAccount), [allAccounts]);
   const debtCount = useMemo(() => allAccounts.filter(isDebtAccount).length, [allAccounts]);
@@ -260,7 +260,7 @@ export function AccountsManager() {
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="font-medium">應收應付</span>
               <span className="text-xs text-muted-foreground">
-                {debtCount} 個往來對象・未結金額已計入淨資產
+                {debtCount} 個往來對象・未結金額不計入淨資產
               </span>
             </span>
             <ChevronRight className="size-4 text-muted-foreground" aria-hidden />

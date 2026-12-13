@@ -15,7 +15,7 @@ export type CurrencyCode = "TWD" | "USD" | "JPY" | (string & {});
  * 借出、借入、還款都記成「一般帳戶 ⇄ 對象」的轉帳，所以不計入收支、兩邊餘額自動正確；
  * 對象的餘額就是未結金額：正數＝對方欠我（應收），負數＝我欠對方（應付）。
  * 對象不出現在帳戶頁列表與記帳選單（accounts.ts 的 isDebtAccount），只在 /debts 管理；
- * 淨資產照樣計入（應收是資產、應付是負債）。規則見 dataTransfer/debts.ts。
+ * 也不計入淨資產與群組小計（dataTransfer/netWorth.ts）。規則見 dataTransfer/debts.ts。
  *
  * "adjustment"（D04 匯入的餘額調整）：每個幣別一個的隱藏帳戶，只當對沖用。原 App 的「餘額調整」
  * 記成「餘額調整帳戶 ⇄ 該帳戶」的轉帳，不計入收支、該帳戶餘額照樣對得上。它的餘額沒有實際意義，
