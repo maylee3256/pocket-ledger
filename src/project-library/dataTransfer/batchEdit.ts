@@ -59,6 +59,8 @@ export interface BatchDeletionPlan {
   selectedCount: number;
   /** 連帶刪掉的手續費筆數 */
   feeCount: number;
+  /** T12：連帶刪掉的退款筆數（刪支出時它的退款一起刪） */
+  refundCount: number;
   skipped: BatchSkip[];
 }
 
@@ -108,7 +110,11 @@ export function batchEditMessage(field: "分類" | "帳戶", plan: BatchEditPlan
 
 /** 批次刪除的提示；刻意不帶金額（同 L04 deletionMessage，隱藏金額時不露出數字） */
 export function batchDeletionMessage(plan: BatchDeletionPlan): string {
-  const fee = plan.feeCount > 0 ? `（含手續費 ${plan.feeCount} 筆）` : "";
+  const extras = [
+    plan.feeCount > 0 ? `手續費 ${plan.feeCount} 筆` : "",
+    plan.refundCount > 0 ? `退款 ${plan.refundCount} 筆` : "",
+  ].filter(Boolean);
+  const fee = extras.length > 0 ? `（含${extras.join("、")}）` : "";
   const head = `已刪除 ${plan.selectedCount} 筆${fee}`;
   const skips = describeSkips(plan.skipped);
   return skips ? `${head}，${skips}` : head;
@@ -238,6 +244,7 @@ export function planBatchDeletion(
     deleteIds: [],
     selectedCount: 0,
     feeCount: 0,
+    refundCount: 0,
     skipped: [],
   };
   for (const id of ids) {
@@ -250,7 +257,9 @@ export function planBatchDeletion(
     for (const t of single.removed) {
       if (removedById.has(t.id)) continue;
       removedById.set(t.id, t);
-      if (!selected.has(t.id)) plan.feeCount += 1;
+      if (selected.has(t.id)) continue;
+      if (t.refundOfId) plan.refundCount += 1;
+      else plan.feeCount += 1;
     }
   }
   plan.removed = [...removedById.values()];

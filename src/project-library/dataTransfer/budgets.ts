@@ -3,7 +3,7 @@
  * 「超支有提示；跨月重新計算」的數字驗證都在 budgets.test.ts。
  *
  * - 只計支出（type === "expense"）：收入（含「退款」分類）與轉帳都不計入；轉帳手續費是一般支出，照算。
- *   之後 T12 若把退款做成其他形式，預算一樣只看支出，要不要沖銷由 T12 決定。
+ *   T12 退款（refundOfId）當負的支出，從退款當天所屬期間、原支出的分類與專案扣掉（已用可能因此變少）。
  * - 金額換算成主幣別：主幣別帳戶用 amount，外幣用交易上存的 baseAmount（currency.ts 的 baseAmountOf）；
  *   缺匯率的舊外幣交易不計入，回報筆數讓畫面標示。
  * - 跨月重新計算：已用金額不存在任何地方，每次都依「選的月份」從交易即時算出，換月自然歸零。
@@ -29,7 +29,7 @@ import type {
   ISODate,
   Transaction,
 } from "../interface/ledger";
-import { baseAmountOf } from "./currency";
+import { incomeExpenseEffect, isRefund } from "./currency";
 import { addMonths, isValidMonthKey, monthRange, type MonthKey } from "./dailyGroups";
 import { LedgerIntegrityError } from "./ledgerIntegrity";
 
@@ -152,10 +152,13 @@ function budgetExpense(
   categoryIds: Set<ID> | undefined,
   ctx: BudgetContext,
 ): number | null | undefined {
-  if (tx.type !== "expense") return undefined;
+  // T12 退款是負的支出：記在退款當天、原支出的分類與專案，從已用扣掉
+  if (tx.type !== "expense" && !isRefund(tx)) return undefined;
   if (budget.projectId && tx.projectId !== budget.projectId) return undefined;
   if (categoryIds && !(tx.categoryId && categoryIds.has(tx.categoryId))) return undefined;
-  return baseAmountOf(tx, ctx.accountsById.get(tx.accountId), ctx.primaryCurrency);
+  return (
+    incomeExpenseEffect(tx, ctx.accountsById.get(tx.accountId), ctx.primaryCurrency)?.amount ?? null
+  );
 }
 
 /** 這個預算在 month 是否有結轉（開啟結轉的每月預算，且 month 在起始月之後） */

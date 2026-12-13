@@ -8,6 +8,8 @@
  *   列成「未細分」，children 加總剛好等於主分類金額。
  * - 沒有分類或分類已被刪除（找不到）的交易歸到「未分類」，不會從總額消失。
  * - 封存的分類照樣計入：封存只影響記帳選單，不影響歷史報表。
+ * - T12 退款算「負的支出」，記在退款上存的（＝原支出的）分類、日期用退款當天；所以某分類在退款
+ *   那個月可能是負數（原支出在上個月）。圓餅只畫正的扇區，列表照列淨額，合計仍等於 R01 的支出。
  * - 分類找不到主分類（舊備份、parentId 指到子分類）時當作主分類，跟 buildCategoryTree 一致。
  */
 import type {
@@ -18,7 +20,7 @@ import type {
   ID,
   Transaction,
 } from "../interface/ledger";
-import { baseAmountOf } from "./currency";
+import { incomeExpenseEffect, isRefund } from "./currency";
 
 export const UNCATEGORIZED_KEY = "uncategorized";
 export const UNCATEGORIZED_NAME = "未分類";
@@ -100,12 +102,15 @@ export function buildCategoryBreakdown(
   let missingRateCount = 0;
 
   for (const tx of transactions) {
-    if (tx.type !== kind) continue;
-    const base = baseAmountOf(tx, accountById.get(tx.accountId), mainCurrency);
-    if (base === null) {
-      missingRateCount++;
+    const effect = incomeExpenseEffect(tx, accountById.get(tx.accountId), mainCurrency);
+    if (effect === undefined) continue;
+    if (effect === null) {
+      // 缺匯率的筆數算在它原本的類型（退款算支出）
+      if ((isRefund(tx) ? "expense" : tx.type) === kind) missingRateCount++;
       continue;
     }
+    if (effect.kind !== kind) continue;
+    const base = effect.amount;
 
     const category = tx.categoryId ? categoryById.get(tx.categoryId) : undefined;
     const parent = category?.parentId ? categoryById.get(category.parentId) : undefined;

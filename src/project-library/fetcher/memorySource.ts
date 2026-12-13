@@ -5,6 +5,7 @@ import {
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
+import { refundSourcesToSync, syncRefunds } from "../dataTransfer/refunds";
 import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
 import {
   assertCanDeleteProject,
@@ -154,8 +155,12 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       // 先全部驗證完才寫，任何一筆不合法都不動資料，跟 Dexie 版回滾的結果一致
       txs.forEach(assertValidTransaction);
       const saving = new Set(txs.map((t) => t.id));
+      // T12：支出改了分類或專案時，它的退款一起改（同 Dexie 版）
+      const changed = refundSourcesToSync(txs, transactions);
+      const synced =
+        changed.size > 0 ? syncRefunds(changed, values(transactions), { skipIds: saving }) : [];
       for (const id of options.deleteIds ?? []) if (!saving.has(id)) transactions.delete(id);
-      for (const t of txs) transactions.set(t.id, structuredClone(t));
+      for (const t of [...txs, ...synced]) transactions.set(t.id, structuredClone(t));
     },
     async deleteTransaction(id) {
       transactions.delete(id);

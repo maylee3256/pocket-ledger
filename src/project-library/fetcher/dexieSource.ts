@@ -6,6 +6,7 @@ import {
 } from "../dataTransfer/ledgerIntegrity";
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
+import { refundSourcesToSync, syncRefunds } from "../dataTransfer/refunds";
 import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
 import {
   assertCanDeleteProject,
@@ -207,8 +208,26 @@ export function createDexieSource(
       const deleteIds = (options.deleteIds ?? []).filter((id) => !saving.has(id));
       // 刪除與寫入在同一個讀寫交易：任何一步失敗 Dexie 會整個回滾，不會只寫了轉帳沒寫手續費
       await db.transaction("rw", db.transactions, async () => {
+        // T12：支出改了分類或專案時，它的退款一起改。refundOfId 沒有索引，只有真的改了才掃全表
+        const expenses = txs.filter((t) => t.type === "expense");
+        const previous =
+          expenses.length > 0 ? await db.transactions.bulkGet(expenses.map((t) => t.id)) : [];
+        const changed = refundSourcesToSync(
+          txs,
+          new Map(previous.filter((t) => t !== undefined).map((t) => [t.id, t])),
+        );
+        const synced =
+          changed.size > 0
+            ? syncRefunds(
+                changed,
+                await db.transactions
+                  .filter((t) => !!t.refundOfId && changed.has(t.refundOfId))
+                  .toArray(),
+                { skipIds: saving },
+              )
+            : [];
         await db.transactions.bulkDelete(deleteIds);
-        await db.transactions.bulkPut([...txs]);
+        await db.transactions.bulkPut([...txs, ...synced]);
       });
     },
     async deleteTransaction(id) {

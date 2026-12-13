@@ -47,6 +47,7 @@ import type {
 import { AmountKeypad, calculatorKeypadLayout, type KeypadKey } from "./AmountKeypad";
 import { ExchangeRateField } from "./ExchangeRateField";
 import { ProjectPicker } from "./ProjectPicker";
+import { RefundButton } from "./RefundButton";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
 const NO_DECIMAL: ReadonlySet<KeypadKey> = new Set(["."]);
@@ -596,6 +597,7 @@ export function TransactionForm({
           keepId={transaction?.projectId}
           onChange={(projectId) => update({ projectId })}
         />
+        <RefundButton transaction={transaction} />
         {recurring?.extraFields(draft.date, {
           amountInput: draft.amountInput,
           currency: accountCurrency,

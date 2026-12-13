@@ -4,8 +4,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Check } from "lucide-react";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
+import { RefundSheet } from "@/components/Transaction/RefundSheet";
 import { useDeleteTransaction } from "@/components/Transaction/TransactionDeletionProvider";
 import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
+import { useRefundOriginals } from "@/components/Transaction/useRefundOriginals";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
 import {
@@ -67,6 +69,10 @@ export function DailyTransactionList({
   const deleteTransaction = useDeleteTransaction();
   // 同時只開一列；開著時點列表外、捲動頁面都會收回
   const [openId, setOpenId] = useState<ID>();
+  // T12：點退款開「修改退款」，不開記帳表單（退款的分類跟著原支出，記帳表單的規則不適用）
+  const [refundSheet, setRefundSheet] = useState<{ key: number; refund: Transaction }>();
+  const [refundOpen, setRefundOpen] = useState(false);
+  const originals = useRefundOriginals(groups.flatMap((g) => g.transactions));
 
   useEffect(() => {
     if (!openId) return;
@@ -84,7 +90,12 @@ export function DailyTransactionList({
   }, [openId]);
 
   const select = interactive
-    ? (onSelect ?? ((tx: Transaction) => openTransactionForm({ transaction: tx })))
+    ? (onSelect ??
+      ((tx: Transaction) => {
+        if (!tx.refundOfId) return openTransactionForm({ transaction: tx });
+        setRefundSheet((s) => ({ key: (s?.key ?? 0) + 1, refund: tx }));
+        setRefundOpen(true);
+      }))
     : undefined;
 
   return (
@@ -110,6 +121,7 @@ export function DailyTransactionList({
                     tx={tx}
                     accountsById={accountsById}
                     categoriesById={categoriesById}
+                    original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
                     onSelect={select}
                     renderAmount={renderAmount}
                     selected={selectedIds.has(tx.id)}
@@ -130,6 +142,7 @@ export function DailyTransactionList({
                       tx={tx}
                       accountsById={accountsById}
                       categoriesById={categoriesById}
+                      original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
                       onSelect={select}
                       renderAmount={renderAmount}
                     />
@@ -139,6 +152,7 @@ export function DailyTransactionList({
                     tx={tx}
                     accountsById={accountsById}
                     categoriesById={categoriesById}
+                    original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
                     renderAmount={renderAmount}
                   />
                 )}
@@ -147,6 +161,14 @@ export function DailyTransactionList({
           </ul>
         </section>
       ))}
+      {refundSheet && (
+        <RefundSheet
+          key={refundSheet.key}
+          open={refundOpen}
+          onOpenChange={setRefundOpen}
+          refund={refundSheet.refund}
+        />
+      )}
     </div>
   );
 }
@@ -180,7 +202,8 @@ function DayHeader({
         </button>
       )}
       <p className="flex gap-3">
-        {expense > 0 && (
+        {/* T12：只有退款的日子淨支出是負的，照樣顯示 */}
+        {expense !== 0 && (
           <span>
             支出 <Money amount={expense} currency={currency} />
           </span>
@@ -199,6 +222,7 @@ function TransactionRow({
   tx,
   accountsById,
   categoriesById,
+  original,
   onSelect,
   renderAmount,
   selected,
@@ -206,6 +230,8 @@ function TransactionRow({
   tx: Transaction;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
+  /** T12：退款的原支出（讀到才有），副標題標出是哪一筆的退款 */
+  original?: Transaction;
   onSelect?: (tx: Transaction) => void;
   renderAmount?: (tx: Transaction) => ReactNode;
   /** 選取模式（L05）才有值 */
@@ -241,10 +267,16 @@ function TransactionRow({
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium" title={d.fullTitle}>
-          {d.title}
+        <span className="flex items-center gap-1.5 text-sm font-medium" title={d.fullTitle}>
+          {tx.refundOfId && (
+            <span className="shrink-0 rounded bg-primary/10 px-1 text-[0.6875rem] leading-4 font-medium text-primary">
+              退款
+            </span>
+          )}
+          <span className="truncate">{d.title}</span>
         </span>
         <span className="block truncate text-xs text-muted-foreground">
+          {tx.refundOfId && original && `${refundOfLabel(original)}・`}
           {tx.time ? `${tx.time}・` : ""}
           {d.accountLabel}
           {tx.note ? `・${tx.note}` : ""}
@@ -290,4 +322,10 @@ function TransactionRow({
       {content}
     </button>
   );
+}
+
+/** 退款列的副標題開頭：「退 11/20 球鞋」（原支出的日期與備註）；原支出讀取中或已不在時不顯示 */
+function refundOfLabel(original: Transaction): string {
+  const [, m, d] = original.date.split("-").map(Number);
+  return `退 ${m}/${d}${original.note ? ` ${original.note}` : " 那筆"}`;
 }

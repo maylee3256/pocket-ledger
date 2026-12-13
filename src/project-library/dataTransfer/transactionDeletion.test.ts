@@ -56,6 +56,16 @@ describe("planTransactionDeletion", () => {
     expect(planTransactionDeletion("x1", [transfer, other])?.deleteIds).toEqual(["x1"]);
   });
 
+  it("T12：刪支出連同它的退款；單獨刪退款只刪自己", () => {
+    const refund = tx({ id: "r1", type: "income", amount: 30, refundOfId: "lunch" });
+    const plan = planTransactionDeletion("lunch", [refund, lunch, transfer]);
+    expect(plan?.removed).toEqual([lunch, refund]);
+    expect(deletionMessage(plan!.removed)).toBe("已刪除支出（含退款 1 筆）");
+    const single = planTransactionDeletion("r1", [refund, lunch]);
+    expect(single?.deleteIds).toEqual(["r1"]);
+    expect(deletionMessage(single!.removed)).toBe("已刪除退款");
+  });
+
   it("找不到（已被刪掉）回 undefined", () => {
     expect(planTransactionDeletion("missing", [lunch])).toBeUndefined();
   });

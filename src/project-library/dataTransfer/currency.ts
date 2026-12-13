@@ -123,6 +123,33 @@ export function baseAmountOf(
   return tx.baseAmount ?? null;
 }
 
+/**
+ * T12：收支交易在報表上的作用。退款（type "income" 且有 refundOfId）是「負的支出」：
+ * 不算收入，從支出扣掉，所以分類報表、月收支、趨勢、預算、專案看到的都是扣除退款後的淨支出。
+ */
+export function isRefund(tx: Pick<Transaction, "type" | "refundOfId">): boolean {
+  return tx.type === "income" && !!tx.refundOfId;
+}
+
+/**
+ * 收支交易換算主幣別後對收入或支出的影響（T12）：
+ * - 一般收入 → { kind: "income", amount: +base }；支出 → { kind: "expense", amount: +base }。
+ * - 退款 → { kind: "expense", amount: −base }（扣原支出那一類）。
+ * - 轉帳 → undefined（不計入收支）；缺匯率或帳戶找不到 → null（同 baseAmountOf）。
+ * 報表一律透過這裡加總，退款的規則才只有一份。
+ */
+export function incomeExpenseEffect(
+  tx: Pick<Transaction, "type" | "amount" | "baseAmount" | "refundOfId">,
+  account: Pick<Account, "currency"> | undefined,
+  primaryCurrency: CurrencyCode,
+): { kind: "income" | "expense"; amount: number } | null | undefined {
+  if (tx.type === "transfer") return undefined;
+  const base = baseAmountOf(tx, account, primaryCurrency);
+  if (base === null) return null;
+  if (isRefund(tx)) return { kind: "expense", amount: -base };
+  return { kind: tx.type, amount: base };
+}
+
 export interface BaseIncomeExpense {
   /** 主幣別的收入、支出、結餘（轉帳不計入） */
   summary: IncomeExpenseSummary;
@@ -131,7 +158,7 @@ export interface BaseIncomeExpense {
 }
 
 /**
- * 換算成主幣別後加總收支（L01 首頁、L02 搜尋、R01 起的報表）。
+ * 換算成主幣別後加總收支（L01 首頁、L02 搜尋、R01 起的報表）。T12 退款從支出扣掉（incomeExpenseEffect）。
  * 只讀交易上存的 baseAmount，所以結果不受「目前匯率」影響。
  */
 export function sumIncomeExpenseInBase(
@@ -143,14 +170,14 @@ export function sumIncomeExpenseInBase(
   let expense = 0;
   let missingRateCount = 0;
   for (const tx of transactions) {
-    if (tx.type === "transfer") continue;
-    const base = baseAmountOf(tx, accountsById.get(tx.accountId), primaryCurrency);
-    if (base === null) {
+    const effect = incomeExpenseEffect(tx, accountsById.get(tx.accountId), primaryCurrency);
+    if (effect === undefined) continue;
+    if (effect === null) {
       missingRateCount++;
       continue;
     }
-    if (tx.type === "income") income += base;
-    else expense += base;
+    if (effect.kind === "income") income += effect.amount;
+    else expense += effect.amount;
   }
   return { summary: { income, expense, net: income - expense }, missingRateCount };
 }

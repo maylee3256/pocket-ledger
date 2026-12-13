@@ -18,7 +18,7 @@ import type {
   Transaction,
 } from "../interface/ledger";
 import { buildCategoryBreakdown, type CategoryBreakdown } from "./categoryReport";
-import { baseAmountOf } from "./currency";
+import { incomeExpenseEffect } from "./currency";
 import { monthOf } from "./dailyGroups";
 
 /** 專案依分類的支出（R02 的分類規則，只取這個專案的交易） */
@@ -103,14 +103,16 @@ export function projectTimeline(
   let income = 0;
   let missingRateCount = 0;
   for (const t of own) {
-    if (t.type === "transfer") continue;
-    const base = baseAmountOf(t, accountsById.get(t.accountId), primaryCurrency);
-    if (base === null) {
+    // T12 退款是負的支出（incomeExpenseEffect），時間分布記在退款當天
+    const effect = incomeExpenseEffect(t, accountsById.get(t.accountId), primaryCurrency);
+    if (effect === undefined) continue;
+    if (effect === null) {
       missingRateCount++;
       continue;
     }
+    const base = effect.amount;
     const bucket = buckets.get(keyOf(t.date))!;
-    if (t.type === "expense") {
+    if (effect.kind === "expense") {
       bucket.expense += base;
       expense += base;
     } else {
