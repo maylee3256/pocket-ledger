@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
 import { useAmountFormatter, useHideAmounts } from "@/project-library/contexts/HideAmountsProvider";
@@ -47,6 +47,8 @@ export interface ChartProps {
   ariaLabel: string;
   /** 高度要由這裡給（例如 h-64），ECharts 需要容器有尺寸 */
   className?: string;
+  /** 高度要跟資料筆數變動時用（例如 R04 橫條圖每列固定高度）；固定高度用 className 即可 */
+  style?: CSSProperties;
   onEvents?: Partial<Record<ChartEventName, (event: ECElementEvent) => void>>;
   /** true：每次整份取代 option（系列或元件數量會變時用）；預設合併，更新有過場動畫 */
   notMerge?: boolean;
@@ -60,6 +62,7 @@ export function Chart({
   buildOption,
   ariaLabel,
   className,
+  style,
   onEvents,
   notMerge,
   currency = appConfig.defaultCurrency,
@@ -124,6 +127,12 @@ export function Chart({
   }, [option, notMerge]);
 
   return (
-    <div ref={containerRef} role="img" aria-label={ariaLabel} className={cn("w-full", className)} />
+    <div
+      ref={containerRef}
+      role="img"
+      aria-label={ariaLabel}
+      className={cn("w-full", className)}
+      style={style}
+    />
   );
 }

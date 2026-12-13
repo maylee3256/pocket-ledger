@@ -11,6 +11,7 @@ import type { Account, Category, Transaction } from "@/project-library/interface
 import { CategoryPieSection } from "./CategoryPieSection";
 import { IncomeTrendSection } from "./IncomeTrendSection";
 import { MonthlyOverviewSection } from "./MonthlyOverviewSection";
+import { PeriodCompareSection } from "./PeriodCompareSection";
 import { ReportMonthSwitcher } from "./ReportMonthSwitcher";
 
 /**
@@ -32,7 +33,8 @@ export interface MonthReportData {
  * - R02 分類圓餅（CategoryPieSection）：吃 MonthReportData，放在 MonthlyOverviewSection 下面。
  * - R03 收支趨勢（IncomeTrendSection）：看的是近 6／12 個月，範圍跟單月不同，元件自己查、
  *   只拿 month 當終點，放在 R02 下面。
- * - 其他範圍不同的區塊（R04 期間比較等）同樣自己查資料，這裡只排位置。
+ * - R04 期間比較（PeriodCompareSection）：兩個期間由使用者選，同樣自己查資料；預設以 month
+ *   與上個月比較。
  */
 export function ReportsView() {
   const month = useLedgerUIStore((s) => s.month);
@@ -65,6 +67,7 @@ export function ReportsView() {
       <MonthlyOverviewSection data={current} />
       <CategoryPieSection data={current} />
       <IncomeTrendSection month={month} />
+      <PeriodCompareSection month={month} />
     </div>
   );
 }
