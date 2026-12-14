@@ -19,15 +19,21 @@ import {
 } from "@/project-library/dataTransfer/accountLedger";
 import { groupTransactionsByDay } from "@/project-library/dataTransfer/dailyGroups";
 import {
+  counterpartyHistory,
   DEBT_STATUS_LABELS,
   debtActionOption,
   debtStatus,
   suggestedDebtActions,
-  type DebtAction,
 } from "@/project-library/dataTransfer/debts";
-import type { Account, Category, ID, Project, Transaction } from "@/project-library/interface/ledger";
+import type {
+  Account,
+  Category,
+  ID,
+  Project,
+  Transaction,
+} from "@/project-library/interface/ledger";
 import { CounterpartyFormDialog } from "../../_components/CounterpartyFormDialog";
-import { DebtEntryDialog } from "../../_components/DebtEntryDialog";
+import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
 
 interface Loaded {
   id: ID;
@@ -48,7 +54,7 @@ export function DebtDetail() {
   const revision = useLedgerRevision();
   const [loaded, setLoaded] = useState<Loaded>();
   const [loadError, setLoadError] = useState<string>();
-  const [action, setAction] = useState<DebtAction | null>(null);
+  const openTransactionForm = useTransactionForm();
   const [editing, setEditing] = useState(false);
 
   useEffect(() => {
@@ -58,10 +64,12 @@ export function DebtDetail() {
       source.listAccounts(),
       source.listCategories(),
       source.listProjects(),
-      source.listTransactions({ accountId: id }),
+      // X07：銷帳差額記在一般帳戶上，用對象的帳戶查不到，要整批讀出來挑
+      source.listTransactions(),
     ])
       .then(([accounts, categories, projects, transactions]) => {
-        if (!cancelled) setLoaded({ id, accounts, categories, projects, transactions });
+        const history = counterpartyHistory(id, transactions);
+        if (!cancelled) setLoaded({ id, accounts, categories, projects, transactions: history });
       })
       .catch((e: unknown) => {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : "讀取失敗");
@@ -105,10 +113,6 @@ export function DebtDetail() {
   const outstanding = ledger.finalBalance;
   const status = debtStatus(outstanding);
   const suggested = suggestedDebtActions(outstanding);
-  const actions: DebtAction[] = [
-    ...suggested,
-    ...(["collect", "lend", "repay", "borrow"] as const).filter((a) => !suggested.includes(a)),
-  ];
   const accountsById = new Map(current.accounts.map((a) => [a.id, a]));
   const thisYear = String(new Date().getFullYear());
   const showYear = current.transactions.some((t) => !t.date.startsWith(thisYear));
@@ -139,12 +143,15 @@ export function DebtDetail() {
           />
         </div>
         <div className="grid grid-cols-2 gap-2">
-          {actions.map((a, i) => (
+          {suggested.map((a, i) => (
             <Button
               key={a}
               variant={i < 1 && status !== "settled" ? "default" : "outline"}
               className="h-10"
-              onClick={() => setAction(a)}
+              // X07：用記帳表單的「應收應付」模式記，收款／還款可以銷帳
+              onClick={() =>
+                openTransactionForm({ debt: { counterpartyId: counterparty.id, action: a } })
+              }
             >
               {debtActionOption(a).label}
             </Button>
@@ -161,29 +168,23 @@ export function DebtDetail() {
         <section aria-label="往來紀錄" className="space-y-2">
           <h2 className="px-1 text-sm font-semibold">往來紀錄</h2>
           <DailyTransactionList
-            // 借還款都是轉帳、不計入收支，日小計沒有意義
+            // 借還款不計入收支，這裡只看往來，不顯示日小計
             groups={groupTransactionsByDay(current.transactions, () => false)}
             accountsById={accountsById}
             categoriesById={new Map(current.categories.map((c) => [c.id, c]))}
             projectsById={new Map(current.projects.map((p) => [p.id, p]))}
             showYear={showYear}
-            renderAmount={(tx) => (
-              <EntryAmount entry={ledger.byId.get(tx.id)} currency={counterparty.currency} />
-            )}
+            renderAmount={(tx) =>
+              tx.settlementForTransferId ? (
+                <SettlementAmount tx={tx} currency={counterparty.currency} />
+              ) : (
+                <EntryAmount entry={ledger.byId.get(tx.id)} currency={counterparty.currency} />
+              )
+            }
           />
         </section>
       )}
 
-      {action && (
-        <DebtEntryDialog
-          key={action}
-          counterparty={counterparty}
-          accounts={current.accounts}
-          outstanding={outstanding}
-          initialAction={action}
-          onClose={() => setAction(null)}
-        />
-      )}
       {editing && (
         <CounterpartyFormDialog
           counterparty={counterparty}
@@ -224,8 +225,24 @@ function Shell({
   );
 }
 
+/** X07 銷帳差額那一列的右側：收入或支出金額；它不改變未結金額，所以不顯示餘額 */
+function SettlementAmount({ tx, currency }: { tx: Transaction; currency: string }) {
+  const income = tx.type === "income";
+  return (
+    <span className="flex shrink-0 flex-col items-end">
+      <Money
+        amount={tx.amount}
+        currency={currency}
+        tone={income ? "income" : "expense"}
+        className="font-medium"
+      />
+      <span className="text-xs text-muted-foreground">{income ? "收入" : "支出"}</span>
+    </span>
+  );
+}
+
 /**
- * 每列右側：對方欠我的變化（借出、收款等，從「對方欠我」的角度帶正負號）與這筆之後的未結金額。
+ * 每列右側：對方欠我的變化（代墊、收款等，從「對方欠我」的角度帶正負號）與這筆之後的未結金額。
  * 對象帳戶的 delta 正＝對方多欠我，跟帳戶明細的正負一致。
  */
 function EntryAmount({

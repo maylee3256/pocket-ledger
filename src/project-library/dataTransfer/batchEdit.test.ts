@@ -261,3 +261,32 @@ describe("提示文字", () => {
     );
   });
 });
+
+describe("planBatchAccountChange：X07 銷帳差額", () => {
+  const accounts = [account("bank"), account("card"), account("amy", { type: "debt" })];
+  const repay = tx({
+    id: "r1",
+    type: "transfer",
+    accountId: "bank",
+    toAccountId: "amy",
+    categoryId: undefined,
+    amount: 1000,
+  });
+  const diff = tx({
+    id: "r1-settle",
+    accountId: "bank",
+    categoryId: "fee",
+    amount: 15,
+    settlementForTransferId: "r1",
+  });
+
+  it("還款改付款帳戶時差額跟著走；單選差額時略過", () => {
+    const plan = planBatchAccountChange(["r1"], [repay, diff], accounts, "card", NOW);
+    expect(plan.updated.map((t) => [t.id, t.accountId])).toEqual([
+      ["r1", "card"],
+      ["r1-settle", "card"],
+    ]);
+    const only = planBatchAccountChange(["r1-settle"], [repay, diff], accounts, "card", NOW);
+    expect(only.skipped).toEqual([{ id: "r1-settle", reason: "fee-follows-transfer" }]);
+  });
+});

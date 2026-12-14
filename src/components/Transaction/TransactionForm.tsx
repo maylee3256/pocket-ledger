@@ -21,6 +21,19 @@ import {
   normalizeAmountInput,
 } from "@/project-library/dataTransfer/amountInput";
 import { ACCOUNT_TYPE_OPTIONS } from "@/project-library/dataTransfer/accounts";
+import {
+  debtCounterpartyOptions,
+  debtDraftFromTransaction,
+  debtEntryFromDraft,
+  debtOverpayment,
+  debtPaymentAccounts,
+  debtSettleableAmount,
+  debtSettlementDifference,
+  debtTransferDelta,
+  debtTransferParties,
+  type DebtAction,
+  type DebtEntryErrors,
+} from "@/project-library/dataTransfer/debts";
 import { impliedRate } from "@/project-library/dataTransfer/currency";
 import { draftFromPrefill } from "@/project-library/dataTransfer/transactionPrefill";
 import {
@@ -55,6 +68,7 @@ import { ProjectPicker } from "./ProjectPicker";
 import { TagPicker } from "./TagPicker";
 import { CopyTransactionButton } from "./CopyTransactionButton";
 import { RefundButton } from "./RefundButton";
+import { DebtFields, type DebtFormState } from "./DebtFields";
 
 const NO_KEYS: ReadonlySet<KeypadKey> = new Set();
 const NO_DECIMAL: ReadonlySet<KeypadKey> = new Set(["."]);
@@ -64,7 +78,14 @@ const SAVING: ReadonlySet<KeypadKey> = new Set(["confirm"]);
 export type TransactionFormSubmission = Extract<
   TransactionFromDraftResult,
   { transaction: Transaction }
->;
+> & {
+  /** X07 銷帳差額；跟 transaction 在同一次寫入 */
+  settlement?: Transaction;
+};
+
+/** 類型列上「應收應付」的值（X07）：表單自己的模式，存檔時是借還款的轉帳，不是 TransactionType */
+const DEBT_MODE = "debt";
+const NO_BALANCES: ReadonlyMap<ID, number> = new Map();
 
 /** 自訂鍵盤正在輸入哪個金額欄位；手續費與轉入金額（T13 跨幣別）只有轉帳有 */
 type AmountField = "amountInput" | "feeInput" | "toAmountInput";
@@ -87,6 +108,9 @@ export function TransactionForm({
   preferredAccountId,
   rateDefaults = NO_RATES,
   recurring,
+  debtBalances = NO_BALANCES,
+  settlementTransaction,
+  initialDebt,
   onSubmit,
 }: {
   accounts: readonly Account[];
@@ -118,6 +142,12 @@ export function TransactionForm({
     /** X02 分期只能是收支：類型選單不列轉帳 */
     hideTransfer?: boolean;
   };
+  /** X07：每個往來對象目前的未結金額（帳戶餘額）；應收應付模式顯示與銷帳用 */
+  debtBalances?: ReadonlyMap<ID, number>;
+  /** X07：修改借還款時原本的銷帳差額（findDebtSettlement） */
+  settlementTransaction?: Transaction;
+  /** X07：新增時直接開成應收應付模式，對象與動作預先選好（對象頁的按鈕） */
+  initialDebt?: { counterpartyId: ID; action: DebtAction };
   onSubmit: (submission: TransactionFormSubmission) => Promise<void>;
 }) {
   const rateFor = (c: CurrencyCode) => rateDefaults.get(c) ?? "";
@@ -130,14 +160,35 @@ export function TransactionForm({
   const [draft, setDraft] = useState<TransactionDraft>(() => {
     if (!transaction && prefill) return fromPrefill(prefill);
     if (!transaction) {
-      return newTransactionDraft(accounts, {
+      const d = newTransactionDraft(accounts, {
         type: initialType,
         preferredAccountId,
         rateFor,
         primaryCurrency: PRIMARY_CURRENCY,
       });
+      // X07 從對象頁開啟：帳戶要跟對象同幣別
+      const counterparty = accounts.find((a) => a.id === initialDebt?.counterpartyId);
+      const payable = counterparty ? debtPaymentAccounts(accounts, counterparty) : [];
+      if (counterparty && !payable.some((a) => a.id === d.accountId)) {
+        d.accountId = payable[0]?.id ?? "";
+        d.rateInput =
+          counterparty.currency === PRIMARY_CURRENCY ? "" : rateFor(counterparty.currency);
+      }
+      return d;
     }
     const d = draftFromTransaction(transaction, accounts, feeTransaction);
+    // X07：借還款的金額、帳戶、備註用應收應付的規則還原（實收金額、一般帳戶、去掉動作名稱的備註）
+    const debtDraft = debtDraftFromTransaction(transaction, accounts, settlementTransaction);
+    if (debtDraft) {
+      return {
+        ...d,
+        amountInput: debtDraft.amountInput,
+        accountId: debtDraft.accountId,
+        note: debtDraft.note,
+        rateInput: debtDraft.rateInput ?? "",
+        feeInput: "",
+      };
+    }
     // T13 之前記的外幣交易沒有匯率：帶入預設值讓使用者確認後補上（存檔一定要有匯率）
     const currency = accounts.find((a) => a.id === d.accountId)?.currency;
     if (d.rateInput === "" && currency && currency !== PRIMARY_CURRENCY) {
@@ -145,6 +196,32 @@ export function TransactionForm({
     }
     return d;
   });
+  // X07 應收應付模式：修改借還款，或從對象頁開啟時
+  const editingDebt = useMemo(
+    () => (transaction ? debtTransferParties(transaction, accounts) : undefined),
+    [transaction, accounts],
+  );
+  const [debtMode, setDebtMode] = useState(() => !!editingDebt || (!transaction && !!initialDebt));
+  const [debt, setDebt] = useState<DebtFormState>(() => {
+    const restored = transaction
+      ? debtDraftFromTransaction(transaction, accounts, settlementTransaction)
+      : undefined;
+    return {
+      action: restored?.action ?? initialDebt?.action ?? "lend",
+      counterpartyId: restored?.counterpartyId ?? initialDebt?.counterpartyId ?? "",
+      settle: restored?.settle ?? false,
+      settlementCategoryId: restored?.settlementCategoryId ?? "",
+    };
+  });
+  // 修改借入、還款的舊紀錄時，表單要列得出原本的動作
+  const originalDebtAction = useMemo(
+    () =>
+      transaction
+        ? debtDraftFromTransaction(transaction, accounts, settlementTransaction)?.action
+        : undefined,
+    [transaction, accounts, settlementTransaction],
+  );
+  const [debtErrors, setDebtErrors] = useState<DebtEntryErrors>({});
   const [activeField, setActiveField] = useState<AmountField>("amountInput");
   const [errors, setErrors] = useState<TransactionDraftErrors>({});
   const [saving, setSaving] = useState(false);
@@ -158,7 +235,7 @@ export function TransactionForm({
     () => transactionAccountOptions(accounts, [transaction?.accountId, transaction?.toAccountId]),
     [accounts, transaction],
   );
-  const kind = categoryKindOf(draft.type);
+  const kind = debtMode ? undefined : categoryKindOf(draft.type);
   const categoryTree = useMemo(
     () => (kind ? transactionCategoryOptions(categories, kind, transaction?.categoryId) : []),
     [categories, kind, transaction],
@@ -166,7 +243,7 @@ export function TransactionForm({
 
   const account = accounts.find((a) => a.id === draft.accountId);
   const accountCurrency = account?.currency ?? PRIMARY_CURRENCY;
-  const isTransfer = draft.type === "transfer";
+  const isTransfer = !debtMode && draft.type === "transfer";
   const toAccount = isTransfer ? accounts.find((a) => a.id === draft.toAccountId) : undefined;
   const crossCurrency = !!account && !!toAccount && toAccount.currency !== account.currency;
   const isForeign = accountCurrency !== PRIMARY_CURRENCY;
@@ -178,7 +255,43 @@ export function TransactionForm({
   // 鍵盤的小數位數依正在輸入的欄位：轉入金額用轉入帳戶幣別，其他用轉出帳戶幣別
   const currency = target === "toAmountInput" && toAccount ? toAccount.currency : accountCurrency;
   // 外幣收支要匯率；外幣轉帳只有手續費要（轉帳本身不計入收支）
-  const showRate = isForeign && (!isTransfer || hasFeeInput(draft.feeInput));
+  // X07 應收應付
+  const counterpartyOptions = useMemo(
+    () => debtCounterpartyOptions(accounts, editingDebt?.counterparty.id),
+    [accounts, editingDebt],
+  );
+  const counterparty = counterpartyOptions.find((a) => a.id === debt.counterpartyId);
+  /** 對象的未結金額，不含正在修改的這一筆（銷帳要銷的是「這筆之外」的欠款） */
+  const balanceOf = (id: ID) =>
+    (debtBalances.get(id) ?? 0) -
+    (transaction && editingDebt?.counterparty.id === id ? debtTransferDelta(transaction, id) : 0);
+  const outstanding = counterparty ? balanceOf(counterparty.id) : 0;
+  // 修改時原本的帳戶即使已封存也列出，表單才選得回原值
+  const originalDebtAccount = editingDebt?.account;
+  const debtAccountOptions = counterparty
+    ? [
+        ...debtPaymentAccounts(accounts, counterparty),
+        ...(originalDebtAccount?.archived && originalDebtAccount.currency === counterparty.currency
+          ? [originalDebtAccount]
+          : []),
+      ]
+    : [];
+  const debtAmount =
+    debtMode && counterparty
+      ? evaluateAmountInput(draft.amountInput, counterparty.currency).amount
+      : undefined;
+  const owed = debtSettleableAmount(debt.action, outstanding);
+  const settling =
+    debtMode && debt.settle && (debt.action === "collect" || debt.action === "repay");
+  const settlementDiff =
+    settling && owed > 0 && debtAmount !== undefined
+      ? debtSettlementDifference(debt.action, debtAmount, owed)
+      : undefined;
+  const overpayment = debtAmount ? debtOverpayment(debt.action, outstanding, debtAmount) : 0;
+
+  // 外幣收支要匯率；外幣轉帳只有手續費要（轉帳本身不計入收支）；應收應付只有銷帳差額要
+  const showRate =
+    isForeign && (debtMode ? !!settlementDiff : !isTransfer || hasFeeInput(draft.feeInput));
   const pendingExpression = hasAmountOperator(draft[target]);
   const feeCategoryTree = useMemo(
     () =>
@@ -208,6 +321,62 @@ export function TransactionForm({
       }
       return next;
     });
+    setDebtErrors((e) => {
+      const next = { ...e };
+      for (const key of Object.keys(patch)) {
+        const errorKey =
+          key === "amountInput"
+            ? "amount"
+            : key === "accountId"
+              ? "account"
+              : key === "rateInput"
+                ? "rate"
+                : key;
+        delete next[errorKey as keyof DebtEntryErrors];
+      }
+      // 金額變了，銷帳差額的種類（收入／支出）可能跟著變
+      if ("amountInput" in patch) delete next.settlementCategory;
+      return next;
+    });
+  }
+
+  function updateDebt(patch: Partial<DebtFormState>) {
+    setDebt((d) => ({ ...d, ...patch }));
+    setDebtErrors((e) => {
+      const next = { ...e };
+      if ("counterpartyId" in patch) delete next.counterparty;
+      if ("action" in patch || "settle" in patch || "counterpartyId" in patch) {
+        delete next.settle;
+        delete next.settlementCategory;
+      }
+      if ("settlementCategoryId" in patch) delete next.settlementCategory;
+      return next;
+    });
+    if (patch.counterpartyId) ensureDebtAccount(patch.counterpartyId);
+  }
+
+  /** 對象換了：目前的帳戶幣別不同（或不能用）就改選第一個可用的帳戶 */
+  function ensureDebtAccount(counterpartyId: ID) {
+    const next = accounts.find((a) => a.id === counterpartyId);
+    if (!next) return;
+    const options = debtPaymentAccounts(accounts, next);
+    const current = accounts.find((a) => a.id === draft.accountId);
+    const usable =
+      !!current &&
+      current.currency === next.currency &&
+      (options.some((a) => a.id === current.id) || current.id === editingDebt?.account?.id);
+    if (!usable) selectAccount("accountId", options[0]?.id ?? "");
+  }
+
+  function enterDebtMode() {
+    setDebtMode(true);
+    setErrors({});
+    setDebtErrors({});
+    const id = counterpartyOptions.some((a) => a.id === debt.counterpartyId)
+      ? debt.counterpartyId
+      : (counterpartyOptions[0]?.id ?? "");
+    if (id !== debt.counterpartyId) setDebt((d) => ({ ...d, counterpartyId: id }));
+    if (id) ensureDebtAccount(id);
   }
 
   function selectAccount(field: "accountId" | "toAccountId", id: ID) {
@@ -233,8 +402,42 @@ export function TransactionForm({
     update(patch);
   }
 
-  async function save() {
-    if (saving) return;
+  /** 存檔內容；有錯誤時顯示錯誤並回 undefined */
+  function buildSubmission(): TransactionFormSubmission | undefined {
+    if (debtMode) {
+      const result = debtEntryFromDraft(
+        {
+          ...debt,
+          accountId: draft.accountId,
+          amountInput: draft.amountInput,
+          date: draft.date,
+          time: draft.time,
+          note: draft.note,
+          rateInput: draft.rateInput,
+          projectId: draft.projectId,
+          tagIds: draft.tagIds,
+        },
+        {
+          accounts,
+          categories,
+          id: newBase.id,
+          base: transaction,
+          existingSettlement: settlementTransaction,
+          outstanding,
+          primaryCurrency: PRIMARY_CURRENCY,
+        },
+      );
+      if (result.errors) {
+        setDebtErrors(result.errors);
+        return undefined;
+      }
+      setDebtErrors({});
+      // 原本是有手續費的轉帳、改成借還款：手續費不再屬於它，一起刪掉
+      if (feeTransaction) {
+        return { ...result, deleteIds: [...result.deleteIds, feeTransaction.id] };
+      }
+      return result;
+    }
     const result = transactionFromDraft(draft, {
       accounts,
       categories,
@@ -244,13 +447,24 @@ export function TransactionForm({
     });
     if (result.errors) {
       setErrors(result.errors);
-      return;
+      return undefined;
     }
     setErrors({});
+    // 借還款改成別的類型：原本的銷帳差額不再成立，一起刪掉
+    if (settlementTransaction) {
+      return { ...result, deleteIds: [...result.deleteIds, settlementTransaction.id] };
+    }
+    return result;
+  }
+
+  async function save() {
+    if (saving) return;
+    const submission = buildSubmission();
+    if (!submission) return;
     setSaving(true);
     setSaveError(undefined);
     try {
-      await onSubmit(result);
+      await onSubmit(submission);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "儲存失敗");
       setSaving(false);
@@ -265,6 +479,7 @@ export function TransactionForm({
     const result = evaluateAmountInput(input, currency);
     if (result.error) {
       const message = amountEvaluationMessage(result.error, currency);
+      if (debtMode) return setDebtErrors((e) => ({ ...e, amount: message }));
       setErrors((e) =>
         target === "feeInput"
           ? { ...e, fee: `手續費：${message}` }
@@ -302,10 +517,32 @@ export function TransactionForm({
   const selectedCategory = categories.find((c) => c.id === draft.categoryId);
   const selectedRootId = selectedCategory?.parentId ?? selectedCategory?.id;
   const selectedNode = categoryTree.find((n) => n.category.id === selectedRootId);
-  const summaryErrors = [errors.amount, errors.accountId, errors.toAccountId, errors.toAmount]
-    .concat(errors.categoryId, errors.rate, errors.fee, errors.feeCategoryId, errors.date)
-    .concat(errors.time, errors.note, saveError)
+  // X07：週期規則與分期不能記借還款（存成範本的是一般交易）
+  const typeOptions: readonly { value: TransactionType | typeof DEBT_MODE; label: string }[] = [
+    ...TRANSACTION_TYPE_OPTIONS.filter((o) => !(recurring?.hideTransfer && o.value === "transfer")),
+    ...(recurring ? [] : [{ value: DEBT_MODE, label: "應收應付" } as const]),
+  ];
+  const summaryErrors = (
+    debtMode
+      ? [debtErrors.amount, debtErrors.counterparty, debtErrors.account, debtErrors.settle]
+          .concat(debtErrors.settlementCategory, debtErrors.rate, debtErrors.date)
+          .concat(debtErrors.time, debtErrors.note)
+      : [errors.amount, errors.accountId, errors.toAccountId, errors.toAmount]
+          .concat(errors.categoryId, errors.rate, errors.fee, errors.feeCategoryId, errors.date)
+          .concat(errors.time, errors.note)
+  )
+    .concat(saveError)
     .filter(Boolean);
+  // 金額、日期、時間、備註、匯率兩種模式共用欄位，錯誤依模式取
+  const fieldErrors = debtMode
+    ? {
+        amount: debtErrors.amount,
+        date: debtErrors.date,
+        time: debtErrors.time,
+        note: debtErrors.note,
+        rate: debtErrors.rate,
+      }
+    : errors;
   // 手續費分類：目前選中的排第一個，不必在一長串裡找
   const feeCategoryChoices = feeCategoryTree
     .flatMap((node) => [
@@ -324,20 +561,26 @@ export function TransactionForm({
           aria-label="類型"
           className={cn(
             "grid gap-1 rounded-lg bg-muted p-1",
-            recurring?.hideTransfer ? "grid-cols-2" : "grid-cols-3",
+            typeOptions.length === 2
+              ? "grid-cols-2"
+              : typeOptions.length === 3
+                ? "grid-cols-3"
+                : "grid-cols-4",
           )}
         >
-          {TRANSACTION_TYPE_OPTIONS.filter(
-            (o) => !(recurring?.hideTransfer && o.value === "transfer"),
-          ).map((o) => (
+          {typeOptions.map((o) => (
             <button
               key={o.value}
               type="button"
               role="radio"
-              aria-checked={draft.type === o.value}
+              aria-checked={debtMode ? o.value === DEBT_MODE : draft.type === o.value}
               onClick={() => {
-                setDraft((d) => changeDraftType(d, o.value, accounts, categories));
+                const value = o.value;
+                if (value === DEBT_MODE) return enterDebtMode();
+                setDebtMode(false);
+                setDraft((d) => changeDraftType(d, value, accounts, categories));
                 setErrors({});
+                setDebtErrors({});
               }}
               className="h-9 rounded-md text-sm font-medium text-muted-foreground transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm"
             >
@@ -353,7 +596,7 @@ export function TransactionForm({
           className={cn(
             "flex w-full items-baseline justify-end gap-2 rounded-lg border-2 border-transparent px-3 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
             !editingText && target === "amountInput" && "border-primary/40",
-            errors.amount && "border-destructive/60",
+            fieldErrors.amount && "border-destructive/60",
           )}
         >
           <span className="text-sm text-muted-foreground">{accountCurrency}</span>
@@ -369,9 +612,38 @@ export function TransactionForm({
             <bdi dir="ltr">{displayAmountInput(draft.amountInput)}</bdi>
           </span>
         </button>
-        <FieldError message={errors.amount} />
+        <FieldError message={fieldErrors.amount} />
 
-        {isTransfer ? (
+        {debtMode ? (
+          <DebtFields
+            state={debt}
+            onChange={updateDebt}
+            counterparties={counterpartyOptions}
+            outstanding={outstanding}
+            balanceOf={balanceOf}
+            accountField={
+              <AccountPicker
+                label={debt.action === "lend" || debt.action === "repay" ? "付款帳戶" : "收款帳戶"}
+                accounts={debtAccountOptions}
+                value={draft.accountId}
+                onChange={(id) => selectAccount("accountId", id)}
+                error={debtErrors.account}
+                hint={
+                  counterparty && debtAccountOptions.length === 0
+                    ? `沒有 ${counterparty.currency} 的帳戶`
+                    : undefined
+                }
+              />
+            }
+            owed={owed}
+            difference={settlementDiff}
+            overpayment={overpayment}
+            categories={categories}
+            keepSettlementCategoryId={settlementTransaction?.categoryId}
+            keepAction={originalDebtAction}
+            errors={debtErrors}
+          />
+        ) : isTransfer ? (
           <>
             <AccountPicker
               label="轉出"
@@ -488,13 +760,19 @@ export function TransactionForm({
 
         {showRate && (
           <ExchangeRateField
-            label={isTransfer ? "手續費的匯率" : "匯率"}
+            label={debtMode ? "差額的匯率" : isTransfer ? "手續費的匯率" : "匯率"}
             currency={accountCurrency}
             primaryCurrency={PRIMARY_CURRENCY}
             value={draft.rateInput}
             onChange={(rateInput) => update({ rateInput })}
-            amountInput={isTransfer ? draft.feeInput : draft.amountInput}
-            error={errors.rate}
+            amountInput={
+              debtMode && settlementDiff
+                ? amountToInput(settlementDiff.amount, accountCurrency)
+                : isTransfer
+                  ? draft.feeInput
+                  : draft.amountInput
+            }
+            error={fieldErrors.rate}
             onFocus={() => setEditingText(true)}
             onBlur={() => setEditingText(false)}
           />
@@ -567,7 +845,7 @@ export function TransactionForm({
         )}
 
         <div className="grid grid-cols-[auto_1fr] gap-2">
-          <TextField label={recurring?.dateLabel ?? "日期"} error={errors.date}>
+          <TextField label={recurring?.dateLabel ?? "日期"} error={fieldErrors.date}>
             {(id) => (
               <Input
                 id={id}
@@ -580,7 +858,7 @@ export function TransactionForm({
               />
             )}
           </TextField>
-          <TextField label="時間" error={errors.time} className={recurring && "hidden"}>
+          <TextField label="時間" error={fieldErrors.time} className={recurring && "hidden"}>
             {(id) => (
               <div className="flex gap-1">
                 <Input
@@ -604,7 +882,7 @@ export function TransactionForm({
               </div>
             )}
           </TextField>
-          <TextField label="備註" error={errors.note} className="col-span-2">
+          <TextField label="備註" error={fieldErrors.note} className="col-span-2">
             {(id) => (
               <Input
                 id={id}
@@ -633,8 +911,12 @@ export function TransactionForm({
           onTextFocus={() => setEditingText(true)}
           onTextBlur={() => setEditingText(false)}
         />
-        <CopyTransactionButton transaction={transaction} />
-        <RefundButton transaction={transaction} />
+        {!debtMode && (
+          <>
+            <CopyTransactionButton transaction={transaction} />
+            <RefundButton transaction={transaction} />
+          </>
+        )}
         {recurring?.extraFields(draft.date, {
           amountInput: draft.amountInput,
           currency: accountCurrency,

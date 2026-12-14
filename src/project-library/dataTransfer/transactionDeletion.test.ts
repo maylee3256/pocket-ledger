@@ -117,3 +117,34 @@ describe("createUndoSlot：只保留最後一次刪除，復原一次", () => {
     expect(slot.take(token, UNDO_WINDOW_MS)).toBe("a");
   });
 });
+
+describe("X07 銷帳差額", () => {
+  const collect = tx({
+    id: "c1",
+    type: "transfer",
+    accountId: "amy",
+    toAccountId: "bank",
+    categoryId: undefined,
+    amount: 1000,
+  });
+  const diff = tx({
+    id: "c1-settle",
+    type: "income",
+    accountId: "bank",
+    categoryId: "overtime",
+    amount: 200,
+    settlementForTransferId: "c1",
+  });
+
+  it("刪收款連同銷帳差額；單獨刪差額只刪它自己", () => {
+    expect(planTransactionDeletion("c1", [collect, diff, lunch])?.deleteIds).toEqual([
+      "c1",
+      "c1-settle",
+    ]);
+    expect(planTransactionDeletion("c1-settle", [collect, diff])?.deleteIds).toEqual(["c1-settle"]);
+  });
+
+  it("提示文字標出含銷帳差額", () => {
+    expect(deletionMessage([collect, diff])).toBe("已刪除轉帳（含銷帳差額）");
+  });
+});

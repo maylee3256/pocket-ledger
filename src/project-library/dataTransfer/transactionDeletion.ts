@@ -4,7 +4,7 @@
  */
 import type { ID, Transaction } from "../interface/ledger";
 import { refundsOf } from "./refunds";
-import { findTransferFee, transactionTypeLabel } from "./transactions";
+import { findDebtSettlement, findTransferFee, transactionTypeLabel } from "./transactions";
 
 export interface TransactionDeletionPlan {
   /** 要刪除的交易（資料庫裡的原樣），復原時原封不動寫回：id、createdAt、updatedAt 都保留 */
@@ -17,6 +17,7 @@ export interface TransactionDeletionPlan {
  * 刪除一筆交易要連帶刪掉哪些：轉帳連同它的手續費支出（T03，deleteTransaction 不會自動處理）；
  * 單獨刪手續費那筆就是一般支出，只刪它自己，轉帳保留。
  * T12：支出連同它的全部退款；單獨刪退款只刪它自己。
+ * X07：收款／還款連同它的銷帳差額。
  * transactions 要是資料庫目前的內容（不是畫面上的舊資料），復原才寫得回最新的樣子。
  * 找不到 targetId（例如已在別處刪掉）回 undefined。
  */
@@ -27,9 +28,12 @@ export function planTransactionDeletion(
   const target = transactions.find((t) => t.id === targetId);
   if (!target) return undefined;
   const fee = target.type === "transfer" ? findTransferFee(target.id, transactions) : undefined;
+  // X07：收款／還款連同它的銷帳差額（留著會變成沒有來由的收支）；單獨刪差額只刪它自己
+  const settlement =
+    target.type === "transfer" ? findDebtSettlement(target.id, transactions) : undefined;
   // T12：刪支出時它的退款一起刪（留著會變成沒有原交易的負支出），復原時一起寫回
   const refunds = target.type === "expense" ? refundsOf(target.id, transactions) : [];
-  const removed = [target, ...(fee ? [fee] : []), ...refunds];
+  const removed = [target, ...(fee ? [fee] : []), ...(settlement ? [settlement] : []), ...refunds];
   return { removed, deleteIds: removed.map((t) => t.id) };
 }
 
@@ -43,7 +47,13 @@ export function deletionMessage(removed: readonly Transaction[]): string {
   if (target.refundOfId) return "已刪除退款";
   const refundCount = rest.filter((t) => t.refundOfId).length;
   const extra =
-    refundCount > 0 ? `（含退款 ${refundCount} 筆）` : rest.length > 0 ? "（含手續費）" : "";
+    refundCount > 0
+      ? `（含退款 ${refundCount} 筆）`
+      : rest.some((t) => t.settlementForTransferId)
+        ? "（含銷帳差額）"
+        : rest.length > 0
+          ? "（含手續費）"
+          : "";
   return `已刪除${transactionTypeLabel(target.type)}${extra}`;
 }
 

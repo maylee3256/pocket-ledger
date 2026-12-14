@@ -181,7 +181,7 @@ const OVERVIEW_LABELS: readonly [OverviewKey, string][] = [
   ["debt", "借還款"],
 ];
 
-/** 借還款是「一般帳戶 ⇄ 往來對象」的轉帳（debts.ts）；借出、借入、還款、收款合成一列 */
+/** 借還款是「一般帳戶 ⇄ 往來對象」的轉帳（debts.ts）；代墊、借入、還款、收款合成一列 */
 function transferKey(tx: Transaction, byId: ReadonlyMap<ID, Account>): OverviewKey | undefined {
   const types = [tx.accountId, tx.toAccountId].map((id) => (id ? byId.get(id)?.type : undefined));
   // 餘額調整只是對帳用的沖銷，不算轉帳

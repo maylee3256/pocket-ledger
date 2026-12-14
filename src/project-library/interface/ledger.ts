@@ -12,7 +12,7 @@ export type CurrencyCode = "TWD" | "USD" | "JPY" | (string & {});
 
 /**
  * "debt"（X03 應收應付）：不是真的帳戶，而是一個往來對象（某人、某單位）在某幣別的未結金額。
- * 借出、借入、還款都記成「一般帳戶 ⇄ 對象」的轉帳，所以不計入收支、兩邊餘額自動正確；
+ * 代墊、借入、還款都記成「一般帳戶 ⇄ 對象」的轉帳，所以不計入收支、兩邊餘額自動正確；
  * 對象的餘額就是未結金額：正數＝對方欠我（應收），負數＝我欠對方（應付）。
  * 對象不出現在帳戶頁列表與記帳選單（accounts.ts 的 isDebtAccount），只在 /debts 管理；
  * 也不計入淨資產與群組小計（dataTransfer/netWorth.ts）。規則見 dataTransfer/debts.ts。
@@ -158,6 +158,14 @@ export interface Transaction {
    * 規則見 dataTransfer/refunds.ts。不查詢、不建索引，所以沒有升 Dexie 版本。
    */
   refundOfId?: ID;
+  /**
+   * X07 銷帳差額：這筆收入或支出是哪一筆收款／還款（跟往來對象之間的轉帳）銷帳時的差額，指向那筆轉帳的 id。
+   * 銷帳時轉帳金額＝當時的未結金額（對象歸零），實收（實付）與它的差額另記在同一個一般帳戶，
+   * 例如公司多匯的加班費記收入、自己吸收的刷卡手續費記支出；兩筆加起來等於實收（實付）。
+   * 用法比照 feeForTransferId：修改、刪除轉帳時一起處理（dataTransfer/debts.ts 的 debtEntryFromDraft）。
+   * 不查詢、不建索引，所以沒有升 Dexie 版本。
+   */
+  settlementForTransferId?: ID;
   createdAt: number;
   updatedAt: number;
 }

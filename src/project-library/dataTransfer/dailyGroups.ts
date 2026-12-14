@@ -191,7 +191,7 @@ export function describeTransaction(
         to && tx.toAmount !== undefined && to.currency !== account?.currency
           ? { amount: transferInAmount(tx), currency: to.currency, approx: false }
           : undefined,
-      projectLabel: project?.name ?? undefined
+      projectLabel: project?.name ?? undefined,
     };
   }
   const category = tx.categoryId ? categoriesById.get(tx.categoryId) : undefined;
@@ -203,13 +203,18 @@ export function describeTransaction(
     fullTitle: parent ? `${parent.name} › ${title}` : title,
     icon: category?.icon ?? parent?.icon,
     // X02：分期的每一期在帳戶後面標「分期 2/6」，列表上才看得出是哪一期
-    accountLabel: tx.installment ? `${accountName}・${installmentLabel(tx)}` : accountName,
+    // X07：銷帳差額標「銷帳差額」，看得出是哪來的收支
+    accountLabel: tx.installment
+      ? `${accountName}・${installmentLabel(tx)}`
+      : tx.settlementForTransferId
+        ? `${accountName}・銷帳差額`
+        : accountName,
     currency: account?.currency,
     secondary:
       isForeign && primaryCurrency && tx.baseAmount !== undefined
         ? { amount: tx.baseAmount, currency: primaryCurrency, approx: true }
         : undefined,
     missingRate: isForeign && tx.baseAmount === undefined,
-    projectLabel: project?.name ?? undefined
+    projectLabel: project?.name ?? undefined,
   };
 }

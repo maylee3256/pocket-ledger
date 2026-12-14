@@ -1,15 +1,14 @@
 /**
  * 分類與借還款的顏色。分類沒自己選色時：子分類跟主分類；
  * 收入主分類用土黃，支出主分類依 id 配一個固定色（改名、排序都不會變色）。
- * 借還款不是分類（見 debts.ts），依動作固定：借出、借入淺紅，收款、還款淺藍。
+ * 借還款不是分類（見 debts.ts），依錢的方向固定：我付出去（代墊、還款）淺紅，給我錢（收款、借入）淺藍。
  */
 import type { Account, Category, ID, Transaction } from "../interface/ledger";
 import { isDebtAccount } from "./accounts";
-import { DEBT_ACTION_OPTIONS, type DebtAction } from "./debts";
 
 export const INCOME_COLOR = "#c49a45";
-export const DEBT_OPEN_COLOR = "#f4a3a3";
-export const DEBT_SETTLE_COLOR = "#93c5fd";
+export const DEBT_OUT_COLOR = "#f4a3a3";
+export const DEBT_IN_COLOR = "#93c5fd";
 
 /** 支出主分類的自動配色（不含收入、借還款用掉的土黃、淺紅、淺藍） */
 const EXPENSE_COLORS = [
@@ -27,8 +26,8 @@ const EXPENSE_COLORS = [
 export const CATEGORY_COLOR_PRESETS = [
   { value: "#0f766e", label: "湖水青" },
   { value: INCOME_COLOR, label: "土黃" },
-  { value: DEBT_OPEN_COLOR, label: "淺紅" },
-  { value: DEBT_SETTLE_COLOR, label: "淺藍" },
+  { value: DEBT_OUT_COLOR, label: "淺紅" },
+  { value: DEBT_IN_COLOR, label: "淺藍" },
   { value: "#e8825a", label: "橘" },
   { value: "#7c6fd0", label: "紫" },
   { value: "#d9679b", label: "桃紅" },
@@ -77,15 +76,6 @@ export function readableOn(hex: string): "#ffffff" | "#0a0a0a" {
   return luminance > 0.19 ? "#0a0a0a" : "#ffffff";
 }
 
-/** 備註裡的動作名稱（匯入資料前面可能還有匯率說明）；沒寫時依方向當作借出或收款 */
-function debtActionOf(tx: Transaction, out: boolean): DebtAction {
-  for (const part of tx.note?.split("・") ?? []) {
-    const found = DEBT_ACTION_OPTIONS.find((o) => o.label === part);
-    if (found) return found.value;
-  }
-  return out ? "lend" : "collect";
-}
-
 /** 一筆交易的顏色；一般轉帳、餘額調整、未分類回 undefined（用中性色） */
 export function transactionColor(
   tx: Transaction,
@@ -97,8 +87,7 @@ export function transactionColor(
     const to = tx.toAccountId ? accountsById.get(tx.toAccountId) : undefined;
     const out = !!to && isDebtAccount(to);
     if (!out && !(from && isDebtAccount(from))) return undefined;
-    const action = debtActionOf(tx, out);
-    return action === "lend" || action === "borrow" ? DEBT_OPEN_COLOR : DEBT_SETTLE_COLOR;
+    return out ? DEBT_OUT_COLOR : DEBT_IN_COLOR;
   }
   const category = tx.categoryId ? categoriesById.get(tx.categoryId) : undefined;
   if (!category) return undefined;

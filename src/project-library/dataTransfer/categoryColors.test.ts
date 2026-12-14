@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Account, Category, Transaction } from "../interface/ledger";
 import {
   categoryColor,
-  DEBT_OPEN_COLOR,
-  DEBT_SETTLE_COLOR,
+  DEBT_OUT_COLOR,
+  DEBT_IN_COLOR,
   INCOME_COLOR,
   readableOn,
   transactionColor,
@@ -61,23 +61,18 @@ describe("transactionColor 借還款", () => {
   });
   const color = (tx: Transaction) => transactionColor(tx, accounts, new Map());
 
-  it("借出、借入淺紅；收款、還款淺藍；備註有匯率說明也認得", () => {
-    expect(color(transfer("cash", "debt", "借出・午餐"))).toBe(DEBT_OPEN_COLOR);
-    expect(color(transfer("debt", "cash", "借入"))).toBe(DEBT_OPEN_COLOR);
-    expect(color(transfer("debt", "cash", "收款"))).toBe(DEBT_SETTLE_COLOR);
-    expect(color(transfer("cash", "debt", "₩7,400 × 0.02・還款"))).toBe(DEBT_SETTLE_COLOR);
-  });
-
-  it("沒有動作名稱時依方向；一般轉帳不上色", () => {
-    expect(color(transfer("cash", "debt"))).toBe(DEBT_OPEN_COLOR);
-    expect(color(transfer("debt", "cash"))).toBe(DEBT_SETTLE_COLOR);
+  it("我付出去（代墊、還款）淺紅；給我錢（收款、借入）淺藍；一般轉帳不上色", () => {
+    expect(color(transfer("cash", "debt", "代墊・午餐"))).toBe(DEBT_OUT_COLOR);
+    expect(color(transfer("cash", "debt", "還款"))).toBe(DEBT_OUT_COLOR);
+    expect(color(transfer("debt", "cash", "收款"))).toBe(DEBT_IN_COLOR);
+    expect(color(transfer("debt", "cash", "借入"))).toBe(DEBT_IN_COLOR);
     expect(color(transfer("cash", "cash"))).toBeUndefined();
   });
 });
 
 describe("readableOn", () => {
   it("淺底用黑字、深底用白字", () => {
-    expect(readableOn(DEBT_OPEN_COLOR)).toBe("#0a0a0a");
+    expect(readableOn(DEBT_OUT_COLOR)).toBe("#0a0a0a");
     expect(readableOn("#0f766e")).toBe("#ffffff");
   });
 });

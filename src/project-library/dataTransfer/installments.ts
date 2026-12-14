@@ -116,6 +116,7 @@ export function buildInstallments(
     // 分期沒有時間（同週期交易）；手續費關聯、匯入指紋不屬於分期
     delete tx.time;
     delete tx.feeForTransferId;
+    delete tx.settlementForTransferId;
     delete tx.importKey;
     delete tx.baseAmount;
     if (bases) tx.baseAmount = bases[i];

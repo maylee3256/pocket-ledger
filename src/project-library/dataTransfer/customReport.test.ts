@@ -98,7 +98,7 @@ describe("篩選與總覽", () => {
         tx({ amount: 30 }),
         tx({ type: "income", amount: 100 }),
         transfer("cash", "bank"),
-        transfer("cash", "friend", "借出"),
+        transfer("cash", "friend", "代墊"),
         transfer("friend", "cash", "收款・晚餐"),
         transfer("friend", "cash", "借入"),
         transfer("cash", "friend", "還款"),

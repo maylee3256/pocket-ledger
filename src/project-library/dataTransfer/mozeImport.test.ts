@@ -211,7 +211,7 @@ describe("planMozeImport：對應規則", () => {
     });
   });
 
-  it("應收應付：未指定對象分成應收、應付兩個；具名對象借出與收款相抵（部分還款）", () => {
+  it("應收應付：未指定對象分成應收、應付兩個；具名對象代墊與收款相抵（部分還款）", () => {
     const { records, summary } = plan();
     expect(summary.newCounterparties.map((a) => [a.name, a.type])).toEqual([
       ["未指定（應收）", "debt"],
@@ -222,7 +222,7 @@ describe("planMozeImport：對應規則", () => {
     const outstanding = Object.fromEntries(debts.map((d) => [d.account.name, d.outstanding]));
     expect(outstanding).toEqual({ "未指定（應收）": 0, 小明: 200, "未指定（應付）": -3000 });
     const lend = records.transactions.find((t) => t.amount === 1330 && t.date === "2024-03-05")!;
-    expect(lend.note).toBe("借出・代付・幫同事代墊");
+    expect(lend.note).toBe("代墊・代付・幫同事代墊");
     // 借還款是轉帳，不計入收支
     expect(sumIncomeExpense(records.transactions.filter((t) => t.type === "transfer")).net).toBe(0);
   });
@@ -306,7 +306,7 @@ describe("planMozeImport：對應規則", () => {
     // ₩7,400 × 0.0225 = 166.5 → 167
     expect(result.records.transactions[0]).toMatchObject({
       amount: 167,
-      note: "₩7,400 × 0.0225・借出・代付",
+      note: "₩7,400 × 0.0225・代墊・代付",
     });
     expect(result.balanceChecks.every((c) => c.expected === c.actual)).toBe(true);
   });

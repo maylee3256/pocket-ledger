@@ -18,7 +18,7 @@ import type { Account, Category, ID, Transaction } from "../interface/ledger";
 import { isCategoryArchived } from "./categories";
 import { LedgerIntegrityError } from "./ledgerIntegrity";
 import { planTransactionDeletion } from "./transactionDeletion";
-import { findTransferFee } from "./transactions";
+import { findDebtSettlement, findTransferFee } from "./transactions";
 
 export type BatchSkipReason =
   /** 選取後在別處被刪掉了 */
@@ -85,7 +85,7 @@ const SKIP_REASON_LABELS: Record<BatchSkipReason, string> = {
   unchanged: "未變更",
   "same-as-to-account": "轉出與轉入會相同",
   "currency-mismatch": "幣別不同",
-  "fee-follows-transfer": "手續費跟著轉帳",
+  "fee-follows-transfer": "手續費或銷帳差額跟著轉帳",
 };
 
 export function skipReasonLabel(reason: BatchSkipReason): string {
@@ -198,7 +198,8 @@ export function planBatchAccountChange(
       plan.skipped.push({ id, reason: "missing" });
       continue;
     }
-    const parentTransfer = tx.feeForTransferId ? byId.get(tx.feeForTransferId) : undefined;
+    const parentId = tx.feeForTransferId ?? tx.settlementForTransferId;
+    const parentTransfer = parentId ? byId.get(parentId) : undefined;
     if (parentTransfer?.type === "transfer") {
       // 轉帳也有選：手續費在處理轉帳時一起改（或一起略過），不重複計算
       if (selected.has(parentTransfer.id)) continue;
@@ -223,6 +224,9 @@ export function planBatchAccountChange(
     if (tx.type === "transfer") {
       const fee = findTransferFee(tx.id, transactions);
       if (fee && fee.accountId !== target.id) change(fee);
+      // X07：銷帳差額記在借還款的一般帳戶；改的是那一邊（還款的轉出帳戶）才跟著走
+      const settlement = findDebtSettlement(tx.id, transactions);
+      if (settlement && settlement.accountId === tx.accountId) change(settlement);
     }
   }
   return plan;

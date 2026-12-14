@@ -28,7 +28,7 @@ interface Loaded {
 
 /**
  * 應收應付列表（X03）：上方依幣別的應收、應付合計，下方每個對象的未結金額。
- * 點一列進對象頁記借出、收款、借入、還款。規則都在 dataTransfer/debts.ts。
+ * 點一列進對象頁記代墊、收款。規則都在 dataTransfer/debts.ts。
  */
 export function DebtManager() {
   const { source } = useLedgerSource();
@@ -58,7 +58,7 @@ export function DebtManager() {
   return (
     <div className="space-y-4 p-4">
       <p className="text-sm text-muted-foreground">
-        借出、借入、代墊與還款。記成你的帳戶與對象之間的轉帳，不計入收支。
+        代墊與收款。記成你的帳戶與對象之間的轉帳，不計入收支。也可以在記帳表單選「應收應付」直接記；收款時可銷帳，多收少收的差額另記一筆收支。
       </p>
 
       {error && (

@@ -234,6 +234,14 @@ export function findTransferFee(
   return transactions.find((t) => t.feeForTransferId === transferId);
 }
 
+/** 收款／還款的銷帳差額（X07）；沒有回 undefined。修改／刪除那筆轉帳時用它一起處理 */
+export function findDebtSettlement(
+  transferId: ID,
+  transactions: readonly Transaction[],
+): Transaction | undefined {
+  return transactions.find((t) => t.settlementForTransferId === transferId);
+}
+
 /**
  * 手續費支出預設的分類：F04 預設的「其他支出 › 手續費」；沒有（F04 之前就建好資料庫、刪掉或封存了）
  * 就找名稱叫「手續費」且可選的支出分類；都沒有回空字串，表單要求使用者自己選一個。
@@ -492,6 +500,8 @@ export function transactionFromDraft(
   }
   // 手續費支出被改成收入或轉帳後就不再是手續費，不留關聯
   if (draft.type !== "expense") delete transaction.feeForTransferId;
+  // X07：銷帳差額被改成轉帳後就不再是差額，不留關聯
+  if (isTransfer) delete transaction.settlementForTransferId;
   // X02：分期只用在收支，改成轉帳後就不再屬於那一組
   if (isTransfer) delete transaction.installment;
 

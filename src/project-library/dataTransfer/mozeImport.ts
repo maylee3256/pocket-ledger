@@ -944,7 +944,7 @@ export function planMozeImport(
         const account = resolveAccount(row.fields.帳戶, row.fields.幣種);
         const counterparty = resolveCounterparty(row);
         const out = amount < 0;
-        const action = type === "應收款項" ? (out ? "借出" : "收款") : out ? "還款" : "借入";
+        const action = type === "應收款項" ? (out ? "代墊" : "收款") : out ? "還款" : "借入";
         const tx: Transaction = {
           ...b,
           type: "transfer",

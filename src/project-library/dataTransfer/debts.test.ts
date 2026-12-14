@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { Account, Transaction } from "../interface/ledger";
+import type { Account, Category, Transaction } from "../interface/ledger";
 import { selectableAccounts } from "./accounts";
 import { accountBalances } from "./balance";
 import { describeTransaction } from "./dailyGroups";
 import {
+  counterpartyHistory,
   counterpartyTransactions,
   DebtRuleError,
+  debtCounterpartyOptions,
+  debtDraftFromTransaction,
   debtEntryFromDraft,
+  debtTransferDelta,
+  parseDebtEntryNote,
   debtOverpayment,
   debtPaymentAccounts,
   debtStatus,
@@ -101,13 +106,13 @@ describe("往來對象不在一般選單", () => {
 });
 
 describe("debtEntryFromDraft", () => {
-  it("借出、還款：一般帳戶 → 對象；借入、收款：對象 → 一般帳戶", () => {
+  it("代墊、還款：一般帳戶 → 對象；借入、收款：對象 → 一般帳戶", () => {
     expect(entry({ action: "lend" })).toMatchObject({
       type: "transfer",
       accountId: "bank",
       toAccountId: "amy",
       amount: 1000,
-      note: "借出",
+      note: "代墊",
     });
     expect(entry({ action: "repay" })).toMatchObject({ accountId: "bank", toAccountId: "amy" });
     expect(entry({ action: "borrow" })).toMatchObject({ accountId: "amy", toAccountId: "bank" });
@@ -150,7 +155,7 @@ describe("未結金額（完成條件：部分還款後未結金額正確）", (
     entry({ counterpartyId: "bob", action: "repay", amountInput: "1200", date: "2026-10-10" }),
   ];
 
-  it("對方欠我：借出 1000、收 300、再借 200、收 150 → 750", () => {
+  it("對方欠我：代墊 1000、收 300、再借 200、收 150 → 750", () => {
     const summary = summarizeDebts(accounts, txs).find((s) => s.account.id === "amy")!;
     expect(summary.outstanding).toBe(750);
     expect(summary.count).toBe(4);
@@ -208,8 +213,8 @@ describe("提示與顯示", () => {
 
   it("建議動作依未結金額", () => {
     expect(suggestedDebtActions(100)).toEqual(["collect", "lend"]);
-    expect(suggestedDebtActions(-100)).toEqual(["repay", "borrow"]);
-    expect(suggestedDebtActions(0)).toEqual(["lend", "borrow"]);
+    expect(suggestedDebtActions(-100)).toEqual(["lend", "collect"]);
+    expect(suggestedDebtActions(0)).toEqual(["lend", "collect"]);
   });
 
   it("列表標題：跟對象之間的轉帳顯示「應收應付」", () => {
@@ -217,5 +222,205 @@ describe("提示與顯示", () => {
     const display = describeTransaction(entry({ action: "lend" }), byId, new Map(), new Map());
     expect(display.title).toBe("應收應付");
     expect(display.accountLabel).toBe("bank → 小美");
+  });
+});
+
+describe("X07 銷帳差額", () => {
+  const categories: Category[] = [
+    { id: "overtime", name: "加班費", kind: "income", archived: false, sortOrder: 0 },
+    { id: "fee", name: "手續費", kind: "expense", archived: false, sortOrder: 1 },
+    { id: "old", name: "舊分類", kind: "expense", archived: true, sortOrder: 2 },
+  ];
+  const settle = (o: Partial<DebtEntryDraft>, outstanding: number, extra = {}) =>
+    debtEntryFromDraft(draft({ settle: true, ...o }), {
+      accounts,
+      categories,
+      id: "s1",
+      now: 5,
+      outstanding,
+      ...extra,
+    });
+
+  it("收款多收：轉帳＝欠款、差額記收入，一般帳戶合計等於實收", () => {
+    const r = settle(
+      { action: "collect", amountInput: "1200", settlementCategoryId: "overtime", time: "09:00" },
+      1000,
+    );
+    expect(r.transaction).toMatchObject({ amount: 1000, accountId: "amy", toAccountId: "bank" });
+    expect(r.settlement).toMatchObject({
+      id: "s1-settle",
+      type: "income",
+      amount: 200,
+      accountId: "bank",
+      categoryId: "overtime",
+      settlementForTransferId: "s1",
+      note: "銷帳差額",
+      time: "09:00",
+    });
+    const balances = accountBalances(accounts, [r.transaction!, r.settlement!]);
+    expect(balances.get("amy")).toBe(-1000);
+    expect(balances.get("bank")).toBe(10000 + 1200);
+  });
+
+  it("收款少收（手續費自付）記支出；還款多付記支出、少付記收入", () => {
+    expect(
+      settle({ action: "collect", amountInput: "985", settlementCategoryId: "fee" }, 1000)
+        .settlement,
+    ).toMatchObject({ type: "expense", amount: 15 });
+    const repay = settle(
+      { action: "repay", amountInput: "1015", settlementCategoryId: "fee" },
+      -1000,
+    );
+    expect(repay.transaction).toMatchObject({
+      amount: 1000,
+      accountId: "bank",
+      toAccountId: "amy",
+    });
+    expect(repay.settlement).toMatchObject({ type: "expense", amount: 15 });
+    expect(
+      settle({ action: "repay", amountInput: "900", settlementCategoryId: "overtime" }, -1000)
+        .settlement,
+    ).toMatchObject({ type: "income", amount: 100 });
+  });
+
+  it("差額 0 不記差額；修改時舊差額放進 deleteIds", () => {
+    const existing = settle(
+      { action: "collect", amountInput: "1200", settlementCategoryId: "overtime" },
+      1000,
+    ).settlement!;
+    const r = settle({ action: "collect", amountInput: "1000" }, 1000, {
+      existingSettlement: existing,
+    });
+    expect(r.settlement).toBeUndefined();
+    expect(r.deleteIds).toEqual(["s1-settle"]);
+  });
+
+  it("沒有可銷的欠款、差額沒選分類、分類種類不符或已封存都是錯誤", () => {
+    expect(settle({ action: "collect" }, 0).errors?.settle).toBeDefined();
+    expect(settle({ action: "repay" }, 500).errors?.settle).toBeDefined();
+    expect(
+      settle({ action: "collect", amountInput: "1200" }, 1000).errors?.settlementCategory,
+    ).toContain("收入");
+    expect(
+      settle({ action: "collect", amountInput: "1200", settlementCategoryId: "fee" }, 1000).errors
+        ?.settlementCategory,
+    ).toBeDefined();
+    expect(
+      settle({ action: "collect", amountInput: "900", settlementCategoryId: "old" }, 1000).errors
+        ?.settlementCategory,
+    ).toContain("封存");
+  });
+
+  it("代墊、借入勾了銷帳也照一般記法", () => {
+    const r = settle({ action: "lend", amountInput: "300" }, 0);
+    expect(r.transaction?.amount).toBe(300);
+    expect(r.settlement).toBeUndefined();
+  });
+
+  it("修改：保留 id、createdAt、對帳狀態與既有差額的 id", () => {
+    const first = settle(
+      { action: "collect", amountInput: "1200", settlementCategoryId: "overtime" },
+      1000,
+    );
+    const base = { ...first.transaction!, reconciled: true, createdAt: 1 };
+    const again = debtEntryFromDraft(
+      draft({
+        action: "collect",
+        amountInput: "1300",
+        settle: true,
+        settlementCategoryId: "overtime",
+      }),
+      {
+        accounts,
+        categories,
+        id: "ignored",
+        now: 9,
+        base,
+        existingSettlement: first.settlement,
+        outstanding: 1000,
+      },
+    );
+    expect(again.transaction).toMatchObject({
+      id: "s1",
+      createdAt: 1,
+      updatedAt: 9,
+      reconciled: true,
+    });
+    expect(again.settlement).toMatchObject({ id: "s1-settle", amount: 300, updatedAt: 9 });
+  });
+
+  it("debtDraftFromTransaction 還原動作、備註與實收金額", () => {
+    const r = settle(
+      {
+        action: "collect",
+        amountInput: "1200",
+        note: "11 月加班",
+        settlementCategoryId: "overtime",
+      },
+      1000,
+    );
+    expect(debtDraftFromTransaction(r.transaction!, accounts, r.settlement)).toMatchObject({
+      action: "collect",
+      counterpartyId: "amy",
+      accountId: "bank",
+      amountInput: "1200",
+      note: "11 月加班",
+      settle: true,
+      settlementCategoryId: "overtime",
+    });
+    const repay = settle(
+      { action: "repay", amountInput: "1015", settlementCategoryId: "fee" },
+      -1000,
+    );
+    expect(
+      debtDraftFromTransaction(repay.transaction!, accounts, repay.settlement)?.amountInput,
+    ).toBe("1015");
+    expect(debtDraftFromTransaction(entry({ action: "borrow" }), accounts)?.action).toBe("borrow");
+  });
+
+  it("備註沒有動作名稱時依方向判斷；不是借還款回 undefined", () => {
+    expect(parseDebtEntryNote("匯入的備註", "out")).toEqual({ action: "lend", note: "匯入的備註" });
+    expect(parseDebtEntryNote(undefined, "in")).toEqual({ action: "collect", note: "" });
+    // 方向不符的動作名稱不採用
+    expect(parseDebtEntryNote("收款・x", "out").action).toBe("lend");
+    const plain: Transaction = { ...entry({}), toAccountId: "usd-bank" };
+    expect(debtDraftFromTransaction(plain, accounts)).toBeUndefined();
+  });
+
+  it("改名前的備註「借出」當作代墊，不會重複加動作名稱", () => {
+    expect(parseDebtEntryNote("借出・午餐", "out")).toEqual({ action: "lend", note: "午餐" });
+  });
+
+  it("debtTransferDelta、debtCounterpartyOptions", () => {
+    const lend = entry({ action: "lend", amountInput: "500" });
+    expect(debtTransferDelta(lend, "amy")).toBe(500);
+    expect(debtTransferDelta(entry({ action: "collect", amountInput: "200" }), "amy")).toBe(-200);
+    const archived = { ...bob, archived: true };
+    expect(debtCounterpartyOptions([bank, amy, archived]).map((a) => a.id)).toEqual(["amy"]);
+    expect(debtCounterpartyOptions([bank, amy, archived], "bob").map((a) => a.id)).toEqual([
+      "amy",
+      "bob",
+    ]);
+  });
+});
+
+describe("counterpartyHistory", () => {
+  it("銷帳差額緊接在它的轉帳後面；別的對象的差額不列", () => {
+    const lend = entry({ action: "lend", date: "2026-11-01" });
+    const collect = entry({ action: "collect", date: "2026-12-01" });
+    const diff: Transaction = {
+      ...collect,
+      id: "diff",
+      type: "income",
+      accountId: "bank",
+      toAccountId: undefined,
+      settlementForTransferId: collect.id,
+    };
+    const other: Transaction = { ...diff, id: "other", settlementForTransferId: "nope" };
+    expect(counterpartyHistory("amy", [other, diff, lend, collect]).map((x) => x.id)).toEqual([
+      collect.id,
+      "diff",
+      lend.id,
+    ]);
   });
 });

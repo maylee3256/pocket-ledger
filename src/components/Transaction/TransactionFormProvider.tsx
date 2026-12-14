@@ -22,7 +22,19 @@ import { appConfig } from "@/project-library/config/appConfig";
 import { defaultRateFor, latestRates } from "@/project-library/dataTransfer/currency";
 import type { LedgerSource } from "@/project-library/fetcher/LedgerSource";
 import { sanitizePrefill } from "@/project-library/dataTransfer/transactionPrefill";
-import { findTransferFee, transactionTypeLabel } from "@/project-library/dataTransfer/transactions";
+import {
+  findDebtSettlement,
+  findTransferFee,
+  transactionTypeLabel,
+} from "@/project-library/dataTransfer/transactions";
+import { isDebtAccount } from "@/project-library/dataTransfer/accounts";
+import { accountBalances } from "@/project-library/dataTransfer/balance";
+import {
+  debtActionOption,
+  debtTransferParties,
+  parseDebtEntryNote,
+  type DebtAction,
+} from "@/project-library/dataTransfer/debts";
 import type {
   Account,
   Category,
@@ -48,6 +60,11 @@ export interface OpenTransactionFormOptions {
    * 跟 transaction 同時給時忽略（修改優先）。建議用 useOpenNewTransaction()。
    */
   prefill?: TransactionPrefill;
+  /**
+   * X07：用「應收應付」模式開新增表單，對象與動作預先選好（對象頁的代墊、收款等按鈕）。
+   * 跟 transaction 同時給時忽略。
+   */
+  debt?: { counterpartyId: ID; action: DebtAction };
 }
 
 const TransactionFormContext = createContext<
@@ -59,6 +76,8 @@ interface FormState {
   options: OpenTransactionFormOptions;
   /** 修改轉帳時原本的手續費支出（T03）；查詢完成前 loading 為 true，表單先不顯示 */
   fee?: Transaction;
+  /** 修改借還款時原本的銷帳差額（X07） */
+  settlement?: Transaction;
   loading: boolean;
 }
 
@@ -70,6 +89,21 @@ interface LedgerLists {
   /** T09：帶入初始值前，拿掉封存的專案與已刪除的標籤（sanitizePrefill） */
   projects: Project[];
   tags: Tag[];
+  /** X07：每個往來對象目前的未結金額（對象帳戶餘額）；沒有對象時是空的 */
+  debtBalances: Map<ID, number>;
+}
+
+/** 只讀跟往來對象有關的交易（accountIds 查詢），沒有對象時不查 */
+async function loadDebtBalances(
+  source: LedgerSource,
+  accounts: readonly Account[],
+): Promise<Map<ID, number>> {
+  const debtAccounts = accounts.filter(isDebtAccount);
+  if (debtAccounts.length === 0) return new Map();
+  const transactions = await source.listTransactions({
+    accountIds: debtAccounts.map((a) => a.id),
+  });
+  return accountBalances(debtAccounts, transactions);
 }
 
 /**
@@ -117,8 +151,13 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
       source.listTags(),
     ])
       .then(async ([accounts, categories, projects, tags]) => {
-        const rateDefaults = await loadRateDefaults(source, accounts);
-        if (!cancelled) setLists({ accounts, categories, rateDefaults, projects, tags });
+        const [rateDefaults, debtBalances] = await Promise.all([
+          loadRateDefaults(source, accounts),
+          loadDebtBalances(source, accounts),
+        ]);
+        if (!cancelled) {
+          setLists({ accounts, categories, rateDefaults, projects, tags, debtBalances });
+        }
       })
       .catch((e: unknown) => console.error("讀取帳戶與分類失敗", e));
     return () => {
@@ -128,43 +167,66 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
 
   const openForm = useCallback(
     (options: OpenTransactionFormOptions = {}) => {
-      const editingTransfer =
-        options.transaction?.type === "transfer" ? options.transaction : undefined;
+      const editing = options.transaction;
+      // 修改轉帳要找手續費與銷帳差額；修改銷帳差額要改開它所屬的收款／還款
+      const needsLookup =
+        editing?.type === "transfer" || editing?.settlementForTransferId !== undefined;
       // key 換新：每次開啟都是全新的草稿；也用來忽略已被下一次開啟取代的手續費查詢
       const key = ++formKey.current;
-      setForm({ key, options, loading: !!editingTransfer });
+      setForm({ key, options, loading: needsLookup });
       setOpen(true);
       // 連記好幾筆時，上一筆的提示不要蓋在鍵盤上
       dismissToast();
-      if (!editingTransfer) return;
-      // 修改轉帳：先找出它的手續費支出，表單才帶得回手續費；只在修改時查一次全部交易
+      if (!editing || !needsLookup) return;
+      // 只在修改時查一次全部交易
       source
         .listTransactions()
-        .then((list) => findTransferFee(editingTransfer.id, list))
+        .then((list) => {
+          const parent = editing.settlementForTransferId
+            ? list.find((t) => t.id === editing.settlementForTransferId && t.type === "transfer")
+            : undefined;
+          const transfer = parent ?? (editing.type === "transfer" ? editing : undefined);
+          if (!transfer) return { options };
+          return {
+            options: parent ? { ...options, transaction: parent } : options,
+            fee: findTransferFee(transfer.id, list),
+            settlement: findDebtSettlement(transfer.id, list),
+          };
+        })
         .catch((e: unknown) => {
           console.error("讀取手續費失敗", e);
-          return undefined;
+          return { options };
         })
-        .then((fee) => {
-          setForm((f) => (f.key === key ? { ...f, fee, loading: false } : f));
+        .then((found) => {
+          setForm((f) => (f.key === key ? { ...f, ...found, loading: false } : f));
         });
     },
     [dismissToast, source],
   );
 
   const handleSubmit = useCallback(
-    async ({ transaction: tx, fee, deleteIds }: TransactionFormSubmission) => {
-      // 轉帳與手續費、被清掉的舊手續費在同一次寫入，失敗時不會只存一半
-      await source.saveTransactions(fee ? [tx, fee] : [tx], { deleteIds });
+    async ({ transaction: tx, fee, settlement, deleteIds }: TransactionFormSubmission) => {
+      // 轉帳與手續費（或銷帳差額）、被清掉的舊手續費在同一次寫入，失敗時不會只存一半
+      const extra = [fee, settlement].filter((t): t is Transaction => !!t);
+      await source.saveTransactions([tx, ...extra], { deleteIds });
       setLastAccountId(tx.accountId);
       notifyChanged();
       setOpen(false);
       const currency = lists?.accounts.find((a) => a.id === tx.accountId)?.currency;
       const verb = form.options.transaction ? "已更新" : "已記錄";
       // 隱藏金額（S03）時 toast 也只顯示 $***
-      const feeText = fee ? `（手續費 ${formatForDisplay(fee.amount, currency)}）` : "";
+      const feeText = fee
+        ? `（手續費 ${formatForDisplay(fee.amount, currency)}）`
+        : settlement
+          ? `（銷帳差額${settlement.type === "income" ? "收入" : "支出"} ${formatForDisplay(settlement.amount, currency)}）`
+          : "";
+      // X07 借還款顯示動作名稱（代墊、收款…），不是「轉帳」
+      const parties = lists ? debtTransferParties(tx, lists.accounts) : undefined;
+      const label = parties
+        ? debtActionOption(parseDebtEntryNote(tx.note, parties.direction).action).label
+        : transactionTypeLabel(tx.type);
       showToast({
-        message: `${verb}${transactionTypeLabel(tx.type)} ${formatForDisplay(tx.amount, currency)}${feeText}`,
+        message: `${verb}${label} ${formatForDisplay(tx.amount, currency)}${feeText}`,
       });
     },
     [source, notifyChanged, lists, form.options.transaction, showToast, formatForDisplay],
@@ -196,7 +258,13 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
               type="button"
               variant="ghost"
               onClick={handleDelete}
-              aria-label={form.fee ? "刪除這筆轉帳（含手續費）" : "刪除這筆交易"}
+              aria-label={
+                form.fee
+                  ? "刪除這筆轉帳（含手續費）"
+                  : form.settlement
+                    ? "刪除這筆交易（含銷帳差額）"
+                    : "刪除這筆交易"
+              }
               className="text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2 aria-hidden />
@@ -216,6 +284,9 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
             categories={lists.categories}
             transaction={editing}
             feeTransaction={form.fee}
+            settlementTransaction={form.settlement}
+            debtBalances={lists.debtBalances}
+            initialDebt={editing ? undefined : form.options.debt}
             initialType={form.options.type}
             prefill={prefill}
             preferredAccountId={lastAccountId}

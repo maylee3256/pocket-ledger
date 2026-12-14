@@ -138,6 +138,7 @@ export function transactionFromTemplate(
   // 不帶進交易的欄位：time（週期交易沒有時間）、手續費關聯，以及要依當期重算的換算結果
   delete tx.time;
   delete tx.feeForTransferId;
+  delete tx.settlementForTransferId;
   delete tx.rate;
   delete tx.baseAmount;
   for (const key of Object.keys(tx) as (keyof Transaction)[]) {
@@ -305,7 +306,15 @@ export function ruleFromSubmission(
   existing?: RecurringRule,
 ): RecurringRule {
   const template: RecurringRule["template"] = { ...tx };
-  for (const key of ["id", "date", "createdAt", "updatedAt", "time", "feeForTransferId"]) {
+  for (const key of [
+    "id",
+    "date",
+    "createdAt",
+    "updatedAt",
+    "time",
+    "feeForTransferId",
+    "settlementForTransferId",
+  ]) {
     delete (template as Record<string, unknown>)[key];
   }
   const keepAnchor =
