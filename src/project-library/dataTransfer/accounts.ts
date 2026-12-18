@@ -197,6 +197,21 @@ export function moveAccount(
   return numbered(groups, archived);
 }
 
+/**
+ * 拖曳排序：在同一組內把帳戶移到第 toIndex 個位置（組內索引，超出範圍會夾在頭尾），回傳重新編號後的完整清單。
+ * 「同一組」的定義與 moveAccount 相同；找不到 id 時只重新編號。
+ */
+export function moveAccountTo(accounts: readonly Account[], id: ID, toIndex: number): Account[] {
+  const { groups, archived } = displayOrder(accounts);
+  const list = groups.find((g) => g.some((a) => a.id === id)) ?? archived;
+  const index = list.findIndex((a) => a.id === id);
+  if (index !== -1) {
+    const [item] = list.splice(index, 1);
+    list.splice(Math.max(0, Math.min(toIndex, list.length)), 0, item);
+  }
+  return numbered(groups, archived);
+}
+
 /** 把整個群組（依 key，未分組為 UNGROUPED_KEY）跟前／後一組交換位置，回傳重新編號後的完整清單 */
 export function moveAccountGroup(
   accounts: readonly Account[],
@@ -208,6 +223,21 @@ export function moveAccountGroup(
   const target = direction === "up" ? index - 1 : index + 1;
   if (index !== -1 && target >= 0 && target < groups.length) {
     [groups[index], groups[target]] = [groups[target], groups[index]];
+  }
+  return numbered(groups, archived);
+}
+
+/** 拖曳排序：把整個群組移到第 toIndex 組（超出範圍夾在頭尾），回傳重新編號後的完整清單；找不到 key 時只重新編號 */
+export function moveAccountGroupTo(
+  accounts: readonly Account[],
+  key: string,
+  toIndex: number,
+): Account[] {
+  const { groups, archived } = displayOrder(accounts);
+  const index = groups.findIndex((g) => accountGroupKey(g[0]) === key);
+  if (index !== -1) {
+    const [group] = groups.splice(index, 1);
+    groups.splice(Math.max(0, Math.min(toIndex, groups.length)), 0, group);
   }
   return numbered(groups, archived);
 }

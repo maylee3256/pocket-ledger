@@ -14,6 +14,8 @@ import {
   initialBalanceInput,
   moveAccount,
   moveAccountGroup,
+  moveAccountGroupTo,
+  moveAccountTo,
   nextSortOrder,
   normalizeGroupName,
   parseInitialBalance,
@@ -148,6 +150,23 @@ describe("排序重新編號", () => {
   it("不改動傳入的帳戶物件", () => {
     moveAccount(accounts, "c", "up");
     expect(accounts[0].sortOrder).toBe(10);
+  });
+
+  it("moveAccountTo：拖到組內指定位置，超出範圍夾在頭尾", () => {
+    expect(ids(moveAccountTo(accounts, "c", 0))).toEqual(["c", "a", "b", "x"]);
+    expect(ids(moveAccountTo(accounts, "a", 1))).toEqual(["b", "a", "c", "x"]);
+    expect(ids(moveAccountTo(accounts, "a", 99))).toEqual(["b", "c", "a", "x"]);
+    expect(ids(moveAccountTo(accounts, "nope", 0))).toEqual(["a", "b", "c", "x"]);
+  });
+
+  it("moveAccountTo：有群組時只在同組內移動", () => {
+    const grouped = [
+      account({ id: "a", sortOrder: 0, group: "銀行" }),
+      account({ id: "b", sortOrder: 1, group: "銀行" }),
+      account({ id: "c", sortOrder: 2, group: "現金" }),
+      account({ id: "d", sortOrder: 3, group: "現金" }),
+    ];
+    expect(ids(moveAccountTo(grouped, "d", 0))).toEqual(["a", "b", "d", "c"]);
   });
 
   it("changedSortOrders 只回傳 sortOrder 有變的帳戶", () => {
@@ -401,6 +420,26 @@ describe("帳戶群組（A02）", () => {
     expect(ids(moveAccountGroup(accounts, "日常", "up"))).toEqual(unchanged);
     expect(ids(moveAccountGroup(accounts, UNGROUPED_KEY, "down"))).toEqual(unchanged);
     expect(ids(moveAccountGroup(accounts, "投資", "up"))).toEqual(unchanged);
+  });
+
+  it("moveAccountGroupTo：整組拖到指定位置；找不到 key 時順序不變", () => {
+    expect(ids(moveAccountGroupTo(accounts, UNGROUPED_KEY, 0))).toEqual([
+      "loose",
+      "cash",
+      "card",
+      "save",
+      "fund",
+      "old",
+    ]);
+    expect(ids(moveAccountGroupTo(accounts, "日常", 99))).toEqual([
+      "save",
+      "fund",
+      "loose",
+      "cash",
+      "card",
+      "old",
+    ]);
+    expect(ids(moveAccountGroupTo(accounts, "投資", 0))).toEqual(ids(renumberAccounts(accounts)));
   });
 
   describe("placeSavedAccount", () => {

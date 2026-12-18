@@ -1,8 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, HandCoins, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, GripVertical, HandCoins, Plus } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
@@ -24,6 +31,8 @@ import {
   isRegularAccount,
   moveAccount,
   moveAccountGroup,
+  moveAccountGroupTo,
+  moveAccountTo,
   nextSortOrder,
   placeSavedAccount,
 } from "@/project-library/dataTransfer/accounts";
@@ -40,6 +49,7 @@ import { AccountGroupHeader } from "./AccountGroupHeader";
 import { NetWorthOverview } from "./NetWorthOverview";
 import { NetWorthYearChart } from "./NetWorthYearChart";
 import { useCollapsedAccountGroups } from "./useCollapsedAccountGroups";
+import { useDragReorder } from "./useDragReorder";
 
 interface LedgerData {
   accounts: Account[];
@@ -53,7 +63,7 @@ function newAccountId(): ID {
 }
 
 /**
- * 帳戶頁：列出帳戶與目前餘額，可新增、排序；修改與封存在帳戶明細頁（AccountDetail）操作。
+ * 帳戶頁：列出帳戶與目前餘額，可新增、拖曳排序；修改與封存在帳戶明細頁（AccountDetail）操作。
  * A02：有設群組時，使用中帳戶依群組收合顯示（標題列含小計），排序只在群組內移動；
  * 沒有任何群組時維持單一列表。已封存帳戶不分群組，預設收合。上方淨資產總覽不分群組，只略過設為不納入的帳戶。
  */
@@ -157,6 +167,26 @@ export function AccountsManager() {
     }
   }
 
+  const { draggingId, handleProps, rowStyle } = useDragReorder((id, toIndex) => {
+    void applyOrder(moveAccountTo(accounts, id, toIndex));
+  });
+  const groupDrag = useDragReorder((key, toIndex) => {
+    void applyOrder(moveAccountGroupTo(accounts, key, toIndex));
+  });
+
+  /** 群組把手的鍵盤操作：上／下方向鍵移動一格 */
+  function groupKeyDown(key: string, index: number) {
+    return (e: KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key === "ArrowUp" && index > 0) {
+        e.preventDefault();
+        void moveGroup(key, "up");
+      } else if (e.key === "ArrowDown" && index < groups.length - 1) {
+        e.preventDefault();
+        void moveGroup(key, "down");
+      }
+    };
+  }
+
   return (
     <>
       <PageHeader
@@ -189,7 +219,7 @@ export function AccountsManager() {
 
         {active.length > 0 && !showGroups && (
           <ul aria-label="使用中的帳戶" className="divide-y overflow-hidden rounded-xl border">
-            {active.map((account, index) => activeRow(account, index, active.length))}
+            {active.map((account, index) => activeRow("all", account, index, active.length))}
           </ul>
         )}
 
@@ -203,7 +233,13 @@ export function AccountsManager() {
                 <section
                   key={group.key}
                   aria-label={`群組：${name}`}
-                  className="divide-y overflow-hidden rounded-xl border"
+                  data-drag-row
+                  style={groupDrag.rowStyle("groups", group.key, groupIndex)}
+                  className={cn(
+                    "divide-y overflow-hidden rounded-xl border bg-card",
+                    groupDrag.draggingId === group.key &&
+                      "shadow-lg ring-1 ring-border select-none",
+                  )}
                 >
                   <AccountGroupHeader
                     name={name}
@@ -217,19 +253,13 @@ export function AccountsManager() {
                     collapsed={isCollapsed}
                     controlsId={listId}
                     onToggle={() => toggleGroup(group.key)}
-                    onMoveUp={
+                    dragHandle={
                       groups.length < 2
                         ? undefined
-                        : groupIndex === 0
-                          ? null
-                          : () => void moveGroup(group.key, "up")
-                    }
-                    onMoveDown={
-                      groups.length < 2
-                        ? undefined
-                        : groupIndex === groups.length - 1
-                          ? null
-                          : () => void moveGroup(group.key, "down")
+                        : {
+                            ...groupDrag.handleProps("groups", group.key, groupIndex),
+                            onKeyDown: groupKeyDown(group.key, groupIndex),
+                          }
                     }
                     moving={moving}
                   />
@@ -237,7 +267,7 @@ export function AccountsManager() {
                   {!isCollapsed && (
                     <ul id={listId} aria-label={`${name}的帳戶`} className="divide-y">
                       {group.accounts.map((account, index) =>
-                        activeRow(account, index, group.accounts.length),
+                        activeRow(group.key, account, index, group.accounts.length),
                       )}
                     </ul>
                   )}
@@ -312,35 +342,41 @@ export function AccountsManager() {
     </>
   );
 
-  /** 使用中帳戶的一列：上移／下移只在同一組（群組或未分組時的整份列表）內 */
-  function activeRow(account: Account, index: number, count: number) {
+  /**
+   * 使用中帳戶的一列：按住右側把手拖曳排序，只在同一組（群組或未分組時的整份列表）內移動。
+   * 把手可用鍵盤聚焦，按上／下方向鍵移動一格。
+   */
+  function activeRow(listKey: string, account: Account, index: number, count: number) {
+    function onKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
+      if (e.key === "ArrowUp" && index > 0) {
+        e.preventDefault();
+        void move(account.id, "up");
+      } else if (e.key === "ArrowDown" && index < count - 1) {
+        e.preventDefault();
+        void move(account.id, "down");
+      }
+    }
     return (
       <AccountRow
         key={account.id}
         account={account}
         balance={balances.get(account.id) ?? account.initialBalance}
         rate={rates.get(account.currency)}
+        style={rowStyle(listKey, account.id, index)}
+        dragging={draggingId === account.id}
       >
-        <div className="flex shrink-0 flex-col">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`上移 ${account.name}`}
-            disabled={index === 0 || moving}
-            onClick={() => void move(account.id, "up")}
+        {count > 1 && (
+          <button
+            type="button"
+            aria-label={`拖曳排序 ${account.name}（可用上下鍵移動）`}
+            disabled={moving}
+            onKeyDown={onKeyDown}
+            {...handleProps(listKey, account.id, index)}
+            className="flex size-10 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing disabled:opacity-50"
           >
-            <ArrowUp />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`下移 ${account.name}`}
-            disabled={index === count - 1 || moving}
-            onClick={() => void move(account.id, "down")}
-          >
-            <ArrowDown />
-          </Button>
-        </div>
+            <GripVertical className="size-5" aria-hidden />
+          </button>
+        )}
       </AccountRow>
     );
   }
@@ -351,6 +387,8 @@ function AccountRow({
   balance,
   rate,
   muted,
+  style,
+  dragging,
   children,
 }: {
   account: Account;
@@ -358,6 +396,10 @@ function AccountRow({
   /** T13 外幣帳戶的目前匯率；有值時餘額下方顯示約當主幣別 */
   rate?: string;
   muted?: boolean;
+  /** 拖曳排序時的位移 */
+  style?: CSSProperties;
+  /** 正在被拖曳：加陰影、浮在其他列上方 */
+  dragging?: boolean;
   children?: ReactNode;
 }) {
   // 主幣別不另外標示。信用卡的結帳日、繳款日另起一行：
@@ -376,7 +418,15 @@ function AccountRow({
       : null;
 
   return (
-    <li className={cn("flex items-center gap-1 bg-card pr-2", muted && "text-muted-foreground")}>
+    <li
+      data-drag-row
+      style={style}
+      className={cn(
+        "flex items-center gap-1 bg-card pr-2",
+        muted && "text-muted-foreground",
+        dragging && "shadow-lg ring-1 ring-border select-none",
+      )}
+    >
       {/* A06：點整列進帳戶明細；帳戶 id 用 query string（靜態輸出不支援動態路由） */}
       <Link
         href={`/accounts/detail?id=${encodeURIComponent(account.id)}`}
