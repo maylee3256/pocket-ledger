@@ -60,7 +60,12 @@ export function RecurringManager() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([source.listRecurringRules(), source.listAccounts(), source.listCategories(), source.listProjects()])
+    Promise.all([
+      source.listRecurringRules(),
+      source.listAccounts(),
+      source.listCategories(),
+      source.listProjects(),
+    ])
       .then(async ([rules, accounts, categories, projects]) => {
         const primary = appConfig.defaultCurrency;
         const foreign = [...new Set(accounts.map((a) => a.currency))].filter((c) => c !== primary);
@@ -112,7 +117,12 @@ export function RecurringManager() {
       ) : (
         <ul className="divide-y rounded-lg border" aria-label="週期交易">
           {lists.rules.map((rule) => {
-            const d = describeTransaction(transactionFromRule(rule), accountsById, categoriesById, projectsById);
+            const d = describeTransaction(
+              transactionFromRule(rule),
+              accountsById,
+              categoriesById,
+              projectsById,
+            );
             const ended = isRecurringRuleEnded(rule);
             const title = rule.template.note || d.title;
             return (
@@ -152,7 +162,6 @@ export function RecurringManager() {
                     amount={rule.template.amount}
                     currency={d.currency}
                     tone={rule.template.type}
-                    showPlus={rule.template.type === "income"}
                     className="shrink-0 text-sm font-medium"
                   />
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

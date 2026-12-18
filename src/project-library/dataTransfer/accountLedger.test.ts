@@ -4,6 +4,7 @@ import {
   buildAccountLedger,
   groupAccountLedgerByMonth,
   reconciledBalance,
+  summarizeAccountMonth,
   toggleReconciled,
 } from "./accountLedger";
 import { accountBalance } from "./balance";
@@ -257,6 +258,31 @@ describe("groupAccountLedgerByMonth", () => {
       { month: "2026-03", count: 3, inflow: 200, outflow: 50, closingBalance: 10850 },
       { month: "2026-01", count: 2, inflow: 1000, outflow: 300, closingBalance: 10700 },
     ]);
+  });
+});
+
+describe("summarizeAccountMonth", () => {
+  it("拆成支出、收入、轉入、轉出、應收應付；自轉不計；總計為淨影響", () => {
+    const friend: Account = { ...account("friend"), type: "debt" };
+    const accountsById = new Map([bank, account("cash"), friend].map((a) => [a.id, a]));
+    const txs = [
+      tx({ type: "income", amount: 1000, accountId: "bank", date: "2026-01-01" }),
+      tx({ type: "expense", amount: 300, accountId: "bank", date: "2026-01-02" }),
+      tx({ type: "transfer", amount: 200, accountId: "cash", toAccountId: "bank", date: "2026-01-03" }),
+      tx({ type: "transfer", amount: 50, accountId: "bank", toAccountId: "cash", date: "2026-01-04" }),
+      tx({ type: "transfer", amount: 500, accountId: "bank", toAccountId: "bank", date: "2026-01-05" }),
+      tx({ type: "transfer", amount: 400, accountId: "bank", toAccountId: "friend", date: "2026-01-06" }),
+      tx({ type: "transfer", amount: 100, accountId: "friend", toAccountId: "bank", date: "2026-01-07" }),
+    ];
+    const { entries } = buildAccountLedger(bank, txs);
+    expect(summarizeAccountMonth(entries, "bank", accountsById)).toEqual({
+      expense: { amount: 300, count: 1 },
+      income: { amount: 1000, count: 1 },
+      transferIn: { amount: 200, count: 1 },
+      transferOut: { amount: 50, count: 1 },
+      debt: { amount: -300, count: 2 },
+      total: { amount: 550, count: 7 },
+    });
   });
 });
 

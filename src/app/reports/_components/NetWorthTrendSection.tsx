@@ -138,7 +138,6 @@ export function NetWorthTrendSection() {
                     amount={last.netWorth - prev.netWorth}
                     currency={currency}
                     tone="signed"
-                    showPlus
                     className="block text-sm font-medium"
                   />
                 </p>
@@ -188,7 +187,7 @@ function MonthlyList({ points, currency }: { points: NetWorthTrendPoint[]; curre
                 <Money amount={p.assets} currency={currency} />
               </td>
               <td className="py-1.5 text-right">
-                <Money amount={p.liabilities} currency={currency} />
+                <Money amount={p.liabilities} currency={currency} flow="out" />
               </td>
               <td className="py-1.5 text-right">
                 <Money amount={p.netWorth} currency={currency} tone="signed" />

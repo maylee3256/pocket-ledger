@@ -13,7 +13,7 @@ const KIND_LABEL: Record<CategoryKind, string> = { expense: "支出", income: "�
 /**
  * 分類圓餅（R02）：所選期間支出或收入的分類占比。
  * 圓餅與子分類下鑽在共用的 components/Chart/CategoryDrillPie（專案報表 R05 也用）；
- * 這裡只管期間資料、支出／收入切換與缺匯率提示。
+ * 這裡只管期間資料、支出／收入切換與缺匯率提示；點分類看明細的彈窗也在共用元件裡。
  */
 export function CategoryPieSection({ data }: { data: ReportData | undefined }) {
   const currency = appConfig.defaultCurrency;
@@ -22,6 +22,13 @@ export function CategoryPieSection({ data }: { data: ReportData | undefined }) {
   const breakdown = data
     ? buildCategoryBreakdown(data.transactions, data.categories, data.accounts, kind, currency)
     : undefined;
+  // 點分類彈出的明細跟圓餅用同一份（期間內、已套用篩選的）交易
+  const detail = data && {
+    transactions: data.transactions,
+    accountsById: new Map(data.accounts.map((a) => [a.id, a])),
+    categoriesById: new Map(data.categories.map((c) => [c.id, c])),
+    projectsById: new Map(data.projects.map((p) => [p.id, p])),
+  };
 
   return (
     <section aria-labelledby="category-pie-title" className="space-y-2">
@@ -40,6 +47,7 @@ export function CategoryPieSection({ data }: { data: ReportData | undefined }) {
         kind={kind}
         currency={currency}
         emptyText={data ? `這段期間沒有${KIND_LABEL[kind]}` : "載入中…"}
+        detail={detail}
       />
 
       {!!breakdown?.missingRateCount && (

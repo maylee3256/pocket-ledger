@@ -89,6 +89,62 @@ export function groupAccountLedgerByMonth(
   return months;
 }
 
+/** 一個類型的金額與筆數 */
+export interface AccountMonthPart {
+  amount: number;
+  count: number;
+}
+
+export interface AccountMonthBreakdown {
+  /** 支出、收入（金額為正數；退款存成收入，照收入算） */
+  expense: AccountMonthPart;
+  income: AccountMonthPart;
+  /** 與一般帳戶之間的轉入、轉出（金額為正數）；自轉不計 */
+  transferIn: AccountMonthPart;
+  transferOut: AccountMonthPart;
+  /** 與往來對象（debt 帳戶）之間的轉帳淨額：收款、借入為正，借出、還款為負 */
+  debt: AccountMonthPart;
+  /** 本月對餘額的淨影響（所有 delta 加總）；筆數含自轉 */
+  total: AccountMonthPart;
+}
+
+/**
+ * 帳戶明細每月摘要：依交易類型拆開本月對本帳戶的影響與筆數。金額是帳戶幣別（delta），不換算主幣別。
+ * 轉帳看另一邊是不是往來對象，是就算應收應付，不算轉入轉出。
+ */
+export function summarizeAccountMonth(
+  entries: readonly AccountLedgerEntry[],
+  accountId: ID,
+  accountsById: ReadonlyMap<ID, Pick<Account, "type">>,
+): AccountMonthBreakdown {
+  const part = (): AccountMonthPart => ({ amount: 0, count: 0 });
+  const sum: AccountMonthBreakdown = {
+    expense: part(),
+    income: part(),
+    transferIn: part(),
+    transferOut: part(),
+    debt: part(),
+    total: part(),
+  };
+  const add = (p: AccountMonthPart, amount: number) => {
+    p.amount += amount;
+    p.count += 1;
+  };
+  for (const { tx, delta } of entries) {
+    add(sum.total, delta);
+    if (tx.type === "expense") add(sum.expense, -delta);
+    else if (tx.type === "income") add(sum.income, delta);
+    else if (delta !== 0) {
+      const otherId = tx.accountId === accountId ? tx.toAccountId : tx.accountId;
+      const other = otherId === undefined ? undefined : accountsById.get(otherId);
+      if (other?.type === "debt") add(sum.debt, delta);
+      else if (delta > 0) add(sum.transferIn, delta);
+      else add(sum.transferOut, -delta);
+    }
+  }
+  return sum;
+}
+
 /**
  * A05 已核對餘額：初始餘額 + 只有已勾選（reconciled === true）交易對本帳戶的影響。
  * 轉帳兩邊各用自己的 delta（轉出 -amount、轉入 +toAmount ?? amount，單位是各帳戶自己的幣別），

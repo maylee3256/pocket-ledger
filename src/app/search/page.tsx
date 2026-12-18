@@ -1,8 +1,5 @@
 import { Suspense } from "react";
-import { ChevronLeft } from "lucide-react";
-import Link from "next/link";
 import { PageHeader } from "@/components/Layout/PageHeader";
-import { Button } from "@/libs/design-system/components/button";
 import { TransactionSearch } from "./_components/TransactionSearch";
 
 /**
@@ -13,16 +10,7 @@ import { TransactionSearch } from "./_components/TransactionSearch";
 export default function Page() {
   return (
     <>
-      <PageHeader
-        title="搜尋"
-        actions={
-          <Button variant="ghost" size="sm" asChild>
-            <Link href="/">
-              <ChevronLeft /> 明細
-            </Link>
-          </Button>
-        }
-      />
+      <PageHeader title="搜尋" backHref="/" backLabel="返回明細" />
       <Suspense>
         <TransactionSearch />
       </Suspense>

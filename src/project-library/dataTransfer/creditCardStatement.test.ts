@@ -4,11 +4,18 @@ import { accountBalance } from "./balance";
 import { addMonths } from "./dailyGroups";
 import {
   buildCreditCardStatement,
+  cancelDeferral,
   defaultStatementMonth,
+  deferToNextStatement,
+  deferredOutTransactions,
   listStatementMonths,
+  statementDateOf,
   statementFlows,
   statementMonthOf,
+  statementPayments,
   statementPeriod,
+  statementReconcileStats,
+  statementTransactions,
 } from "./creditCardStatement";
 
 function card(fields: Partial<Account> & { statementDay: number }) {
@@ -278,5 +285,102 @@ describe("buildCreditCardStatement：一期卡費對帳無差額", () => {
     });
     const mar = buildCreditCardStatement(c, list, "2026-03", "2026-04-01");
     expect(mar).toMatchObject({ openingDebt: 100, charges: 200, payments: 100, closingDebt: 200 });
+  });
+});
+
+describe("帳單摘要：上期欠款 + 新增花費 = 應繳", () => {
+  it("上期欠款是期初欠款扣掉本期內的繳款；新增花費是消費扣退款", () => {
+    const c = card({ statementDay: 15, dueDay: 31 });
+    const list = [
+      spend(3000, "2026-10-20"),
+      pay(1000, "2026-11-20"),
+      spend(500, "2026-11-25"),
+      refund(100, "2026-12-01"),
+    ];
+    const s = buildCreditCardStatement(c, list, "2026-12", "2026-12-18");
+    expect(s).toMatchObject({
+      start: "2026-11-16",
+      end: "2026-12-15",
+      dueDate: "2026-12-31",
+      openingDebt: 3000,
+      previousDebt: 2000,
+      newCharges: 400,
+      closingDebt: 2400,
+    });
+    expect(s.previousDebt + s.newCharges).toBe(s.closingDebt);
+  });
+});
+
+describe("延後入帳", () => {
+  const c = card({ statementDay: 15, dueDay: 31 });
+
+  it("延後一期：入帳日是下一期第一天；交易日期不變；可再延後；取消還原", () => {
+    const t = spend(800, "2026-12-10");
+    const once = deferToNextStatement(t, 15, 99);
+    expect(once).toMatchObject({ date: "2026-12-10", postDate: "2026-12-16", updatedAt: 99 });
+    expect(statementDateOf(once)).toBe("2026-12-16");
+    expect(deferToNextStatement(once, 15, 100).postDate).toBe("2027-01-16");
+    const back = cancelDeferral(once, 101);
+    expect(back).not.toHaveProperty("postDate");
+    expect(statementDateOf(back)).toBe("2026-12-10");
+  });
+
+  it("postDate 不晚於交易日期時忽略", () => {
+    expect(statementDateOf({ date: "2026-12-20", postDate: "2026-12-16" })).toBe("2026-12-20");
+  });
+
+  it("延後後原期應繳減少、下一期增加，兩期總欠款不變", () => {
+    const a = spend(1000, "2026-12-01");
+    const b = spend(800, "2026-12-10");
+    const before = [a, b];
+    const after = [a, deferToNextStatement(b, 15, 1)];
+    const dec = (l: Transaction[]) => buildCreditCardStatement(c, l, "2026-12", "2027-02-01");
+    const jan = (l: Transaction[]) => buildCreditCardStatement(c, l, "2027-01", "2027-02-01");
+    expect(dec(before).closingDebt).toBe(1800);
+    expect(dec(after).closingDebt).toBe(1000);
+    expect(jan(after)).toMatchObject({ openingDebt: 1000, newCharges: 800, closingDebt: 1800 });
+    expect(jan(after).closingDebt).toBe(jan(before).closingDebt);
+  });
+
+  it("明細依入帳日；原期另列已延後的交易", () => {
+    const a = spend(1000, "2026-12-01");
+    const b = deferToNextStatement(spend(800, "2026-12-10"), 15, 1);
+    const dec = statementPeriod(c, "2026-12");
+    const jan = statementPeriod(c, "2027-01");
+    expect(statementTransactions("card", [a, b], dec).map((t) => t.id)).toEqual([a.id]);
+    expect(statementTransactions("card", [a, b], jan).map((t) => t.id)).toEqual([b.id]);
+    expect(deferredOutTransactions("card", [a, b], dec).map((t) => t.id)).toEqual([b.id]);
+    expect(listStatementMonths(15, [a, b], "2026-12-18")).toEqual(["2027-01", "2026-12"]);
+  });
+});
+
+describe("繳款紀錄與對帳統計", () => {
+  const c = card({ statementDay: 15, dueDay: 31 });
+
+  it("繳款紀錄只列下一期期間內轉入本卡的轉帳（算進已繳的那些）", () => {
+    const early = pay(100, "2026-12-10");
+    const late = pay(200, "2026-12-20");
+    const other = pay(300, "2027-01-20");
+    const list = [spend(500, "2026-12-01"), early, late, other];
+    expect(statementPayments(c, list, "2026-12").map((t) => t.id)).toEqual([late.id]);
+  });
+
+  it("已對帳筆數與金額；已對帳 + 未對帳 = 期末 − 期初", () => {
+    const list = [
+      spend(1000, "2026-12-01"),
+      { ...spend(300, "2026-12-02"), reconciled: true },
+      { ...refund(50, "2026-12-03"), reconciled: true },
+      pay(200, "2026-12-04"),
+    ];
+    const period = statementPeriod(c, "2026-12");
+    const stats = statementReconcileStats("card", statementTransactions("card", list, period));
+    expect(stats).toEqual({
+      reconciledCount: 2,
+      totalCount: 4,
+      reconciledAmount: 250,
+      unreconciledAmount: 800,
+    });
+    const s = buildCreditCardStatement(c, list, "2026-12", "2026-12-18");
+    expect(stats.reconciledAmount + stats.unreconciledAmount).toBe(s.closingDebt - s.openingDebt);
   });
 });

@@ -234,19 +234,19 @@ function BudgetRow({
       </div>
       <div className="flex items-baseline justify-between gap-2 text-sm">
         <span className="text-muted-foreground">
-          已用 <Money amount={spent} currency={currency} /> /{" "}
+          已用 <Money amount={spent} currency={currency} flow="out" /> /{" "}
           <Money amount={available} currency={currency} />
         </span>
         <span className={cn("shrink-0", level === "over" && "text-destructive")}>
           {remaining >= 0 ? "剩 " : "超支 "}
-          <Money amount={Math.abs(remaining)} currency={currency} />
+          <Money amount={remaining} currency={currency} />
         </span>
       </div>
       {carryOver !== 0 && (
         <p className="text-xs text-muted-foreground">
           上限 <Money amount={budget.limit} currency={currency} />
           {carryOver > 0 ? "，加上之前剩餘 " : "，扣掉之前超支 "}
-          <Money amount={Math.abs(carryOver)} currency={currency} />
+          <Money amount={carryOver} currency={currency} />
         </p>
       )}
       {missingRateCount > 0 && (

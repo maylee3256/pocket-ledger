@@ -641,6 +641,7 @@ export function TransactionForm({
             categories={categories}
             keepSettlementCategoryId={settlementTransaction?.categoryId}
             keepAction={originalDebtAction}
+            legacySettle={!!settlementTransaction}
             errors={debtErrors}
           />
         ) : isTransfer ? (

@@ -3,18 +3,16 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ChevronLeft, Pencil, ReceiptText } from "lucide-react";
+import { Pencil, ReceiptText } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
+import { DayGroupedTransactionList } from "@/components/TransactionList/DayGroupedTransactionList";
 import { Money } from "@/components/Money/Money";
-import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
 import { Button } from "@/libs/design-system/components/button";
 import { appConfig } from "@/project-library/config/appConfig";
 import {
   useLedgerRevision,
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
-import { sumIncomeExpenseInBase } from "@/project-library/dataTransfer/currency";
-import { groupTransactionsByDay } from "@/project-library/dataTransfer/dailyGroups";
 import {
   formatProjectPeriod,
   summarizeProject,
@@ -31,7 +29,7 @@ import { ProjectFormDialog } from "../../_components/ProjectFormDialog";
 import { ProjectReportSection } from "./ProjectReportSection";
 
 /**
- * 一個專案頁要用的資料，查一次、分給各區塊。R05 專案報表的分類分布、時間分布
+ * 一個專案頁要用的資料，查一次、分給各區塊。R05 專案報表的分類分布
  * 也吃同一份資料（transactions 已是這個專案的全部交易、新的在前；加總用 sumIncomeExpenseInBase 換算主幣別）。
  */
 export interface ProjectDetailData {
@@ -55,7 +53,7 @@ interface Loaded {
  * 專案頁（X04）：/projects/detail?id=<專案 id>。上方總支出、總收入、筆數與期間，
  * 下方依日期列出所屬交易（點一下修改、左滑刪除，跟明細頁相同）。封存的專案照樣可看。
  *
- * 版面是由上而下的區塊（section）：要加新的區塊（R05 的分類分布、時間分布）時，
+ * 版面是由上而下的區塊（section）：要加新的區塊（如 R05 的分類分布）時，
  * 寫一個吃 ProjectDetailData 的元件，放進下面 sections 的位置即可，不必改資料讀取。
  */
 export function ProjectDetail() {
@@ -138,7 +136,7 @@ export function ProjectDetail() {
       }
     >
       <ProjectSummarySection data={data} />
-      {/* R05：分類支出、時間分布（總覽之下、交易列表之上） */}
+      {/* R05：分類支出（總覽之下、交易列表之上） */}
       <ProjectReportSection data={data} />
       <ProjectTransactionsSection data={data} />
 
@@ -153,7 +151,7 @@ export function ProjectDetail() {
   );
 }
 
-/** 頁首沿用子頁做法：右上角返回上一層（專案列表） */
+/** 頁首：點標題返回專案列表 */
 function DetailShell({
   title,
   actions,
@@ -165,19 +163,7 @@ function DetailShell({
 }) {
   return (
     <>
-      <PageHeader
-        title={title}
-        actions={
-          <>
-            {actions}
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/projects">
-                <ChevronLeft /> 專案
-              </Link>
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title={title} backHref="/projects" backLabel="返回專案" actions={actions} />
       <div className="space-y-4 p-4">{children}</div>
     </>
   );
@@ -252,7 +238,7 @@ function SummaryItem({
 }
 
 function ProjectTransactionsSection({ data }: { data: ProjectDetailData }) {
-  const { transactions, accountsById } = data;
+  const { transactions } = data;
   if (transactions.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-4 py-10 text-center">
@@ -263,25 +249,15 @@ function ProjectTransactionsSection({ data }: { data: ProjectDetailData }) {
       </div>
     );
   }
-  // 日小計跟總額同一條規則：換算主幣別（缺匯率不計入），轉帳不計入
-  const groups = groupTransactionsByDay(
-    transactions,
-    undefined,
-    (txs) => sumIncomeExpenseInBase(txs, accountsById, appConfig.defaultCurrency).summary,
-  );
-  // 專案常跨年或不在今年，日期標題不是全在今年就加年份
-  const thisYear = String(new Date().getFullYear());
-  const showYear = transactions.some((t) => !t.date.startsWith(thisYear));
   return (
     <section aria-label="專案交易" className="space-y-2">
       <h2 className="px-1 text-sm font-semibold">交易</h2>
-      <DailyTransactionList
-        groups={groups}
+      <DayGroupedTransactionList
+        transactions={transactions}
         accountsById={data.accountsById}
         categoriesById={data.categoriesById}
         // 這頁的交易都屬於同一個專案，傳空的讓每一列不重複顯示專案名稱
         projectsById={new Map()}
-        showYear={showYear}
       />
     </section>
   );

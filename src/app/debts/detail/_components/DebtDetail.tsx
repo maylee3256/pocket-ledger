@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ChevronLeft, HandCoins, Pencil } from "lucide-react";
+import { ChevronRight, HandCoins, ListChecks, Pencil, Undo2 } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
+import { useToast } from "@/components/Toast/ToastProvider";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
+import { useTransactionSelection } from "@/components/TransactionList/useTransactionSelection";
 import { Button } from "@/libs/design-system/components/button";
 import {
   useLedgerRevision,
@@ -17,9 +19,17 @@ import {
   buildAccountLedger,
   type AccountLedgerEntry,
 } from "@/project-library/dataTransfer/accountLedger";
-import { groupTransactionsByDay } from "@/project-library/dataTransfer/dailyGroups";
 import {
+  groupTransactionsByDay,
+  type DailyGroup,
+} from "@/project-library/dataTransfer/dailyGroups";
+import {
+  clearableDebtEntries,
+  clearedGroups,
   counterpartyHistory,
+  debtClearingNet,
+  releaseDebtClearing,
+  unclearedEntries,
   DEBT_STATUS_LABELS,
   debtActionOption,
   debtStatus,
@@ -34,6 +44,7 @@ import type {
 } from "@/project-library/interface/ledger";
 import { CounterpartyFormDialog } from "../../_components/CounterpartyFormDialog";
 import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
+import { DebtClearingDialog } from "./DebtClearingDialog";
 
 interface Loaded {
   id: ID;
@@ -47,10 +58,12 @@ interface Loaded {
  * 往來對象頁（X03）：未結金額、四個動作按鈕（依目前狀態排序），下方是往來紀錄，
  * 每筆右側是「這筆之後的未結金額」（A06 的 buildAccountLedger，對象帳戶的餘額就是未結金額）。
  * 點一筆用一般記帳表單修改、左滑刪除。
+ * X08：往來紀錄分「未銷帳」「已銷帳」；「勾選銷帳」選幾筆互相抵銷，剩下的金額記成收入或支出。
  */
 export function DebtDetail() {
   const id = useSearchParams().get("id") ?? "";
-  const { source } = useLedgerSource();
+  const { source, notifyChanged } = useLedgerSource();
+  const { show } = useToast();
   const revision = useLedgerRevision();
   const [loaded, setLoaded] = useState<Loaded>();
   const [loadError, setLoadError] = useState<string>();
@@ -87,6 +100,31 @@ export function DebtDetail() {
     [counterparty, current],
   );
 
+  // X08 勾選銷帳
+  const open = useMemo(() => (current ? unclearedEntries(current.transactions) : []), [current]);
+  const clearable = useMemo(
+    () => (current ? clearableDebtEntries(id, current.transactions) : []),
+    [current, id],
+  );
+  const clearableIds = new Set(clearable.map((t) => t.id));
+  const cleared = useMemo(() => (current ? clearedGroups(current.transactions) : []), [current]);
+  const selection = useTransactionSelection(id, clearable);
+  const picked = clearable.filter((t) => selection.selectedIds.has(t.id));
+  const pickedNet = debtClearingNet(id, picked).net;
+  const [clearing, setClearing] = useState(false);
+
+  async function releaseClearing(clearingId: ID) {
+    try {
+      const released = releaseDebtClearing(clearingId, await source.listTransactions());
+      await source.saveTransactions(released.updated, { deleteIds: released.deleteIds });
+      notifyChanged();
+      show({ message: "已取消銷帳" });
+    } catch (e) {
+      console.error("取消銷帳失敗", e);
+      show({ message: "取消銷帳失敗，資料沒有變更" });
+    }
+  }
+
   if (loadError) {
     return (
       <Shell title="應收應付">
@@ -116,6 +154,18 @@ export function DebtDetail() {
   const accountsById = new Map(current.accounts.map((a) => [a.id, a]));
   const thisYear = String(new Date().getFullYear());
   const showYear = current.transactions.some((t) => !t.date.startsWith(thisYear));
+  const listProps = {
+    accountsById,
+    categoriesById: new Map(current.categories.map((c) => [c.id, c])),
+    projectsById: new Map(current.projects.map((p) => [p.id, p])),
+    showYear,
+    renderAmount: (tx: Transaction) =>
+      tx.settlementForTransferId ? (
+        <SettlementAmount tx={tx} currency={counterparty.currency} />
+      ) : (
+        <EntryAmount entry={ledger.byId.get(tx.id)} currency={counterparty.currency} />
+      ),
+  };
 
   return (
     <Shell
@@ -165,24 +215,170 @@ export function DebtDetail() {
           <p className="text-sm text-muted-foreground">還沒有往來紀錄。</p>
         </div>
       ) : (
-        <section aria-label="往來紀錄" className="space-y-2">
-          <h2 className="px-1 text-sm font-semibold">往來紀錄</h2>
-          <DailyTransactionList
-            // 借還款不計入收支，這裡只看往來，不顯示日小計
-            groups={groupTransactionsByDay(current.transactions, () => false)}
-            accountsById={accountsById}
-            categoriesById={new Map(current.categories.map((c) => [c.id, c]))}
-            projectsById={new Map(current.projects.map((p) => [p.id, p]))}
-            showYear={showYear}
-            renderAmount={(tx) =>
-              tx.settlementForTransferId ? (
-                <SettlementAmount tx={tx} currency={counterparty.currency} />
-              ) : (
-                <EntryAmount entry={ledger.byId.get(tx.id)} currency={counterparty.currency} />
-              )
-            }
-          />
-        </section>
+        <>
+          <section aria-label="未銷帳" className="space-y-2">
+            <div className="flex min-h-8 items-center gap-2 px-1">
+              <h2 className="flex-1 text-sm font-semibold">
+                {cleared.length > 0 ? "未銷帳" : "往來紀錄"}
+              </h2>
+              {!selection.active && clearable.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-primary"
+                  onClick={selection.enter}
+                >
+                  <ListChecks /> 勾選銷帳
+                </Button>
+              )}
+            </div>
+            {open.length === 0 ? (
+              <p className="px-1 text-sm text-muted-foreground">全部都銷帳了。</p>
+            ) : (
+              <DailyTransactionList
+                {...listProps}
+                groups={groupTransactionsByDay(open, () => false)}
+                {...(selection.active
+                  ? {
+                      selectedIds: selection.selectedIds,
+                      // 只有跟對象之間的轉帳能勾（舊的銷帳差額不行）
+                      onSelect: (tx: Transaction) =>
+                        clearableIds.has(tx.id) && selection.toggle(tx),
+                      onToggleDay: (g: DailyGroup) =>
+                        selection.toggleMany(g.transactions.filter((t) => clearableIds.has(t.id))),
+                    }
+                  : {})}
+              />
+            )}
+          </section>
+
+          {cleared.length > 0 && (
+            <details className="group/cleared space-y-2">
+              <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1 px-1 text-sm font-semibold">
+                <ChevronRight
+                  className="size-4 transition-transform group-open/cleared:rotate-90"
+                  aria-hidden
+                />
+                已銷帳（{cleared.length} 次）
+              </summary>
+              <div className="space-y-2 pt-2">
+                {cleared.map((g) => {
+                  // 差額：這次勾選銷帳記的收支（id 同銷帳 id）
+                  const diff = g.transactions.find((t) => t.id === g.id && t.type !== "transfer");
+                  return (
+                    // 每次銷帳各自收合，預設收起
+                    <details key={g.id} className="group/clearing rounded-lg border">
+                      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm">
+                        <ChevronRight
+                          className="size-4 shrink-0 text-muted-foreground transition-transform group-open/clearing:rotate-90"
+                          aria-hidden
+                        />
+                        <span className="flex-1">
+                          {g.date} 銷帳・{g.count} 筆
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {diff ? (
+                            <>
+                              差額{diff.type === "income" ? "收入" : "支出"}{" "}
+                              <Money
+                                amount={diff.amount}
+                                currency={counterparty.currency}
+                                tone={diff.type === "income" ? "income" : "expense"}
+                              />
+                            </>
+                          ) : (
+                            "剛好抵銷"
+                          )}
+                        </span>
+                      </summary>
+                      <div className="space-y-1.5 border-t px-1 pt-1.5 pb-2">
+                        <div className="flex justify-end px-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 text-xs"
+                            onClick={() => void releaseClearing(g.id)}
+                          >
+                            <Undo2 /> 取消銷帳
+                          </Button>
+                        </div>
+                        <DailyTransactionList
+                          {...listProps}
+                          groups={groupTransactionsByDay(g.transactions, () => false)}
+                        />
+                      </div>
+                    </details>
+                  );
+                })}
+              </div>
+            </details>
+          )}
+        </>
+      )}
+
+      {selection.active && (
+        <>
+          {/* 操作列是 fixed，列表底部留出它的高度，最後一筆才點得到 */}
+          <div aria-hidden className="h-16" />
+          <div
+            role="toolbar"
+            aria-label="勾選銷帳"
+            className="fixed inset-x-0 bottom-0 z-50 border-t bg-background pb-safe"
+          >
+            <div className="mx-auto max-w-md px-3 pt-1.5 pb-2">
+              <div className="flex items-center gap-1">
+                <p className="flex-1 text-sm" aria-live="polite">
+                  <span className="font-medium">已選 {picked.length} 筆</span>
+                  {picked.length > 0 && (
+                    <span className="text-muted-foreground">
+                      ・
+                      {pickedNet === 0 ? (
+                        "剛好抵銷"
+                      ) : (
+                        <>
+                          {pickedNet > 0 ? "剩對方欠 " : "多收 "}
+                          <Money amount={pickedNet} currency={counterparty.currency} />
+                        </>
+                      )}
+                    </span>
+                  )}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-primary"
+                  onClick={() => selection.toggleMany(clearable)}
+                >
+                  {picked.length === clearable.length ? "全不選" : "全選"}
+                </Button>
+                <Button variant="ghost" size="sm" className="text-primary" onClick={selection.exit}>
+                  完成
+                </Button>
+              </div>
+              <Button
+                size="lg"
+                className="mt-1 w-full"
+                disabled={picked.length === 0}
+                onClick={() => setClearing(true)}
+              >
+                銷帳
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {clearing && (
+        <DebtClearingDialog
+          counterparty={counterparty}
+          selected={picked}
+          categories={current.categories}
+          onClose={() => setClearing(false)}
+          onDone={() => {
+            setClearing(false);
+            selection.exit();
+          }}
+        />
       )}
 
       {editing && (
@@ -207,19 +403,7 @@ function Shell({
 }) {
   return (
     <>
-      <PageHeader
-        title={title}
-        actions={
-          <>
-            {actions}
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/debts">
-                <ChevronLeft /> 應收應付
-              </Link>
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title={title} backHref="/debts" backLabel="返回應收應付" actions={actions} />
       <div className="space-y-4 p-4">{children}</div>
     </>
   );
@@ -233,7 +417,7 @@ function SettlementAmount({ tx, currency }: { tx: Transaction; currency: string 
       <Money
         amount={tx.amount}
         currency={currency}
-        tone={income ? "income" : "expense"}
+        flow={income ? "in" : "out"}
         className="font-medium"
       />
       <span className="text-xs text-muted-foreground">{income ? "收入" : "支出"}</span>
@@ -257,14 +441,14 @@ function EntryAmount({
   const status = debtStatus(balanceAfter);
   return (
     <span className="flex shrink-0 flex-col items-end">
-      <Money amount={delta} currency={currency} showPlus className="font-medium" />
+      <Money amount={delta} currency={currency} className="font-medium" />
       <span className="text-xs text-muted-foreground">
         {status === "settled" ? (
           "結清"
         ) : (
           <>
             {status === "receivable" ? "欠我 " : "我欠 "}
-            <Money amount={Math.abs(balanceAfter)} currency={currency} />
+            <Money amount={balanceAfter} currency={currency} />
           </>
         )}
       </span>

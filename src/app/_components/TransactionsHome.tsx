@@ -59,7 +59,7 @@ export function TransactionsHome() {
           ledger: buildMonthlyLedger(transactions, accounts, appConfig.defaultCurrency),
           accountsById: new Map(accounts.map((a) => [a.id, a])),
           categoriesById: new Map(categories.map((c) => [c.id, c])),
-          projectsById: new Map(projects.map((p) => [p.id, p]))
+          projectsById: new Map(projects.map((p) => [p.id, p])),
         });
       })
       .catch((e: unknown) => console.error("讀取本月明細失敗", e));

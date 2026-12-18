@@ -34,7 +34,12 @@ const lunch = tx({ id: "lunch" });
 describe("planTransactionDeletion", () => {
   it("一般交易只刪自己，留下資料庫裡的原樣", () => {
     const plan = planTransactionDeletion("lunch", [transfer, fee, lunch]);
-    expect(plan).toEqual({ removed: [lunch], deleteIds: ["lunch"] });
+    expect(plan).toEqual({
+      removed: [lunch],
+      deleteIds: ["lunch"],
+      updated: [],
+      updatedOriginals: [],
+    });
   });
 
   it("轉帳連同手續費一起刪", () => {
@@ -146,5 +151,50 @@ describe("X07 銷帳差額", () => {
 
   it("提示文字標出含銷帳差額", () => {
     expect(deletionMessage([collect, diff])).toBe("已刪除轉帳（含銷帳差額）");
+  });
+});
+
+describe("X08 刪除已銷帳的紀錄", () => {
+  const lend = tx({
+    id: "l1",
+    type: "transfer",
+    toAccountId: "amy",
+    categoryId: undefined,
+    amount: 500,
+    debtClearingId: "c1",
+  });
+  const collect = tx({
+    id: "c-in",
+    type: "transfer",
+    accountId: "amy",
+    toAccountId: "bank",
+    categoryId: undefined,
+    amount: 520,
+    debtClearingId: "c1",
+  });
+  const diff = tx({
+    id: "c1",
+    type: "income",
+    accountId: "amy",
+    categoryId: "other",
+    amount: 20,
+    debtClearingId: "c1",
+  });
+  const all = [lend, collect, diff, lunch];
+
+  it("刪一筆轉帳：差額一起刪，同組其他紀錄拿掉標記；復原用原樣", () => {
+    const plan = planTransactionDeletion("l1", all)!;
+    expect(plan.deleteIds).toEqual(["l1", "c1"]);
+    expect(plan.updated).toHaveLength(1);
+    expect(plan.updated[0].id).toBe("c-in");
+    expect(plan.updated[0].debtClearingId).toBeUndefined();
+    expect(plan.updatedOriginals).toEqual([collect]);
+    expect(deletionMessage(plan.removed)).toBe("已刪除轉帳，並解除銷帳");
+  });
+
+  it("刪差額：兩筆轉帳都拿掉標記", () => {
+    const plan = planTransactionDeletion("c1", all)!;
+    expect(plan.deleteIds).toEqual(["c1"]);
+    expect(plan.updated.map((t) => t.id).sort()).toEqual(["c-in", "l1"]);
   });
 });

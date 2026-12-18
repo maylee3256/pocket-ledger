@@ -117,6 +117,7 @@ export function buildInstallments(
     delete tx.time;
     delete tx.feeForTransferId;
     delete tx.settlementForTransferId;
+    delete tx.debtClearingId;
     delete tx.importKey;
     delete tx.baseAmount;
     if (bases) tx.baseAmount = bases[i];

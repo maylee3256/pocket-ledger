@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Account } from "../interface/ledger";
 import {
   accountFromDraft,
+  availableCredit,
   accountGroupNames,
   accountTypeLabel,
   ACCOUNT_TYPE_OPTIONS,
@@ -236,6 +237,26 @@ describe("accountFromDraft", () => {
       { id: "c1", sortOrder: 0 },
     );
     expect(result.account).toMatchObject({ initialBalance: -8000, statementDay: 15, dueDay: 3 });
+  });
+
+  it("信用卡額度：存整數、可清空、負數報錯；改成非信用卡就清掉；可用額度 = 額度 + 餘額", () => {
+    const base = { ...draftFromAccount(), name: "卡", type: "credit" as const };
+    const ok = accountFromDraft({ ...base, creditLimit: "50,000" }, { id: "c1", sortOrder: 0 });
+    expect(ok.account?.creditLimit).toBe(50000);
+    expect(draftFromAccount(ok.account).creditLimit).toBe("50000");
+    expect(
+      accountFromDraft({ ...base, creditLimit: " " }, { id: "c1", sortOrder: 0 }).account,
+    ).not.toHaveProperty("creditLimit");
+    expect(
+      accountFromDraft({ ...base, creditLimit: "-1" }, { id: "c1", sortOrder: 0 }).errors,
+    ).toHaveProperty("creditLimit");
+    const cash = accountFromDraft(
+      { ...draftFromAccount(ok.account), type: "cash" },
+      { ...ok.account!, id: "c1", sortOrder: 0 },
+    );
+    expect(cash.account).not.toHaveProperty("creditLimit");
+    expect(availableCredit(ok.account!, -12000)).toBe(38000);
+    expect(availableCredit({ type: "credit" }, -12000)).toBeUndefined();
   });
 
   it("修改：保留封存狀態、排序與其他欄位；改成非信用卡時清掉結帳日", () => {

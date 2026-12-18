@@ -29,7 +29,7 @@ export interface DebtFormState {
 }
 
 /**
- * 記帳表單的「應收應付」欄位（X07）：動作、對象、付款／收款帳戶、銷帳。
+ * 記帳表單的「應收應付」欄位（X07）：動作、對象、付款／收款帳戶；銷帳只在修改舊紀錄時出現（見 legacySettle）。
  * 規則都在 dataTransfer/debts.ts；這裡只顯示與收集輸入。帳戶選單由表單傳進來（accountField），
  * 跟其他類型用同一個元件。
  */
@@ -46,6 +46,7 @@ export function DebtFields({
   categories,
   keepSettlementCategoryId,
   keepAction,
+  legacySettle,
   errors,
 }: {
   state: DebtFormState;
@@ -66,6 +67,11 @@ export function DebtFields({
   keepSettlementCategoryId?: ID;
   /** 修改中紀錄原本的動作：借入、還款的舊紀錄才選得回原值 */
   keepAction?: DebtAction;
+  /**
+   * 修改的是舊的 X07 收款／還款（原本就有銷帳差額）才顯示銷帳開關。
+   * 新的銷帳改在對象頁勾選紀錄（X08），表單不再提供。
+   */
+  legacySettle?: boolean;
   errors: DebtEntryErrors;
 }) {
   const counterpartyId = useId();
@@ -75,7 +81,7 @@ export function DebtFields({
   const actionOptions = DEBT_ACTION_OPTIONS.filter(
     (o) => NEW_DEBT_ACTIONS.includes(o.value) || o.value === keepAction,
   );
-  const canSettle = state.action === "collect" || state.action === "repay";
+  const canSettle = !!legacySettle && (state.action === "collect" || state.action === "repay");
 
   if (counterparties.length === 0) {
     return (
@@ -201,7 +207,7 @@ export function DebtFields({
       {!state.settle && overpayment > 0 && counterparty && (
         <p className="text-xs text-amber-700 dark:text-amber-400">
           比未結金額多 <Money amount={overpayment} currency={counterparty.currency} />
-          ，多的部分會變成反方向的欠款。若是多給的錢或手續費，請開啟「銷帳」。
+          ，多的部分會變成反方向的欠款。若要抵銷，記好後到對象頁勾選紀錄「銷帳」，剩下的金額可記成收入或支出。
         </p>
       )}
     </>
@@ -235,7 +241,7 @@ function SettlementHint({
   );
 }
 
-function SettlementCategoryChips({
+export function SettlementCategoryChips({
   categories,
   kind,
   keepId,

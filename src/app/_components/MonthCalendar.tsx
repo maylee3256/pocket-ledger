@@ -33,7 +33,13 @@ export interface MonthCalendarProps {
  * 點日期在下方用共用的 DailyTransactionList 列出當日交易，點一下編輯、左滑刪除都照舊。
  * 格子排法在 dataTransfer/calendar.ts（有月初月底、跨年、閏年的測試），這裡只負責畫。
  */
-export function MonthCalendar({ month, ledger, accountsById, categoriesById, projectsById }: MonthCalendarProps) {
+export function MonthCalendar({
+  month,
+  ledger,
+  accountsById,
+  categoriesById,
+  projectsById,
+}: MonthCalendarProps) {
   const amountText = useAmountFormatter();
   const today = dayjs().format("YYYY-MM-DD");
   // 選取的日期跟著月份走：切到別的月份就換成該月的預設（本月是今天，其他月份先不選）
@@ -65,8 +71,9 @@ export function MonthCalendar({ month, ledger, accountsById, categoriesById, pro
             const hasTransactions = groupsByDate.has(cell.date);
             const isSelected = cell.date === selected;
             const isToday = cell.date === today;
-            const label = `${formatDayHeading(cell.date)}${expense ? `，支出 ${amountText(expense, currency)}` : ""
-              }${hasTransactions ? "" : "，沒有交易"}`;
+            const label = `${formatDayHeading(cell.date)}${
+              expense ? `，支出 ${amountText(expense, currency)}` : ""
+            }${hasTransactions ? "" : "，沒有交易"}`;
             return (
               <button
                 key={cell.date}
@@ -95,6 +102,8 @@ export function MonthCalendar({ month, ledger, accountsById, categoriesById, pro
                     currency={currency}
                     compact
                     tone="expense"
+                    // 格子太窄，支出顏色已表示方向，不另加負號
+                    flow="none"
                     className="block max-w-full truncate px-0.5 text-[10px] leading-tight"
                   />
                 ) : (

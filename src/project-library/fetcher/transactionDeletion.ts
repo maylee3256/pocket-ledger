@@ -5,6 +5,8 @@ import type { LedgerSource } from "./LedgerSource";
 /** 刪掉的交易原樣；交給 restoreDeletedTransactions 復原 */
 export interface DeletedTransactions {
   transactions: Transaction[];
+  /** X08：被一起解除銷帳的紀錄原樣，復原時跟 transactions 一起寫回 */
+  updatedOriginals?: Transaction[];
 }
 
 /**
@@ -19,8 +21,8 @@ export async function deleteTransactionWithFee(
 ): Promise<DeletedTransactions | undefined> {
   const plan = planTransactionDeletion(id, await source.listTransactions());
   if (!plan) return undefined;
-  await source.saveTransactions([], { deleteIds: plan.deleteIds });
-  return { transactions: plan.removed };
+  await source.saveTransactions(plan.updated, { deleteIds: plan.deleteIds });
+  return { transactions: plan.removed, updatedOriginals: plan.updatedOriginals };
 }
 
 /** 把刪掉的交易原樣寫回（id、createdAt、updatedAt 不變），轉帳與手續費同一次寫入 */
@@ -28,5 +30,5 @@ export async function restoreDeletedTransactions(
   source: LedgerSource,
   deleted: DeletedTransactions,
 ): Promise<void> {
-  await source.saveTransactions(deleted.transactions);
+  await source.saveTransactions([...deleted.transactions, ...(deleted.updatedOriginals ?? [])]);
 }

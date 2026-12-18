@@ -95,7 +95,10 @@ export function TransactionDeletionProvider({ children }: { children: ReactNode 
       // 已不存在也通知：畫面上那筆是舊資料，重查後就會消失
       notifyChanged();
       if (!deleted) return false;
-      offerRestore(deletionMessage(deleted.transactions), deleted.transactions);
+      offerRestore(deletionMessage(deleted.transactions), [
+        ...deleted.transactions,
+        ...(deleted.updatedOriginals ?? []),
+      ]);
       return true;
     },
     [source, notifyChanged, show, offerRestore],
@@ -113,7 +116,7 @@ export function TransactionDeletionProvider({ children }: { children: ReactNode 
       }
       notifyChanged();
       // 轉帳與手續費、多筆一起放進同一個復原，一次寫回
-      offerRestore(batchDeletionMessage(plan), plan.removed);
+      offerRestore(batchDeletionMessage(plan), [...plan.removed, ...plan.updatedOriginals]);
       return plan;
     },
     [source, notifyChanged, show, offerRestore],

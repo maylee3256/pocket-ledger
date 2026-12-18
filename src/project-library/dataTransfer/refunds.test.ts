@@ -5,7 +5,7 @@ import { buildCategoryBreakdown } from "./categoryReport";
 import { sumIncomeExpenseInBase } from "./currency";
 import { buildMonthlyOverview } from "./monthlyReport";
 import { buildPeriodComparison } from "./periodCompare";
-import { projectCategoryBreakdown, projectTimeline } from "./projectReport";
+import { projectCategoryBreakdown } from "./projectReport";
 import { summarizeProject } from "./projects";
 import {
   canRecordRefund,
@@ -258,15 +258,11 @@ describe("報表以扣除退款後的淨額計算", () => {
     expect([shop.a, shop.b, shop.diff]).toEqual([3000, 500, -2500]);
   });
 
-  it("專案總覽、分類、時間分布都扣掉退款", () => {
+  it("專案總覽、分類都扣掉退款", () => {
     const all = [...nov, ...dec];
     const opts = { accountsById, primaryCurrency: "TWD" };
     expect(summarizeProject("trip", all, opts).expense).toBe(2000);
     expect(projectCategoryBreakdown("trip", all, categories, accounts, "TWD").total).toBe(2000);
-    const timeline = projectTimeline("trip", all, accountsById, "TWD");
-    expect(timeline.expense).toBe(2000);
-    expect(timeline.income).toBe(0);
-    expect(timeline.buckets.find((b) => b.key === "2026-12-04")?.expense).toBe(-1000);
   });
 
   it("預算：退款從退款當月、原分類與專案的已用扣掉", () => {

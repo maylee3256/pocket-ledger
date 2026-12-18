@@ -198,6 +198,32 @@ describe.each(factories)("批次編輯（L05）：%s", (_name, factory) => {
     expect(calls).toHaveLength(2);
     expect(await all()).toEqual(before);
   });
+
+  it("改帳戶（X08）：差額搬離對象帳戶時解除銷帳，差額同一次刪除；復原寫回原樣", async () => {
+    await inner.saveAccount(account("amy", { type: "debt", initialBalance: 0 }));
+    const lend = tx({
+      id: "lend",
+      type: "transfer",
+      amount: 1000,
+      accountId: "bank",
+      toAccountId: "amy",
+      categoryId: undefined,
+      debtClearingId: "clr",
+    });
+    const diff = tx({ id: "clr", accountId: "amy", amount: 1000, debtClearingId: "clr" });
+    await inner.saveTransactions([lend, diff]);
+    const before = await all();
+    calls.length = 0;
+
+    const plan = await batchChangeAccount(source, ["clr"], "cash", NOW);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1]).toEqual({ deleteIds: ["clr"] });
+    expect(await byId("clr")).toBeUndefined();
+    expect((await byId("lend"))?.debtClearingId).toBeUndefined();
+
+    await restoreDeletedTransactions(inner, { transactions: plan.previous });
+    expect(await all()).toEqual(before);
+  });
 });
 
 describe("批次編輯（L05）：資料庫裡有一筆不合法的舊資料", () => {

@@ -14,6 +14,8 @@
  * - 動作（代墊／還款、借入／收款）只決定轉帳方向；動作名稱寫進備註開頭，列表與搜尋看得出是哪一種。
  * - X07：記帳表單的「應收應付」類型也用這裡的規則；收款、還款可以「銷帳」：轉帳金額用未結金額讓對象歸零，
  *   實收（實付）跟它的差額另記一筆收支（Transaction.settlementForTransferId），例如多給的加班費、自付的手續費。
+ *   這個表單開關已由 X08 取代，只在修改原本就有差額的舊紀錄時出現。
+ * - X08：銷帳改在對象頁勾選紀錄互相抵銷（Transaction.debtClearingId），見檔案最後的「勾選銷帳」。
  */
 import type {
   Account,
@@ -633,4 +635,264 @@ export function counterpartyHistory(
     transfer,
     ...transactions.filter((t) => t.settlementForTransferId === transfer.id),
   ]);
+}
+
+/* ───────────────────────── 勾選銷帳（X08） ─────────────────────────
+ * 在對象頁勾選要互相抵銷的紀錄（代墊、收款……），按「銷帳」：
+ * - 勾選的紀錄標上同一個 debtClearingId，列在「已銷帳」，不能再被勾選。
+ * - 勾選合計（對方欠我的變化）不為 0 時，剩下的金額記成「對象帳戶上」的一筆收入或支出（也標同一個 id）：
+ *   合計 > 0（對方還欠我，不收了）→ 支出；合計 < 0（我多收了）→ 收入。這組加起來對未結金額的影響是 0。
+ *   錢早就由各筆代墊、收款在一般帳戶進出過，所以差額不動一般帳戶。
+ * - 同組任何一筆被刪掉、或改動到它對未結金額的影響，整組解除銷帳（差額刪除、其他筆拿掉標記）。
+ */
+
+/** 這筆交易讓對象的未結金額變動多少：轉帳見 debtTransferDelta；記在對象帳戶上的收入為正、支出為負 */
+export function debtBalanceEffect(
+  tx: Pick<Transaction, "type" | "amount" | "accountId" | "toAccountId">,
+  counterpartyId: ID,
+): number {
+  if (tx.type === "transfer") return debtTransferDelta(tx, counterpartyId);
+  if (tx.accountId !== counterpartyId) return 0;
+  return tx.type === "income" ? tx.amount : -tx.amount;
+}
+
+/** 可以勾選銷帳的紀錄：跟對象之間的轉帳、還沒銷帳（新的在前） */
+export function clearableDebtEntries(
+  counterpartyId: ID,
+  transactions: readonly Transaction[],
+): Transaction[] {
+  return counterpartyTransactions(counterpartyId, transactions).filter(
+    (t) => t.type === "transfer" && !t.debtClearingId,
+  );
+}
+
+/** 勾選的合計（正＝對方還欠我）與要記的差額；合計為 0 沒有差額 */
+export function debtClearingNet(
+  counterpartyId: ID,
+  selected: readonly Transaction[],
+): { net: number; difference?: { type: "income" | "expense"; amount: number } } {
+  const net = selected.reduce((sum, t) => sum + debtTransferDelta(t, counterpartyId), 0);
+  if (net === 0) return { net };
+  return { net, difference: { type: net > 0 ? "expense" : "income", amount: Math.abs(net) } };
+}
+
+export interface DebtClearingDraft {
+  counterpartyId: ID;
+  transactionIds: readonly ID[];
+  /** 差額的分類；沒有差額時不用 */
+  categoryId: ID | "";
+  /** 差額那筆的日期 */
+  date: ISODate;
+  /** 外幣對象的差額要匯率（1 單位對象幣別 = ? 主幣別） */
+  rateInput?: string;
+}
+
+export type DebtClearingErrors = Partial<
+  Record<"selection" | "category" | "date" | "rate", string>
+>;
+
+export type DebtClearingResult =
+  | {
+      /** 標上 debtClearingId 的紀錄，加上差額（有的話），同一次寫入 */
+      updated: Transaction[];
+      difference?: Transaction;
+      errors?: undefined;
+    }
+  | { updated?: undefined; difference?: undefined; errors: DebtClearingErrors };
+
+/**
+ * 勾選銷帳。clearingId 是這次銷帳的 id，也當差額那筆的 id（連按兩次確認只會寫同一筆）。
+ * transactions 要是資料庫目前的內容。
+ */
+export function clearDebtEntries(
+  draft: DebtClearingDraft,
+  ctx: {
+    accounts: readonly Account[];
+    categories: readonly Category[];
+    transactions: readonly Transaction[];
+    clearingId: ID;
+    now?: number;
+    primaryCurrency?: CurrencyCode;
+  },
+): DebtClearingResult {
+  const errors: DebtClearingErrors = {};
+  const counterparty = ctx.accounts.find((a) => a.id === draft.counterpartyId);
+  const ids = new Set(draft.transactionIds);
+  const clearable = counterparty ? clearableDebtEntries(counterparty.id, ctx.transactions) : [];
+  const selected = clearable.filter((t) => ids.has(t.id));
+  if (!counterparty || !isDebtAccount(counterparty)) {
+    errors.selection = "找不到這個對象";
+  } else if (ids.size === 0) {
+    errors.selection = "請勾選要銷帳的紀錄";
+  } else if (selected.length !== ids.size) {
+    errors.selection = "有紀錄已經銷帳或不屬於這個對象，請重新勾選";
+  }
+  const { difference } = counterparty
+    ? debtClearingNet(counterparty.id, selected)
+    : { difference: undefined };
+  const primaryCurrency = ctx.primaryCurrency ?? DEFAULT_PRIMARY_CURRENCY;
+  let rate: string | null = null;
+  if (difference) {
+    if (!isValidISODate(draft.date)) errors.date = "請選擇日期";
+    const category = ctx.categories.find((c) => c.id === draft.categoryId);
+    const kindLabel = difference.type === "income" ? "收入" : "支出";
+    if (!category || category.kind !== difference.type) {
+      errors.category = `請選擇差額的${kindLabel}分類`;
+    } else if (isCategoryArchived(category, ctx.categories)) {
+      errors.category = "這個分類已封存，請改選其他分類";
+    }
+    if (counterparty && counterparty.currency !== primaryCurrency) {
+      rate = normalizeRateInput(draft.rateInput ?? "");
+      if (rate === null) {
+        errors.rate =
+          (draft.rateInput ?? "").trim() === ""
+            ? `請輸入匯率（1 ${counterparty.currency} = ? ${primaryCurrency}）`
+            : RATE_INPUT_HINT;
+      }
+    }
+  }
+  if (Object.keys(errors).length > 0 || !counterparty) return { errors };
+
+  const now = ctx.now ?? Date.now();
+  const updated = selected.map((t) => ({ ...t, debtClearingId: ctx.clearingId, updatedAt: now }));
+  if (!difference) return { updated };
+  const tx: Transaction = {
+    id: ctx.clearingId,
+    type: difference.type,
+    amount: difference.amount,
+    accountId: counterparty.id,
+    categoryId: draft.categoryId as ID,
+    date: draft.date,
+    note: DEBT_SETTLEMENT_NOTE,
+    debtClearingId: ctx.clearingId,
+    createdAt: now,
+    updatedAt: now,
+  };
+  if (rate !== null) {
+    tx.rate = rate;
+    tx.baseAmount = convertAmount(difference.amount, counterparty.currency, rate, primaryCurrency)!;
+  }
+  return { updated: [...updated, tx], difference: tx };
+}
+
+/**
+ * 取消銷帳（或同組有一筆被刪、被改壞時）：同組紀錄拿掉 debtClearingId，差額刪除。
+ * skipIds 是呼叫端自己要刪或要另外寫的交易，不放進 updated／deleteIds。
+ * originals 是改動前的原樣（復原用）。
+ */
+export function releaseDebtClearing(
+  clearingId: ID,
+  transactions: readonly Transaction[],
+  options: { now?: number; skipIds?: ReadonlySet<ID> } = {},
+): { updated: Transaction[]; deleteIds: ID[]; originals: Transaction[] } {
+  const now = options.now ?? Date.now();
+  const skip = options.skipIds ?? new Set<ID>();
+  const group = transactions.filter((t) => t.debtClearingId === clearingId && !skip.has(t.id));
+  const updated: Transaction[] = [];
+  const deleteIds: ID[] = [];
+  for (const t of group) {
+    if (t.type === "transfer") {
+      const next = { ...t, updatedAt: now };
+      delete next.debtClearingId;
+      updated.push(next);
+    } else {
+      deleteIds.push(t.id);
+    }
+  }
+  return { updated, deleteIds, originals: group };
+}
+
+/** 銷帳差額（勾選銷帳記在對象帳戶上的那筆收支） */
+export function isDebtClearingDifference(
+  tx: Pick<Transaction, "type" | "debtClearingId">,
+): boolean {
+  return !!tx.debtClearingId && tx.type !== "transfer";
+}
+
+/**
+ * 修改一筆已銷帳的紀錄後，銷帳還成不成立：它對該對象未結金額的影響沒變（只改日期、備註、一般帳戶等）
+ * 就保留；變了（金額、方向、對象、類型）就整組解除，回傳要一起寫的變更，after 也拿掉標記。
+ * before 沒有 debtClearingId 回 undefined。
+ */
+export function debtClearingAfterEdit(
+  before: Transaction,
+  after: Transaction,
+  transactions: readonly Transaction[],
+  accounts: readonly Account[],
+  now: number = Date.now(),
+): { transaction: Transaction; updated: Transaction[]; deleteIds: ID[] } | undefined {
+  const clearingId = before.debtClearingId;
+  if (!clearingId) return undefined;
+  const counterpartyId = [before.accountId, before.toAccountId].find((id) =>
+    accounts.some((a) => a.id === id && isDebtAccount(a)),
+  );
+  const intact =
+    counterpartyId !== undefined &&
+    before.type === after.type &&
+    debtBalanceEffect(before, counterpartyId) === debtBalanceEffect(after, counterpartyId) &&
+    (before.type === "transfer"
+      ? !!debtTransferParties(after, accounts)
+      : after.accountId === counterpartyId);
+  if (intact) return undefined;
+  const released = releaseDebtClearing(clearingId, transactions, {
+    now,
+    skipIds: new Set([before.id]),
+  });
+  const transaction = { ...after };
+  delete transaction.debtClearingId;
+  return { transaction, updated: released.updated, deleteIds: released.deleteIds };
+}
+
+/**
+ * 紀錄屬於哪一次銷帳：自己的 debtClearingId；舊的 X07 銷帳差額跟著它的轉帳。
+ * history 是 counterpartyHistory 的結果。
+ */
+function effectiveClearingIds(history: readonly Transaction[]): Map<ID, ID> {
+  const byId = new Map<ID, ID>();
+  for (const t of history) if (t.debtClearingId) byId.set(t.id, t.debtClearingId);
+  for (const t of history) {
+    const parent = t.settlementForTransferId && byId.get(t.settlementForTransferId);
+    if (parent && !byId.has(t.id)) byId.set(t.id, parent);
+  }
+  return byId;
+}
+
+/** 對象頁「未銷帳」那段：還沒銷帳的紀錄（順序同 history） */
+export function unclearedEntries(history: readonly Transaction[]): Transaction[] {
+  const cleared = effectiveClearingIds(history);
+  return history.filter((t) => !cleared.has(t.id));
+}
+
+export interface DebtClearingGroup {
+  id: ID;
+  /** 銷帳日：差額的日期；沒有差額時用組內最新的日期 */
+  date: ISODate;
+  /** 勾選銷帳的紀錄筆數（不含差額） */
+  count: number;
+  /** 組內全部紀錄（含差額），順序同 history */
+  transactions: Transaction[];
+}
+
+/** 對象頁「已銷帳」那段：每次銷帳一組，新的在前 */
+export function clearedGroups(history: readonly Transaction[]): DebtClearingGroup[] {
+  const ids = effectiveClearingIds(history);
+  const groups = new Map<ID, DebtClearingGroup>();
+  for (const t of history) {
+    const id = ids.get(t.id);
+    if (!id) continue;
+    let g = groups.get(id);
+    if (!g) {
+      g = { id, date: t.date, count: 0, transactions: [] };
+      groups.set(id, g);
+    }
+    g.transactions.push(t);
+    if (t.type === "transfer") g.count += 1;
+    if (t.id === id) g.date = t.date;
+  }
+  for (const g of groups.values()) {
+    if (!g.transactions.some((t) => t.id === g.id)) {
+      g.date = g.transactions.reduce((d, t) => (t.date > d ? t.date : d), g.date);
+    }
+  }
+  return [...groups.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }

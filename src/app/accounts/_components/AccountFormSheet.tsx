@@ -28,7 +28,7 @@ import { minorDigits } from "@/project-library/dataTransfer/money";
 import type { Account } from "@/project-library/interface/ledger";
 
 /**
- * 新增／修改帳戶的底部表單。T01 之後會有共用的底部表單元件，這裡先自含、保持簡單。
+ * 新增（帳戶頁）／修改（帳戶明細頁）帳戶的底部表單。T01 之後會有共用的底部表單元件，這裡先自含、保持簡單。
  * 開關由父層控制。
  */
 export function AccountFormSheet({
@@ -49,7 +49,8 @@ export function AccountFormSheet({
   /** 既有群組名稱（A02），表單上可直接點選 */
   groupNames: readonly string[];
   onSave: (account: Account) => Promise<void>;
-  onToggleArchive: (account: Account) => Promise<void>;
+  /** 修改時才需要（帳戶明細頁），新增不會顯示封存按鈕 */
+  onToggleArchive?: (account: Account) => Promise<void>;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -88,7 +89,8 @@ function AccountForm({
   newBase: Pick<Account, "id" | "sortOrder">;
   groupNames: readonly string[];
   onSave: (account: Account) => Promise<void>;
-  onToggleArchive: (account: Account) => Promise<void>;
+  /** 修改時才需要（帳戶明細頁），新增不會顯示封存按鈕 */
+  onToggleArchive?: (account: Account) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<AccountDraft>(() => draftFromAccount(account));
   const [errors, setErrors] = useState<AccountDraftErrors>({});
@@ -322,6 +324,24 @@ function AccountForm({
         </div>
       )}
 
+      {isCredit && (
+        <Field label="信用額度" error={errors.creditLimit}>
+          {(id, describedBy) => (
+            <Input
+              id={id}
+              value={draft.creditLimit ?? ""}
+              onChange={(e) => update("creditLimit", e.target.value)}
+              placeholder="未設定"
+              inputMode="decimal"
+              autoComplete="off"
+              aria-invalid={!!errors.creditLimit}
+              aria-describedby={describedBy}
+              className="h-10 text-right tabular-nums"
+            />
+          )}
+        </Field>
+      )}
+
       <label className="flex items-start gap-3 rounded-lg border p-3">
         <input
           type="checkbox"
@@ -347,7 +367,7 @@ function AccountForm({
         <Button type="submit" size="lg" className="h-11" disabled={saving}>
           儲存
         </Button>
-        {account && (
+        {account && onToggleArchive && (
           <Button
             type="button"
             variant={account.archived ? "outline" : "destructive"}

@@ -364,9 +364,7 @@ export function TagFilterSheet({
     <BottomSheet open={open} onOpenChange={onOpenChange} title="標籤" description="可複選">
       <BottomSheetBody className="space-y-3">
         {tags.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            還沒有標籤。
-          </p>
+          <p className="text-sm text-muted-foreground">還沒有標籤。</p>
         ) : (
           <div className="divide-y overflow-hidden rounded-xl border">
             {tags.map((tag) => (

@@ -58,6 +58,8 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   一般收支，舊交易與舊備份沒有這欄就是「不是分期」，不升 Dexie 也不升備份格式。
  * - Budget.rolloverSince（X06 結轉）：預算在記憶體裡計算，不建索引；結轉額度每次從交易重算、不存累計值。
  *   舊預算與舊備份沒有這欄就是「不結轉」（需求就是舊預算預設不結轉），不必補值，不升 Dexie 也不升備份格式。
+ * - Account.creditLimit（信用額度）、Transaction.postDate（信用卡延後入帳）：都在記憶體裡計算，不建索引；
+ *   舊資料與舊備份沒有這欄就是「沒設額度」「照交易日期入帳」，不升 Dexie 也不升備份格式。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

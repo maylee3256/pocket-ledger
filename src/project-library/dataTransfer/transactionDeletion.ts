@@ -3,6 +3,7 @@
  * 「要刪哪幾筆」「復原還有沒有效」都在這裡，才能用單元測試鎖住。
  */
 import type { ID, Transaction } from "../interface/ledger";
+import { releaseDebtClearing } from "./debts";
 import { refundsOf } from "./refunds";
 import { findDebtSettlement, findTransferFee, transactionTypeLabel } from "./transactions";
 
@@ -11,6 +12,13 @@ export interface TransactionDeletionPlan {
   removed: Transaction[];
   /** 傳給 LedgerSource.saveTransactions 的 deleteIds，同一次寫入刪掉 */
   deleteIds: ID[];
+  /**
+   * X08：刪掉的是已銷帳的紀錄時，同組其他紀錄拿掉銷帳標記（新的樣子，跟刪除同一次寫入）；
+   * 銷帳差額放在 removed 裡一起刪。
+   */
+  updated: Transaction[];
+  /** updated 改動前的原樣，復原時跟 removed 一起寫回 */
+  updatedOriginals: Transaction[];
 }
 
 /**
@@ -34,7 +42,21 @@ export function planTransactionDeletion(
   // T12：刪支出時它的退款一起刪（留著會變成沒有原交易的負支出），復原時一起寫回
   const refunds = target.type === "expense" ? refundsOf(target.id, transactions) : [];
   const removed = [target, ...(fee ? [fee] : []), ...(settlement ? [settlement] : []), ...refunds];
-  return { removed, deleteIds: removed.map((t) => t.id) };
+  // X08：已銷帳的紀錄被刪，整組解除銷帳（差額一起刪，其他筆拿掉標記）
+  const ids = new Set(removed.map((t) => t.id));
+  const updated: Transaction[] = [];
+  const updatedOriginals: Transaction[] = [];
+  for (const clearingId of new Set(removed.map((t) => t.debtClearingId).filter((id) => !!id))) {
+    const released = releaseDebtClearing(clearingId!, transactions, { skipIds: ids });
+    for (const id of released.deleteIds) {
+      const t = transactions.find((x) => x.id === id)!;
+      removed.push(t);
+      ids.add(id);
+    }
+    updated.push(...released.updated);
+    updatedOriginals.push(...released.originals.filter((t) => t.type === "transfer"));
+  }
+  return { removed, deleteIds: removed.map((t) => t.id), updated, updatedOriginals };
 }
 
 /**
@@ -44,6 +66,10 @@ export function planTransactionDeletion(
 export function deletionMessage(removed: readonly Transaction[]): string {
   const [target, ...rest] = removed;
   if (!target) return "已刪除";
+  // X08：刪掉已銷帳的紀錄會整組解除銷帳
+  if (target.debtClearingId) {
+    return `已刪除${transactionTypeLabel(target.type)}，並解除銷帳`;
+  }
   if (target.refundOfId) return "已刪除退款";
   const refundCount = rest.filter((t) => t.refundOfId).length;
   const extra =

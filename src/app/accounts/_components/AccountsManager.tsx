@@ -2,15 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import {
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  ChevronRight,
-  HandCoins,
-  Plus,
-  ReceiptText,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, HandCoins, Plus } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
@@ -23,6 +15,7 @@ import {
 import {
   accountGroupNames,
   accountTypeLabel,
+  availableCredit,
   changedSortOrders,
   groupAccounts,
   groupActiveAccounts,
@@ -53,14 +46,14 @@ interface LedgerData {
   transactions: Transaction[];
 }
 
-type FormState = { mode: "closed" } | { mode: "create"; id: ID } | { mode: "edit"; id: ID };
+type FormState = { mode: "closed" } | { mode: "create"; id: ID };
 
 function newAccountId(): ID {
   return crypto.randomUUID();
 }
 
 /**
- * 帳戶頁：列出帳戶與目前餘額，可新增、修改、封存、排序。
+ * 帳戶頁：列出帳戶與目前餘額，可新增、排序；修改與封存在帳戶明細頁（AccountDetail）操作。
  * A02：有設群組時，使用中帳戶依群組收合顯示（標題列含小計），排序只在群組內移動；
  * 沒有任何群組時維持單一列表。已封存帳戶不分群組，預設收合。上方淨資產總覽不分群組，只略過設為不納入的帳戶。
  */
@@ -117,7 +110,6 @@ export function AccountsManager() {
     [allAccounts, balances, rates],
   );
 
-  const editing = form.mode === "edit" ? accounts.find((a) => a.id === form.id) : undefined;
   const newBase = {
     id: form.mode === "create" ? form.id : "",
     sortOrder: nextSortOrder(allAccounts),
@@ -128,28 +120,15 @@ export function AccountsManager() {
     setSheetOpen(true);
   }
 
-  function openEdit(id: ID) {
-    setForm({ mode: "edit", id });
-    setSheetOpen(true);
-  }
-
   /**
-   * 新增、換群組、封存切換時放到目標組的最後面，排序才不會插進別的帳戶中間；
+   * 新增時放到目標組的最後面，排序才不會插進別的帳戶中間；
    * 同時整份重新編號，記帳選單的順序才會跟帳戶頁的群組順序一致（規則見 placeSavedAccount）。
    */
-  async function persist(account: Account) {
+  async function save(account: Account) {
     const { toSave } = placeSavedAccount(accounts, account);
     await Promise.all(toSave.map((a) => source.saveAccount(a)));
     setSheetOpen(false);
     notifyChanged();
-  }
-
-  async function save(account: Account) {
-    await persist(account);
-  }
-
-  async function toggleArchive(account: Account) {
-    await persist({ ...account, archived: !account.archived });
   }
 
   async function move(id: ID, direction: "up" | "down") {
@@ -314,7 +293,6 @@ export function AccountsManager() {
                     account={account}
                     balance={balances.get(account.id) ?? account.initialBalance}
                     rate={rates.get(account.currency)}
-                    onEdit={() => openEdit(account.id)}
                     muted
                   />
                 ))}
@@ -327,11 +305,9 @@ export function AccountsManager() {
       <AccountFormSheet
         open={sheetOpen}
         onOpenChange={setSheetOpen}
-        account={editing}
         newBase={newBase}
         groupNames={groupNames}
         onSave={save}
-        onToggleArchive={toggleArchive}
       />
     </>
   );
@@ -344,7 +320,6 @@ export function AccountsManager() {
         account={account}
         balance={balances.get(account.id) ?? account.initialBalance}
         rate={rates.get(account.currency)}
-        onEdit={() => openEdit(account.id)}
       >
         <div className="flex shrink-0 flex-col">
           <Button
@@ -375,7 +350,6 @@ function AccountRow({
   account,
   balance,
   rate,
-  onEdit,
   muted,
   children,
 }: {
@@ -383,7 +357,6 @@ function AccountRow({
   balance: number;
   /** T13 外幣帳戶的目前匯率；有值時餘額下方顯示約當主幣別 */
   rate?: string;
-  onEdit: () => void;
   muted?: boolean;
   children?: ReactNode;
 }) {
@@ -396,6 +369,7 @@ function AccountRow({
   if (account.type === "credit" && account.statementDay)
     billing.push(`${account.statementDay} 日結帳`);
   if (account.type === "credit" && account.dueDay) billing.push(`${account.dueDay} 日繳款`);
+  const available = availableCredit(account, balance);
   const converted =
     rate && account.currency !== appConfig.defaultCurrency
       ? convertAmount(balance, account.currency, rate, appConfig.defaultCurrency)
@@ -403,9 +377,9 @@ function AccountRow({
 
   return (
     <li className={cn("flex items-center gap-1 bg-card pr-2", muted && "text-muted-foreground")}>
-      <button
-        type="button"
-        onClick={onEdit}
+      {/* A06：點整列進帳戶明細；帳戶 id 用 query string（靜態輸出不支援動態路由） */}
+      <Link
+        href={`/accounts/detail?id=${encodeURIComponent(account.id)}`}
         className="flex min-h-16 min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left outline-none focus-visible:bg-muted active:bg-muted"
       >
         <span className="min-w-0 flex-1">
@@ -437,18 +411,14 @@ function AccountRow({
               ≈ <Money amount={converted} currency={appConfig.defaultCurrency} />
             </span>
           )}
+          {available !== undefined && (
+            <span className="text-xs text-muted-foreground">
+              可用 <Money amount={available} currency={account.currency} />
+            </span>
+          )}
         </span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      </button>
-      {/* A06：點進帳戶明細；帳戶 id 用 query string（靜態輸出不支援動態路由） */}
-      <Button variant="ghost" size="icon-sm" asChild>
-        <Link
-          href={`/accounts/detail?id=${encodeURIComponent(account.id)}`}
-          aria-label={`${account.name} 明細`}
-        >
-          <ReceiptText />
-        </Link>
-      </Button>
+      </Link>
       {children}
     </li>
   );

@@ -66,10 +66,6 @@ export function ProjectManager() {
 
   return (
     <div className="space-y-4 p-4">
-      <p className="text-sm text-muted-foreground">
-        把旅行、裝修這類跨分類的花費歸在一起。記帳時在表單最下方選專案。
-      </p>
-
       {error && (
         <p role="alert" className="text-sm text-destructive">
           無法讀取專案：{error}

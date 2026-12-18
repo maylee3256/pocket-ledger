@@ -31,6 +31,7 @@ import { isDebtAccount } from "@/project-library/dataTransfer/accounts";
 import { accountBalances } from "@/project-library/dataTransfer/balance";
 import {
   debtActionOption,
+  debtClearingAfterEdit,
   debtTransferParties,
   parseDebtEntryNote,
   type DebtAction,
@@ -205,9 +206,22 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   );
 
   const handleSubmit = useCallback(
-    async ({ transaction: tx, fee, settlement, deleteIds }: TransactionFormSubmission) => {
+    async (submission: TransactionFormSubmission) => {
+      let { transaction: tx, deleteIds } = submission;
+      const { fee, settlement } = submission;
       // 轉帳與手續費（或銷帳差額）、被清掉的舊手續費在同一次寫入，失敗時不會只存一半
       const extra = [fee, settlement].filter((t): t is Transaction => !!t);
+      // X08：已銷帳的紀錄改到影響未結金額時，整組解除銷帳，跟這次修改同一次寫入
+      const before = form.options.transaction;
+      const released =
+        before?.debtClearingId && lists
+          ? debtClearingAfterEdit(before, tx, await source.listTransactions(), lists.accounts)
+          : undefined;
+      if (released) {
+        tx = released.transaction;
+        extra.push(...released.updated);
+        deleteIds = [...deleteIds, ...released.deleteIds];
+      }
       await source.saveTransactions([tx, ...extra], { deleteIds });
       setLastAccountId(tx.accountId);
       notifyChanged();
@@ -226,7 +240,7 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
         ? debtActionOption(parseDebtEntryNote(tx.note, parties.direction).action).label
         : transactionTypeLabel(tx.type);
       showToast({
-        message: `${verb}${label} ${formatForDisplay(tx.amount, currency)}${feeText}`,
+        message: `${verb}${label} ${formatForDisplay(tx.amount, currency)}${feeText}${released ? "，並解除銷帳" : ""}`,
       });
     },
     [source, notifyChanged, lists, form.options.transaction, showToast, formatForDisplay],

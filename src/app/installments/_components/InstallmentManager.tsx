@@ -59,7 +59,7 @@ export function InstallmentManager() {
       source.listTransactions(),
       source.listAccounts(),
       source.listCategories(),
-      source.listProjects()
+      source.listProjects(),
     ])
       .then(([transactions, accounts, categories, projects]) => {
         const primary = appConfig.defaultCurrency;
@@ -71,7 +71,13 @@ export function InstallmentManager() {
             .filter(([, r]) => r),
         );
         if (!cancelled) {
-          setLists({ groups: groupInstallments(transactions), accounts, categories, projects, rateDefaults });
+          setLists({
+            groups: groupInstallments(transactions),
+            accounts,
+            categories,
+            projects,
+            rateDefaults,
+          });
         }
       })
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
@@ -115,7 +121,7 @@ export function InstallmentManager() {
               { ...first, installment: undefined },
               accountsById,
               categoriesById,
-              projectsById
+              projectsById,
             );
             const paid = paidInstallmentCount(group, today);
             const done = paid >= group.transactions.length;
@@ -149,7 +155,6 @@ export function InstallmentManager() {
                     amount={group.total}
                     currency={d.currency}
                     tone={first.type}
-                    showPlus={first.type === "income"}
                     className="shrink-0 text-sm font-medium"
                   />
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

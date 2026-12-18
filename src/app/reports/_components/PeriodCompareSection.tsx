@@ -6,7 +6,7 @@ import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Chart, type ChartContext } from "@/components/Chart/Chart";
 import { CHART_SERIES_COUNT } from "@/components/Chart/chartTheme";
 import { echarts } from "@/components/Chart/echarts";
-import { Money } from "@/components/Money/Money";
+import { kindFlow, Money, MoneyFlowProvider } from "@/components/Money/Money";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
 import {
@@ -163,7 +163,8 @@ export function PeriodCompareSection({ month }: { month: MonthKey }) {
   });
 
   return (
-    <section aria-labelledby="period-compare-title" className="space-y-2">
+    <MoneyFlowProvider flow={kindFlow(kind)}>
+      <section aria-labelledby="period-compare-title" className="space-y-2">
       <div className="flex items-center justify-between">
         <h2 id="period-compare-title" className="text-sm font-medium text-muted-foreground">
           期間比較
@@ -195,7 +196,7 @@ export function PeriodCompareSection({ month }: { month: MonthKey }) {
               <Stat
                 label={`增減${percentText(comparison.total.changePercent, comparison.total.diff)}`}
               >
-                <Money amount={comparison.total.diff} currency={currency} tone="signed" showPlus />
+                <Money amount={comparison.total.diff} currency={currency} tone="signed" />
               </Stat>
             </div>
             {daysA !== daysB && !(wholeMonthOf(periodA) && wholeMonthOf(periodB)) && (
@@ -240,7 +241,8 @@ export function PeriodCompareSection({ month }: { month: MonthKey }) {
           ? `・${comparison.a.missingRateCount + comparison.b.missingRateCount} 筆外幣${KIND_LABEL[kind]}缺匯率未計入`
           : ""}
       </p>
-    </section>
+      </section>
+    </MoneyFlowProvider>
   );
 }
 
@@ -402,7 +404,7 @@ function DeltaRow({
         </p>
       </div>
       <div className="shrink-0 text-right">
-        <Money amount={row.diff} currency={currency} tone="signed" showPlus />
+        <Money amount={row.diff} currency={currency} tone="signed" />
         <p className="text-xs text-muted-foreground tabular-nums">
           {row.changePercent === null
             ? row.diff > 0

@@ -15,7 +15,7 @@ import { CanvasRenderer } from "echarts/renderers";
 
 echarts.use([
   PieChart,
-  // R03 收支趨勢、R04 期間比較、R05 專案時間分布的長條圖；直角座標要 Grid，系列切換要 Legend
+  // R03 收支趨勢、R04 期間比較的長條圖；直角座標要 Grid，系列切換要 Legend
   BarChart,
   GridComponent,
   LegendComponent,

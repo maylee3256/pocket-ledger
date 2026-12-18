@@ -201,6 +201,7 @@ export function refundFromDraft(
     "baseAmount",
     "feeForTransferId",
     "settlementForTransferId",
+    "debtClearingId",
     "installment",
     "tagIds",
   ] as const) {

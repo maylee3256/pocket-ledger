@@ -287,6 +287,8 @@ export interface AccountDraft {
   initialBalance: string;
   statementDay: string;
   dueDay: string;
+  /** 信用卡額度；空字串為未設定 */
+  creditLimit?: string;
   /** A02 群組名稱；空字串為未分組 */
   group: string;
   /**
@@ -299,7 +301,16 @@ export interface AccountDraft {
 }
 
 export type AccountDraftErrors = Partial<
-  Record<"name" | "initialBalance" | "statementDay" | "dueDay" | "group" | "exchangeRate", string>
+  Record<
+    | "name"
+    | "initialBalance"
+    | "statementDay"
+    | "dueDay"
+    | "creditLimit"
+    | "group"
+    | "exchangeRate",
+    string
+  >
 >;
 
 export function draftFromAccount(account?: Account): AccountDraft {
@@ -322,6 +333,9 @@ export function draftFromAccount(account?: Account): AccountDraft {
     initialBalance: initialBalanceInput(account.initialBalance, account.currency),
     statementDay: account.statementDay?.toString() ?? "",
     dueDay: account.dueDay?.toString() ?? "",
+    ...(account.creditLimit
+      ? { creditLimit: initialBalanceInput(account.creditLimit, account.currency) }
+      : {}),
     group: account.group ?? "",
     ...(latestRate ? { exchangeRate: latestRate } : {}),
     ...(account.excludeFromNetWorth ? { excludeFromNetWorth: true } : {}),
@@ -359,6 +373,14 @@ export function accountFromDraft(
   const dueDay = isCredit ? parseMonthDay(draft.dueDay) : undefined;
   if (statementDay === null) errors.statementDay = "請輸入 1–31";
   if (dueDay === null) errors.dueDay = "請輸入 1–31";
+  const rawLimit = isCredit ? (draft.creditLimit ?? "").trim() : "";
+  const creditLimit = rawLimit === "" ? undefined : parseInitialBalance(rawLimit, draft.currency);
+  if (creditLimit === null || (creditLimit !== undefined && creditLimit < 0)) {
+    errors.creditLimit =
+      minorDigits(draft.currency) === 0
+        ? "請輸入整數金額"
+        : `請輸入金額，最多 ${minorDigits(draft.currency)} 位小數`;
+  }
 
   const group = normalizeGroupName(draft.group);
   if (group && group.length > ACCOUNT_GROUP_NAME_MAX_LENGTH) {
@@ -382,6 +404,7 @@ export function accountFromDraft(
   };
   delete account.statementDay;
   delete account.dueDay;
+  delete account.creditLimit;
   delete account.group;
   delete account.exchangeRate;
   delete account.exchangeRates;
@@ -395,5 +418,18 @@ export function accountFromDraft(
   }
   if (statementDay !== undefined && statementDay !== null) account.statementDay = statementDay;
   if (dueDay !== undefined && dueDay !== null) account.dueDay = dueDay;
+  if (creditLimit) account.creditLimit = creditLimit;
   return { account };
+}
+
+/**
+ * 信用卡剩餘可用額度 = 額度 − 目前欠款（餘額為負代表欠款，所以是 額度 + 餘額）；溢繳時會超過額度。
+ * 沒設額度回 undefined。
+ */
+export function availableCredit(
+  account: Pick<Account, "type" | "creditLimit">,
+  balance: number,
+): number | undefined {
+  if (account.type !== "credit" || !account.creditLimit) return undefined;
+  return account.creditLimit + balance;
 }

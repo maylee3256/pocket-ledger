@@ -95,7 +95,7 @@ function ForeignRow({
         />
         {totals.liabilities > 0 && (
           <span className="ml-1 text-xs text-muted-foreground">
-            （負債 <Money amount={totals.liabilities} currency={totals.currency} />）
+            （負債 <Money amount={totals.liabilities} currency={totals.currency} flow="out" />）
           </span>
         )}
         <span className="block text-xs text-muted-foreground">

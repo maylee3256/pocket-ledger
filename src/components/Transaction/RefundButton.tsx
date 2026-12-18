@@ -91,7 +91,7 @@ export function RefundButton({
                   {r.date.replaceAll("-", "/")}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{r.note}</span>
-                <Money amount={r.amount} currency={currency} tone="income" showPlus />
+                <Money amount={r.amount} currency={currency} />
               </button>
             </li>
           ))}

@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Check } from "lucide-react";
 import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
-import { Money } from "@/components/Money/Money";
+import { Money, type MoneyFlow } from "@/components/Money/Money";
 import { RefundSheet } from "@/components/Transaction/RefundSheet";
 import { useDeleteTransaction } from "@/components/Transaction/TransactionDeletionProvider";
 import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
@@ -17,11 +17,22 @@ import {
   formatDayHeading,
   type DailyGroup,
 } from "@/project-library/dataTransfer/dailyGroups";
-import type { Account, Category, ID, Project, Transaction } from "@/project-library/interface/ledger";
+import type {
+  Account,
+  Category,
+  ID,
+  Project,
+  Transaction,
+} from "@/project-library/interface/ledger";
 import { SwipeToDelete } from "./SwipeToDelete";
 
 export interface DailyTransactionListProps {
   groups: readonly DailyGroup[];
+  /**
+   * 不分日期、照 groups 給的順序列成一張卡片，每列副標題前面加日期（例如報表的支出 TOP 3）。
+   * 日期標題、選取模式在這個模式下不顯示。
+   */
+  flat?: boolean;
   accountsById: ReadonlyMap<ID, Account>;
   categoriesById: ReadonlyMap<ID, Category>;
   projectsById: ReadonlyMap<ID, Project>;
@@ -49,6 +60,11 @@ export interface DailyTransactionListProps {
   selectedIds?: ReadonlySet<ID>;
   /** 選取模式下日期標題的「全選／取消」：切換當日全部交易 */
   onToggleDay?: (group: DailyGroup) => void;
+  /**
+   * 每列右邊另外的動作（例如信用卡對帳的「延後」、延後列的「取消延後」）。放在列的按鈕外面，
+   * 點它不會切換選取、也不會開修改；回傳 null 就不顯示。有給時這些列不能左滑刪除。
+   */
+  renderRowAction?: (tx: Transaction) => ReactNode;
 }
 
 /**
@@ -59,6 +75,7 @@ export interface DailyTransactionListProps {
  */
 export function DailyTransactionList({
   groups,
+  flat,
   accountsById,
   categoriesById,
   projectsById,
@@ -68,6 +85,7 @@ export function DailyTransactionList({
   interactive = true,
   selectedIds,
   onToggleDay,
+  renderRowAction,
 }: DailyTransactionListProps) {
   const openTransactionForm = useTransactionForm();
   const deleteTransaction = useDeleteTransaction();
@@ -102,72 +120,86 @@ export function DailyTransactionList({
       }))
     : undefined;
 
+  const renderRow = (tx: Transaction) => (
+    <li key={tx.id}>
+      {interactive && (selectedIds || renderRowAction) ? (
+        <div className="flex items-center">
+          <div className="min-w-0 flex-1">
+            <TransactionRow
+              tx={tx}
+              accountsById={accountsById}
+              categoriesById={categoriesById}
+              projectsById={projectsById}
+              original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
+              onSelect={select}
+              renderAmount={renderAmount}
+              showDate={flat}
+              selected={selectedIds?.has(tx.id)}
+            />
+          </div>
+          {renderRowAction?.(tx)}
+        </div>
+      ) : interactive ? (
+        <SwipeToDelete
+          rowId={tx.id}
+          open={openId === tx.id}
+          onOpenChange={(open) =>
+            setOpenId((current) => (open ? tx.id : current === tx.id ? undefined : current))
+          }
+          onDelete={() => deleteTransaction(tx)}
+          deleteLabel={`刪除${describeTransaction(tx, accountsById, categoriesById, projectsById).title}`}
+        >
+          <TransactionRow
+            tx={tx}
+            accountsById={accountsById}
+            categoriesById={categoriesById}
+            projectsById={projectsById}
+            original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
+            onSelect={select}
+            renderAmount={renderAmount}
+            showDate={flat}
+          />
+        </SwipeToDelete>
+      ) : (
+        <TransactionRow
+          tx={tx}
+          accountsById={accountsById}
+          categoriesById={categoriesById}
+          projectsById={projectsById}
+          original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
+          renderAmount={renderAmount}
+          showDate={flat}
+        />
+      )}
+    </li>
+  );
+
   return (
     <div className="space-y-4">
-      {groups.map((group) => (
-        <section
-          key={group.date}
-          aria-label={formatDayHeading(group.date, { showYear })}
-          // 畫面外的日期組先不排版，一個月幾百筆在 iPhone 上捲動仍順
-          className="[contain-intrinsic-size:auto_12rem] [content-visibility:auto]"
-        >
-          <DayHeader
-            group={group}
-            showYear={showYear}
-            selectedIds={selectedIds}
-            onToggleDay={onToggleDay}
-          />
-          <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-            {group.transactions.map((tx) => (
-              <li key={tx.id}>
-                {interactive && selectedIds ? (
-                  <TransactionRow
-                    tx={tx}
-                    accountsById={accountsById}
-                    categoriesById={categoriesById}
-                    projectsById={projectsById}
-                    original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
-                    onSelect={select}
-                    renderAmount={renderAmount}
-                    selected={selectedIds.has(tx.id)}
-                  />
-                ) : interactive ? (
-                  <SwipeToDelete
-                    rowId={tx.id}
-                    open={openId === tx.id}
-                    onOpenChange={(open) =>
-                      setOpenId((current) =>
-                        open ? tx.id : current === tx.id ? undefined : current,
-                      )
-                    }
-                    onDelete={() => deleteTransaction(tx)}
-                    deleteLabel={`刪除${describeTransaction(tx, accountsById, categoriesById, projectsById).title}`}
-                  >
-                    <TransactionRow
-                      tx={tx}
-                      accountsById={accountsById}
-                      categoriesById={categoriesById}
-                      projectsById={projectsById}
-                      original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
-                      onSelect={select}
-                      renderAmount={renderAmount}
-                    />
-                  </SwipeToDelete>
-                ) : (
-                  <TransactionRow
-                    tx={tx}
-                    accountsById={accountsById}
-                    categoriesById={categoriesById}
-                    projectsById={projectsById}
-                    original={tx.refundOfId ? originals.get(tx.refundOfId) : undefined}
-                    renderAmount={renderAmount}
-                  />
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {flat ? (
+        <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+          {groups.flatMap((g) => g.transactions).map(renderRow)}
+        </ul>
+      ) : (
+        groups.map((group) => (
+          <section
+            key={group.date}
+            aria-label={formatDayHeading(group.date, { showYear })}
+            // 畫面外的日期組先不排版，一個月幾百筆在 iPhone 上捲動仍順
+            className="[contain-intrinsic-size:auto_12rem] [content-visibility:auto]"
+          >
+            <DayHeader
+              group={group}
+              showYear={showYear}
+              selectedIds={selectedIds}
+              onToggleDay={onToggleDay}
+            />
+            <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+              {group.transactions.map(renderRow)}
+            </ul>
+          </section>
+        ))
+      )}
       {refundSheet && (
         <RefundSheet
           key={refundSheet.key}
@@ -234,6 +266,7 @@ function TransactionRow({
   onSelect,
   renderAmount,
   selected,
+  showDate,
 }: {
   tx: Transaction;
   accountsById: ReadonlyMap<ID, Account>;
@@ -245,8 +278,16 @@ function TransactionRow({
   renderAmount?: (tx: Transaction) => ReactNode;
   /** 選取模式（L05）才有值 */
   selected?: boolean;
+  /** 副標題前面加日期（flat 模式，沒有日期標題時） */
+  showDate?: boolean;
 }) {
-  const d = describeTransaction(tx, accountsById, categoriesById, projectsById, appConfig.defaultCurrency);
+  const d = describeTransaction(
+    tx,
+    accountsById,
+    categoriesById,
+    projectsById,
+    appConfig.defaultCurrency,
+  );
   const isTransfer = tx.type === "transfer";
   const content = (
     <>
@@ -283,6 +324,7 @@ function TransactionRow({
           </span>
         </span>
         <span className="block truncate text-xs text-muted-foreground">
+          {showDate && `${shortDate(tx.date)}・`}
           {tx.refundOfId && original && `${refundOfLabel(original)}・`}
           {/* {tx.time ? `${tx.time}・` : ""} */}
           {d.accountLabel}
@@ -296,15 +338,18 @@ function TransactionRow({
           <Money
             amount={tx.amount}
             currency={d.currency ?? appConfig.defaultCurrency}
-            tone={tx.type}
-            showPlus={tx.type === "income"}
+            flow={txFlow(tx.type)}
             className="text-sm font-medium"
           />
           {d.secondary && (
             // T13：外幣收支下方是換算的主幣別（約），跨幣別轉帳是轉入金額
             <span className="text-xs text-muted-foreground">
               {d.secondary.approx ? "≈ " : "→ "}
-              <Money amount={d.secondary.amount} currency={d.secondary.currency} />
+              <Money
+                amount={d.secondary.amount}
+                currency={d.secondary.currency}
+                flow={d.secondary.approx ? txFlow(tx.type) : "none"}
+              />
             </span>
           )}
           {d.missingRate && <span className="text-xs text-muted-foreground">缺匯率・未計入</span>}
@@ -331,8 +376,19 @@ function TransactionRow({
   );
 }
 
+/** flat 模式副標題的日期：今年「11/20」，其他年份「2025/11/20」 */
+function shortDate(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return y === new Date().getFullYear() ? `${m}/${d}` : `${y}/${m}/${d}`;
+}
+
 /** 退款列的副標題開頭：「退 11/20 球鞋」（原支出的日期與備註）；原支出讀取中或已不在時不顯示 */
 function refundOfLabel(original: Transaction): string {
   const [, m, d] = original.date.split("-").map(Number);
   return `退 ${m}/${d}${original.note ? ` ${original.note}` : " 那筆"}`;
+}
+
+/** 交易列的金額方向：支出「-」、收入「+」、轉帳不帶正負號 */
+function txFlow(type: Transaction["type"]): MoneyFlow {
+  return type === "expense" ? "out" : type === "income" ? "in" : "none";
 }

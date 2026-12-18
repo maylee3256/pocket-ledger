@@ -4,7 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Chart, type ChartContext } from "@/components/Chart/Chart";
-import { Money } from "@/components/Money/Money";
+import { kindFlow, Money, MoneyFlowProvider } from "@/components/Money/Money";
 import { Input } from "@/libs/design-system/components/input";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
@@ -98,7 +98,8 @@ export function CompareReportView({
   });
 
   return (
-    <>
+    <MoneyFlowProvider flow={kindFlow(report.kind)}>
+      <>
       <div className="space-y-2">
         <div className="flex flex-wrap justify-center gap-2">
           <SegmentedToggle
@@ -218,7 +219,8 @@ export function CompareReportView({
           {stats?.missingRateCount ? `・${stats.missingRateCount} 筆外幣缺匯率未計入` : ""}
         </p>
       </section>
-    </>
+      </>
+    </MoneyFlowProvider>
   );
 }
 

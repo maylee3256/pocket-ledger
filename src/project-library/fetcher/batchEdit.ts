@@ -43,7 +43,11 @@ export async function batchChangeAccount(
     source.listAccounts(),
   ]);
   const plan = planBatchAccountChange(ids, transactions, accounts, accountId, now);
-  if (plan.updated.length > 0) await source.saveTransactions(plan.updated);
+  // X08 解除銷帳時，銷帳差額跟改帳戶同一次刪除
+  const deleteIds = plan.deleteIds ?? [];
+  if (plan.updated.length > 0 || deleteIds.length > 0) {
+    await source.saveTransactions(plan.updated, { deleteIds });
+  }
   return plan;
 }
 
@@ -53,6 +57,8 @@ export async function batchDeleteTransactions(
   ids: readonly ID[],
 ): Promise<BatchDeletionPlan> {
   const plan = planBatchDeletion(ids, await source.listTransactions());
-  if (plan.deleteIds.length > 0) await source.saveTransactions([], { deleteIds: plan.deleteIds });
+  if (plan.deleteIds.length > 0) {
+    await source.saveTransactions(plan.updated, { deleteIds: plan.deleteIds });
+  }
   return plan;
 }

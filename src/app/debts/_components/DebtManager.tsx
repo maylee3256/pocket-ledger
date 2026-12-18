@@ -58,7 +58,7 @@ export function DebtManager() {
   return (
     <div className="space-y-4 p-4">
       <p className="text-sm text-muted-foreground">
-        代墊與收款。記成你的帳戶與對象之間的轉帳，不計入收支。也可以在記帳表單選「應收應付」直接記；收款時可銷帳，多收少收的差額另記一筆收支。
+        代墊與收款。記成你的帳戶與對象之間的轉帳，不計入收支。到對象頁勾選代墊與收款紀錄「銷帳」互相抵銷，剩下的金額可以記成收入或支出。
       </p>
 
       {error && (

@@ -12,6 +12,12 @@ import {
   debtEntryFromDraft,
   debtTransferDelta,
   parseDebtEntryNote,
+  clearableDebtEntries,
+  clearDebtEntries,
+  clearedGroups,
+  debtClearingAfterEdit,
+  releaseDebtClearing,
+  unclearedEntries,
   debtOverpayment,
   debtPaymentAccounts,
   debtStatus,
@@ -422,5 +428,147 @@ describe("counterpartyHistory", () => {
       "diff",
       lend.id,
     ]);
+  });
+});
+
+describe("X08 勾選銷帳", () => {
+  const categories: Category[] = [
+    { id: "other-in", name: "其他收入", kind: "income", archived: false, sortOrder: 0 },
+    { id: "bad-debt", name: "呆帳", kind: "expense", archived: false, sortOrder: 1 },
+    { id: "old", name: "舊分類", kind: "expense", archived: true, sortOrder: 2 },
+  ];
+  const lunch = entry({ action: "lend", amountInput: "300", date: "2026-12-01" });
+  const taxi = entry({ action: "lend", amountInput: "200", date: "2026-12-02" });
+  const paid = entry({ action: "collect", amountInput: "520", date: "2026-12-05" });
+  const bobLend = entry({ action: "lend", counterpartyId: "bob", amountInput: "100" });
+  const transactions = [lunch, taxi, paid, bobLend];
+  const clear = (
+    ids: string[],
+    o: { categoryId?: string; rateInput?: string } = {},
+    txs = transactions,
+  ) =>
+    clearDebtEntries(
+      {
+        counterpartyId: "amy",
+        transactionIds: ids,
+        categoryId: o.categoryId ?? "",
+        date: "2026-12-10",
+        rateInput: o.rateInput,
+      },
+      { accounts, categories, transactions: txs, clearingId: "c1", now: 99 },
+    );
+
+  it("剛好抵銷：只標記，沒有差額", () => {
+    const back = entry({ action: "collect", amountInput: "300" });
+    const r = clear([lunch.id, back.id], {}, [...transactions, back]);
+    expect(r.errors).toBeUndefined();
+    expect(r.difference).toBeUndefined();
+    expect(r.updated!.map((t) => t.debtClearingId)).toEqual(["c1", "c1"]);
+  });
+
+  it("多收：差額記成對象帳戶上的收入，整組對未結金額影響為 0", () => {
+    const r = clear([lunch.id, taxi.id, paid.id], { categoryId: "other-in" });
+    expect(r.difference).toMatchObject({
+      id: "c1",
+      type: "income",
+      amount: 20,
+      accountId: "amy",
+      categoryId: "other-in",
+      date: "2026-12-10",
+      debtClearingId: "c1",
+    });
+    const before = accountBalances(accounts, transactions).get("amy")!;
+    const after = accountBalances(accounts, [...transactions, r.difference!]).get("amy")!;
+    expect(before).toBe(-20);
+    expect(after).toBe(0);
+    // 一般帳戶不受影響
+    expect(accountBalances(accounts, [...transactions, r.difference!]).get("bank")).toBe(
+      accountBalances(accounts, transactions).get("bank"),
+    );
+  });
+
+  it("少收（不收了）：差額記支出；分類種類要對、不能封存", () => {
+    expect(clear([lunch.id]).errors?.category).toBe("請選擇差額的支出分類");
+    expect(clear([lunch.id], { categoryId: "other-in" }).errors?.category).toBeDefined();
+    expect(clear([lunch.id], { categoryId: "old" }).errors?.category).toMatch(/封存/);
+    expect(clear([lunch.id], { categoryId: "bad-debt" }).difference).toMatchObject({
+      type: "expense",
+      amount: 300,
+    });
+  });
+
+  it("不能勾別人的、已銷帳的、空的", () => {
+    expect(clear([]).errors?.selection).toBeDefined();
+    expect(clear([bobLend.id]).errors?.selection).toBeDefined();
+    const done = { ...lunch, debtClearingId: "old-c" };
+    expect(
+      clear([lunch.id], { categoryId: "bad-debt" }, [done, taxi]).errors?.selection,
+    ).toBeDefined();
+    expect(clearableDebtEntries("amy", [done, taxi]).map((t) => t.id)).toEqual([taxi.id]);
+  });
+
+  it("外幣對象的差額要匯率並換算", () => {
+    const yen = newCounterparty({ id: "yen", name: "日本", currency: "JPY", sortOrder: 5 });
+    const jpyBank = account({ id: "jpy-bank", currency: "JPY" });
+    const all = [...accounts, yen, jpyBank];
+    const lent = debtEntryFromDraft(
+      draft({ counterpartyId: "yen", accountId: "jpy-bank", amountInput: "1000" }),
+      { accounts: all, id: "y1", now: 1 },
+    ).transaction!;
+    const run = (rateInput: string) =>
+      clearDebtEntries(
+        {
+          counterpartyId: "yen",
+          transactionIds: ["y1"],
+          categoryId: "bad-debt",
+          date: "2026-12-10",
+          rateInput,
+        },
+        {
+          accounts: all,
+          categories,
+          transactions: [lent],
+          clearingId: "c2",
+          now: 1,
+          primaryCurrency: "TWD",
+        },
+      );
+    expect(run("").errors?.rate).toBeDefined();
+    expect(run("0.2").difference).toMatchObject({ rate: "0.2", baseAmount: 200 });
+  });
+
+  it("取消銷帳：轉帳拿掉標記、差額刪除", () => {
+    const r = clear([lunch.id, taxi.id, paid.id], { categoryId: "other-in" });
+    const saved = [...r.updated!, bobLend];
+    const released = releaseDebtClearing("c1", saved, { now: 100 });
+    expect(released.deleteIds).toEqual(["c1"]);
+    expect(released.updated).toHaveLength(3);
+    expect(released.updated.every((t) => t.debtClearingId === undefined)).toBe(true);
+  });
+
+  it("對象頁分段：未銷帳與已銷帳（依銷帳日）", () => {
+    const r = clear([lunch.id, taxi.id, paid.id], { categoryId: "other-in" });
+    const history = counterpartyHistory("amy", [...r.updated!, bobLend]);
+    expect(unclearedEntries(history)).toEqual([]);
+    expect(clearedGroups(history)).toMatchObject([{ id: "c1", date: "2026-12-10", count: 3 }]);
+  });
+
+  it("修改已銷帳的紀錄：只改備註保留；改金額整組解除", () => {
+    const r = clear([lunch.id, taxi.id, paid.id], { categoryId: "other-in" });
+    const saved = r.updated!;
+    const cleared = saved.find((t) => t.id === lunch.id)!;
+    expect(
+      debtClearingAfterEdit(cleared, { ...cleared, note: "代墊・午餐" }, saved, accounts),
+    ).toBeUndefined();
+    const changed = debtClearingAfterEdit(
+      cleared,
+      { ...cleared, amount: 350 },
+      saved,
+      accounts,
+      100,
+    )!;
+    expect(changed.transaction.debtClearingId).toBeUndefined();
+    expect(changed.deleteIds).toEqual(["c1"]);
+    expect(changed.updated.map((t) => t.id).sort()).toEqual([paid.id, taxi.id].sort());
   });
 });

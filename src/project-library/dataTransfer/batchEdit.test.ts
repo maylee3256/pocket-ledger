@@ -290,3 +290,67 @@ describe("planBatchAccountChange：X07 銷帳差額", () => {
     expect(only.skipped).toEqual([{ id: "r1-settle", reason: "fee-follows-transfer" }]);
   });
 });
+
+describe("planBatchAccountChange：X08 勾選銷帳", () => {
+  const accounts = [account("bank"), account("card"), account("amy", { type: "debt" })];
+  // 代墊 1000、收款 800，差額 200 記成 amy 帳戶上的支出
+  const lend = tx({
+    id: "lend",
+    type: "transfer",
+    accountId: "bank",
+    toAccountId: "amy",
+    categoryId: undefined,
+    amount: 1000,
+    debtClearingId: "clr",
+  });
+  const receive = tx({
+    id: "recv",
+    type: "transfer",
+    accountId: "amy",
+    toAccountId: "bank",
+    categoryId: undefined,
+    amount: 800,
+    debtClearingId: "clr",
+  });
+  const diff = tx({
+    id: "clr",
+    accountId: "amy",
+    categoryId: "food",
+    amount: 200,
+    debtClearingId: "clr",
+  });
+  const all = [lend, receive, diff];
+
+  it("只改一般帳戶那一邊（代墊的付款帳戶）時保留銷帳", () => {
+    const plan = planBatchAccountChange(["lend"], all, accounts, "card", NOW);
+    expect(plan.updated).toEqual([{ ...lend, accountId: "card", updatedAt: NOW }]);
+    expect(plan.deleteIds).toBeUndefined();
+    expect(batchEditMessage("帳戶", plan)).toBe("已改 1 筆帳戶");
+  });
+
+  it("把差額搬離對象帳戶時整組解除：差額刪除、其他筆拿掉標記，可復原", () => {
+    const plan = planBatchAccountChange(["clr"], all, accounts, "card", NOW);
+    expect(plan.deleteIds).toEqual(["clr"]);
+    expect(plan.updated.map((t) => t.id).sort()).toEqual(["lend", "recv"]);
+    expect(plan.updated.every((t) => t.debtClearingId === undefined)).toBe(true);
+    expect([...plan.previous].sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      diff,
+      lend,
+      receive,
+    ]);
+    expect(batchEditMessage("帳戶", plan)).toBe("已改 1 筆帳戶，並解除銷帳");
+  });
+
+  it("改收款的對象那一邊時整組解除，改到的那筆也拿掉標記", () => {
+    const plan = planBatchAccountChange(["recv", "lend"], all, accounts, "card", NOW);
+    expect(plan.deleteIds).toEqual(["clr"]);
+    const byId = new Map(plan.updated.map((t) => [t.id, t]));
+    expect(plan.updated).toHaveLength(2);
+    expect(byId.get("recv")).toMatchObject({ accountId: "card" });
+    expect(byId.get("lend")).toMatchObject({ accountId: "card" });
+    expect(plan.updated.every((t) => t.debtClearingId === undefined)).toBe(true);
+    // previous 前 updated.length 筆與 updated 同順序
+    expect(plan.previous.slice(0, 2).map((t) => t.id)).toEqual(plan.updated.map((t) => t.id));
+    expect(plan.previous.map((t) => t.id)).toContain("clr");
+  });
+});

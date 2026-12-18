@@ -117,7 +117,12 @@ function RefundEditor({
   useEffect(() => {
     let cancelled = false;
     // 從資料庫重讀：還能退多少要看最新的退款，不用畫面上可能過時的資料
-    Promise.all([source.listAccounts(), source.listCategories(), source.listProjects(), source.listTransactions()])
+    Promise.all([
+      source.listAccounts(),
+      source.listCategories(),
+      source.listProjects(),
+      source.listTransactions(),
+    ])
       .then(([accounts, categories, projects, transactions]) => {
         if (cancelled) return;
         const originalId = givenOriginal?.id ?? refund?.refundOfId;

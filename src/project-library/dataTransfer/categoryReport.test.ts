@@ -5,6 +5,8 @@ import {
   foldSmallShares,
   OTHER_KEY,
   sharePercent,
+  splitSubcategories,
+  transactionsOfShare,
   UNCATEGORIZED_KEY,
 } from "./categoryReport";
 import { buildMonthlyOverview } from "./monthlyReport";
@@ -139,6 +141,63 @@ describe("buildCategoryBreakdown", () => {
       "TWD",
     );
     expect(b.slices.map((s) => s.key)).toEqual(["nested"]);
+  });
+});
+
+describe("transactionsOfShare", () => {
+  const amounts = (key: string, kind: "expense" | "income" = "expense") =>
+    transactionsOfShare(txs, categories, kind, key).map((t) => t.amount);
+
+  it("主分類含子分類與主分類本身；含缺匯率的那筆", () => {
+    expect(amounts("food")).toEqual([80, 120, 300, 50, 999]);
+  });
+
+  it("子分類、未細分各自只列自己的", () => {
+    expect(amounts("breakfast")).toEqual([80, 120]);
+    expect(amounts("food:direct")).toEqual([50, 999]);
+  });
+
+  it("未分類含沒選分類與分類已刪；只看該 kind、不含轉帳", () => {
+    expect(amounts(UNCATEGORIZED_KEY)).toEqual([60, 70]);
+    expect(amounts("salary", "income")).toEqual([50000]);
+    expect(amounts("salary")).toEqual([]);
+  });
+
+  it("筆數跟圓餅一致（扣掉缺匯率）", () => {
+    const expense = buildCategoryBreakdown(txs, categories, accounts, "expense", "TWD");
+    for (const slice of expense.slices) {
+      const missing = slice.key === "food" ? 1 : 0;
+      expect(amounts(slice.key)).toHaveLength(slice.count + missing);
+    }
+  });
+
+  it("退款算支出，列在原支出的分類", () => {
+    const refund = tx({ type: "income", amount: 30, categoryId: "transport", refundOfId: "x" });
+    expect(
+      transactionsOfShare([refund], categories, "expense", "transport").map((t) => t.id),
+    ).toEqual([refund.id]);
+    expect(transactionsOfShare([refund], categories, "income", "transport")).toEqual([]);
+  });
+});
+
+describe("splitSubcategories", () => {
+  const expense = buildCategoryBreakdown(txs, categories, accounts, "expense", "TWD");
+  const split = splitSubcategories(expense.slices);
+
+  it("有子分類的主分類拆成子分類＋未細分，跟其他主分類同一層由大到小", () => {
+    expect(split.map((s) => [s.key, s.name, s.amount])).toEqual([
+      ["transport", "transport", 731],
+      ["dinner", "food・dinner", 300],
+      ["breakfast", "food・breakfast", 200],
+      [UNCATEGORIZED_KEY, "未分類", 130],
+      ["fun", "fun", 90],
+      ["food:direct", "food・未細分", 50],
+    ]);
+    expect(split.every((s) => s.children.length === 0)).toBe(true);
+  });
+
+  it("加總不變", () => {
+    expect(split.reduce((sum, s) => sum + s.amount, 0)).toBe(expense.total);
   });
 });
 

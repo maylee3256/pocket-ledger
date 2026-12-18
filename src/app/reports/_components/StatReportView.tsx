@@ -1,8 +1,8 @@
 "use client";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
+import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
 import { Button } from "@/libs/design-system/components/button";
 import { Input } from "@/libs/design-system/components/input";
 import { cn } from "@/libs/shared-library/utils";
@@ -152,7 +152,7 @@ function OverviewSection({ data }: { data: ReportData | undefined }) {
             <div className="flex justify-between border-t pt-2 font-semibold">
               <dt>結餘（{overview.count} 筆）</dt>
               <dd>
-                <Money amount={overview.net} currency={currency} tone="signed" showPlus />
+                <Money amount={overview.net} currency={currency} tone="signed" />
               </dd>
             </div>
           </dl>
@@ -171,30 +171,27 @@ function OverviewSection({ data }: { data: ReportData | undefined }) {
 function TopSection({ data }: { data: ReportData | undefined }) {
   const currency = appConfig.defaultCurrency;
   const top = data ? topExpenses(data.transactions, data.accounts, currency) : [];
-  if (top.length === 0) return null;
+  if (!data || top.length === 0) return null;
 
   return (
     <section aria-labelledby="top-title" className="space-y-2">
       <h2 id="top-title" className="text-sm font-medium text-muted-foreground">
         支出 TOP 3
       </h2>
-      <ol className="divide-y rounded-xl border bg-card px-3">
-        {top.map(({ transaction, amount }) => {
-          const category = data?.categories.find((c) => c.id === transaction.categoryId);
-          return (
-            <li key={transaction.id} className="flex items-center gap-3 py-2 text-sm">
-              <CategoryIcon name={category?.icon} className="size-4 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate">{transaction.note || category?.name || "未分類"}</p>
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  {transaction.date.replaceAll("-", "/")}
-                </p>
-              </div>
-              <Money amount={amount} currency={currency} tone="expense" />
-            </li>
-          );
-        })}
-      </ol>
+      {/* 跟明細同一種交易列：點一下修改、左滑刪除；照金額排名，不分日期 */}
+      <DailyTransactionList
+        flat
+        groups={[
+          {
+            date: "top",
+            transactions: top.map((t) => t.transaction),
+            subtotal: { income: 0, expense: 0, net: 0 },
+          },
+        ]}
+        accountsById={new Map(data.accounts.map((a) => [a.id, a]))}
+        categoriesById={new Map(data.categories.map((c) => [c.id, c]))}
+        projectsById={new Map(data.projects.map((p) => [p.id, p]))}
+      />
     </section>
   );
 }

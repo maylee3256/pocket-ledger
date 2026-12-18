@@ -36,6 +36,11 @@ export interface Account {
   statementDay?: number;
   dueDay?: number;
   /**
+   * 信用卡額度（帳戶幣別整數最小單位）。只有信用卡有；剩餘可用額度 = 額度 − 目前欠款
+   * （dataTransfer/accounts.ts 的 availableCredit）。不查詢、不建索引，舊資料與舊備份沒有這欄仍合法。
+   */
+  creditLimit?: number;
+  /**
    * A02 帳戶群組名稱（使用者自訂，例如日常、儲蓄、投資）；沒有值代表「未分組」。
    * 只存名稱、不另開群組表：群組沒有其他屬性，改名時逐一改帳戶即可；
    * 群組順序由組內帳戶的 sortOrder 決定（見 dataTransfer/accounts.ts 的 groupActiveAccounts）。
@@ -140,6 +145,13 @@ export interface Transaction {
    */
   reconciled?: boolean;
   /**
+   * 信用卡「延後入帳」：帳單期別改用這天歸屬（dataTransfer/creditCardStatement.ts 的 statementDateOf），
+   * 交易日期 date 不變，所以帳戶餘額、報表、日曆都不受影響。只有延後才存（取消延後就刪掉欄位），
+   * 早於或等於 date 時忽略（例如延後後又把交易日期改晚）。轉帳只有這一個欄位，只有信用卡帳單會讀它。
+   * 不查詢、不建索引，沒有升 Dexie 版本；舊資料與舊備份沒有這欄仍合法。
+   */
+  postDate?: ISODate;
+  /**
    * X02 分期：這筆是哪一組分期的第幾期。一組分期在建立時一次產生全部期數（dataTransfer/installments.ts），
    * 每期都是一般的收支，可個別修改或刪除；整組修改、刪除時依 groupId 找回同組的交易。
    * 不查詢、不建索引（分期頁把交易整批讀出來分組），所以沒有升 Dexie 版本。
@@ -166,6 +178,13 @@ export interface Transaction {
    * 不查詢、不建索引，所以沒有升 Dexie 版本。
    */
   settlementForTransferId?: ID;
+  /**
+   * X08 勾選銷帳：對象頁勾選後一起銷帳的那一組共用這個 id（跟往來對象之間的轉帳＋差額收支）。
+   * 差額記在對象帳戶上（收入或支出），讓整組對未結金額的影響為 0；差額的 id 就是這個 id。
+   * 同組有一筆被刪、或被改到影響未結金額時整組解除（dataTransfer/debts.ts 的 releaseDebtClearing）。
+   * 不查詢、不建索引，所以沒有升 Dexie 版本。
+   */
+  debtClearingId?: ID;
   createdAt: number;
   updatedAt: number;
 }

@@ -139,6 +139,7 @@ export function transactionFromTemplate(
   delete tx.time;
   delete tx.feeForTransferId;
   delete tx.settlementForTransferId;
+  delete tx.debtClearingId;
   delete tx.rate;
   delete tx.baseAmount;
   for (const key of Object.keys(tx) as (keyof Transaction)[]) {
@@ -314,6 +315,7 @@ export function ruleFromSubmission(
     "time",
     "feeForTransferId",
     "settlementForTransferId",
+    "debtClearingId",
   ]) {
     delete (template as Record<string, unknown>)[key];
   }

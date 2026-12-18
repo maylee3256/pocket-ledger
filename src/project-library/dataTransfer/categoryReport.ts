@@ -85,6 +85,46 @@ function emptyShare(key: string, name: string, category?: Category): CategorySha
 }
 
 /**
+ * 一筆交易落在圓餅的哪裡：主分類 key（分類 id 或 UNCATEGORIZED_KEY），
+ * 以及子分類層的 key（子分類 id 或 `<主分類 id>:direct`；未分類沒有）。
+ * 只有掛在「真的主分類」底下才算子分類。
+ */
+function placeInBreakdown(
+  tx: Pick<Transaction, "categoryId">,
+  categoryById: ReadonlyMap<ID, Category>,
+) {
+  const category = tx.categoryId ? categoryById.get(tx.categoryId) : undefined;
+  const parent = category?.parentId ? categoryById.get(category.parentId) : undefined;
+  /** 子分類本身；主分類本身或未分類時沒有 */
+  const child = category && parent && !parent.parentId ? category : undefined;
+  const root = child ? parent : category;
+  const rootKey = root?.id ?? UNCATEGORIZED_KEY;
+  const childKey = root ? (child?.id ?? `${root.id}:direct`) : undefined;
+  return { root, child, rootKey, childKey };
+}
+
+/**
+ * 圓餅某一塊（主分類、子分類、「未細分」或未分類）的交易明細，順序照傳入的。
+ * 跟 buildCategoryBreakdown 同一套歸類；含缺匯率沒計入金額的外幣交易（列出來才能點進去補匯率）。
+ * 「其他」是畫面合併出來的，沒有對應的交易。
+ */
+export function transactionsOfShare(
+  transactions: readonly Transaction[],
+  categories: readonly Category[],
+  kind: CategoryKind,
+  shareKey: string,
+): Transaction[] {
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
+  return transactions.filter((tx) => {
+    if (tx.type === "transfer") return false;
+    // T12 退款算支出
+    if ((isRefund(tx) ? "expense" : tx.type) !== kind) return false;
+    const { rootKey, childKey } = placeInBreakdown(tx, categoryById);
+    return rootKey === shareKey || childKey === shareKey;
+  });
+}
+
+/**
  * transactions 應是該月的交易（跟 R01 同一份 listTransactions(monthRange(month)) 結果）。
  */
 export function buildCategoryBreakdown(
@@ -112,13 +152,7 @@ export function buildCategoryBreakdown(
     if (effect.kind !== kind) continue;
     const base = effect.amount;
 
-    const category = tx.categoryId ? categoryById.get(tx.categoryId) : undefined;
-    const parent = category?.parentId ? categoryById.get(category.parentId) : undefined;
-    // 只有掛在「真的主分類」底下才算子分類
-    const isChild = !!category && !!parent && !parent.parentId;
-    const root = isChild ? parent : category;
-
-    const rootKey = root?.id ?? UNCATEGORIZED_KEY;
+    const { root, child: sub, rootKey, childKey } = placeInBreakdown(tx, categoryById);
     let bucket = buckets.get(rootKey);
     if (!bucket) {
       bucket = {
@@ -132,15 +166,14 @@ export function buildCategoryBreakdown(
     bucket.share.amount += base;
     bucket.share.count++;
 
-    if (root) {
-      const childKey = isChild ? category.id : `${root.id}:direct`;
+    if (root && childKey) {
       let child = bucket.children.get(childKey);
       if (!child) {
-        child = isChild
-          ? { share: emptyShare(childKey, category.name, category), sortOrder: category.sortOrder }
+        child = sub
+          ? { share: emptyShare(childKey, sub.name, sub), sortOrder: sub.sortOrder }
           : // 「未細分」同額時排在子分類後面
             { share: emptyShare(childKey, DIRECT_NAME), sortOrder: Number.MAX_SAFE_INTEGER };
-        if (!isChild) child.share.icon = root.icon;
+        if (!sub) child.share.icon = root.icon;
         bucket.children.set(childKey, child);
       }
       child.share.amount += base;
@@ -162,6 +195,26 @@ export function buildCategoryBreakdown(
   });
 
   return { kind, total, count, slices, missingRateCount };
+}
+
+/**
+ * 「拆子分類」檢視：把有子分類的主分類換成它的各子分類＋「未細分」，攤平成同一層，金額由大到小。
+ * 子分類名稱前面加上主分類（「餐飲・早餐」、「餐飲・未細分」），免得不同主分類底下同名的子分類分不出來；
+ * 沒有子分類交易的主分類、未分類照原樣。加總不變（每個主分類的 children 加總本來就等於主分類）。
+ * 同額時保留原本的順序（主分類順序、再子分類順序）。
+ */
+export function splitSubcategories(slices: readonly CategoryShare[]): CategoryShare[] {
+  return slices
+    .flatMap((slice) =>
+      slice.children.length === 0
+        ? [{ ...slice, children: [] }]
+        : slice.children.map((child) => ({
+            ...child,
+            name: `${slice.name}・${child.name}`,
+            children: [],
+          })),
+    )
+    .sort((a, b) => b.amount - a.amount);
 }
 
 /**

@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { cn } from "@/libs/shared-library/utils";
 import Link from "next/link";
 import { ChevronRight, Hash } from "lucide-react";
-import { Money } from "@/components/Money/Money";
+import { kindFlow, Money, MoneyFlowProvider } from "@/components/Money/Money";
 import { appConfig } from "@/project-library/config/appConfig";
 import { sharePercent } from "@/project-library/dataTransfer/categoryReport";
 import type { ReportFilter } from "@/project-library/dataTransfer/customReport";
@@ -64,7 +64,8 @@ export function TagRankingSection({
   };
 
   return (
-    <section aria-labelledby="tag-ranking-title" className="space-y-2">
+    <MoneyFlowProvider flow={kindFlow(kind)}>
+      <section aria-labelledby="tag-ranking-title" className="space-y-2">
       <div className="flex items-center justify-between">
         <h2 id="tag-ranking-title" className="text-sm font-medium text-muted-foreground">
           標籤排行
@@ -163,7 +164,8 @@ export function TagRankingSection({
           {ranking.missingRateCount} 筆外幣{KIND_LABEL[kind]}缺匯率未計入
         </p>
       )}
-    </section>
+      </section>
+    </MoneyFlowProvider>
   );
 }
 
