@@ -29,7 +29,7 @@ export interface MonthCalendarProps {
 }
 
 /**
- * 首頁的日曆檢視（L03）：每格顯示當日支出（主幣別，與列表的日小計同一套算法），
+ * 首頁的月曆（L03）：每格顯示當日支出（主幣別，與列表的日小計同一套算法），
  * 點日期在下方用共用的 DailyTransactionList 列出當日交易，點一下編輯、左滑刪除都照舊。
  * 格子排法在 dataTransfer/calendar.ts（有月初月底、跨年、閏年的測試），這裡只負責畫。
  */
