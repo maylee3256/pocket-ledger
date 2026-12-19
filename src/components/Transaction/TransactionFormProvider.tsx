@@ -222,6 +222,8 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
         extra.push(...released.updated);
         deleteIds = [...deleteIds, ...released.deleteIds];
       }
+      // 暫不指定對象：先存「未指定」對象帳戶（id 在開表單時就固定，重試只會覆蓋同一個）
+      if (submission.counterparty) await source.saveAccount(submission.counterparty);
       await source.saveTransactions([tx, ...extra], { deleteIds });
       setLastAccountId(tx.accountId);
       notifyChanged();
@@ -235,7 +237,12 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
           ? `（銷帳差額${settlement.type === "income" ? "收入" : "支出"} ${formatForDisplay(settlement.amount, currency)}）`
           : "";
       // X07 借還款顯示動作名稱（代墊、收款…），不是「轉帳」
-      const parties = lists ? debtTransferParties(tx, lists.accounts) : undefined;
+      const parties = lists
+        ? debtTransferParties(tx, [
+            ...lists.accounts,
+            ...(submission.counterparty ? [submission.counterparty] : []),
+          ])
+        : undefined;
       const label = parties
         ? debtActionOption(parseDebtEntryNote(tx.note, parties.direction).action).label
         : transactionTypeLabel(tx.type);

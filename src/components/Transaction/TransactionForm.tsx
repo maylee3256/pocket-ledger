@@ -29,6 +29,9 @@ import {
   debtSettlementDifference,
   debtTransferDelta,
   debtTransferParties,
+  findUnassignedCounterparty,
+  isUnassignedCounterparty,
+  UNASSIGNED_COUNTERPARTY,
   type DebtAction,
   type DebtEntryErrors,
 } from "@/project-library/dataTransfer/debts";
@@ -79,6 +82,8 @@ export type TransactionFormSubmission = Extract<
 > & {
   /** X07 銷帳差額；跟 transaction 在同一次寫入 */
   settlement?: Transaction;
+  /** 暫不指定對象時要先存的「未指定」對象（新建或解除封存） */
+  counterparty?: Account;
 };
 
 /** 類型列上「應收應付」的值（X07）：表單自己的模式，存檔時是借還款的轉帳，不是 TransactionType */
@@ -204,9 +209,12 @@ export function TransactionForm({
     const restored = transaction
       ? debtDraftFromTransaction(transaction, accounts, settlementTransaction)
       : undefined;
+    const id = restored?.counterpartyId ?? initialDebt?.counterpartyId ?? "";
+    const selected = accounts.find((a) => a.id === id);
     return {
       action: restored?.action ?? initialDebt?.action ?? "lend",
-      counterpartyId: restored?.counterpartyId ?? initialDebt?.counterpartyId ?? "",
+      // 「未指定」對象在表單上就是「暫不指定」
+      counterpartyId: selected && isUnassignedCounterparty(selected) ? UNASSIGNED_COUNTERPARTY : id,
       settle: restored?.settle ?? false,
       settlementCategoryId: restored?.settlementCategoryId ?? "",
     };
@@ -258,7 +266,11 @@ export function TransactionForm({
     () => debtCounterpartyOptions(accounts, editingDebt?.counterparty.id),
     [accounts, editingDebt],
   );
-  const counterparty = counterpartyOptions.find((a) => a.id === debt.counterpartyId);
+  // 暫不指定：對象是帳戶幣別的「未指定」對象（還沒建過就是 undefined，未結金額當 0）
+  const unassigned = debt.counterpartyId === UNASSIGNED_COUNTERPARTY;
+  const counterparty = unassigned
+    ? account && findUnassignedCounterparty(accounts, account.currency)
+    : counterpartyOptions.find((a) => a.id === debt.counterpartyId);
   /** 對象的未結金額，不含正在修改的這一筆（銷帳要銷的是「這筆之外」的欠款） */
   const balanceOf = (id: ID) =>
     (debtBalances.get(id) ?? 0) -
@@ -266,17 +278,21 @@ export function TransactionForm({
   const outstanding = counterparty ? balanceOf(counterparty.id) : 0;
   // 修改時原本的帳戶即使已封存也列出，表單才選得回原值
   const originalDebtAccount = editingDebt?.account;
-  const debtAccountOptions = counterparty
-    ? [
-        ...debtPaymentAccounts(accounts, counterparty),
-        ...(originalDebtAccount?.archived && originalDebtAccount.currency === counterparty.currency
-          ? [originalDebtAccount]
-          : []),
-      ]
-    : [];
+  // 暫不指定時不限幣別
+  const paymentCurrency = unassigned ? undefined : counterparty;
+  const debtAccountOptions =
+    unassigned || counterparty
+      ? [
+          ...debtPaymentAccounts(accounts, paymentCurrency),
+          ...(originalDebtAccount?.archived &&
+          (!paymentCurrency || originalDebtAccount.currency === paymentCurrency.currency)
+            ? [originalDebtAccount]
+            : []),
+        ]
+      : [];
   const debtAmount =
-    debtMode && counterparty
-      ? evaluateAmountInput(draft.amountInput, counterparty.currency).amount
+    debtMode && (counterparty || unassigned)
+      ? evaluateAmountInput(draft.amountInput, counterparty?.currency ?? accountCurrency).amount
       : undefined;
   const owed = debtSettleableAmount(debt.action, outstanding);
   const settling =
@@ -355,13 +371,17 @@ export function TransactionForm({
 
   /** 對象換了：目前的帳戶幣別不同（或不能用）就改選第一個可用的帳戶 */
   function ensureDebtAccount(counterpartyId: ID) {
-    const next = accounts.find((a) => a.id === counterpartyId);
-    if (!next) return;
+    // 暫不指定：任何幣別的一般帳戶都可以
+    const next =
+      counterpartyId === UNASSIGNED_COUNTERPARTY
+        ? undefined
+        : accounts.find((a) => a.id === counterpartyId);
+    if (!next && counterpartyId !== UNASSIGNED_COUNTERPARTY) return;
     const options = debtPaymentAccounts(accounts, next);
     const current = accounts.find((a) => a.id === draft.accountId);
     const usable =
       !!current &&
-      current.currency === next.currency &&
+      (!next || current.currency === next.currency) &&
       (options.some((a) => a.id === current.id) || current.id === editingDebt?.account?.id);
     if (!usable) selectAccount("accountId", options[0]?.id ?? "");
   }
@@ -370,11 +390,12 @@ export function TransactionForm({
     setDebtMode(true);
     setErrors({});
     setDebtErrors({});
+    // 之前選過的對象保留；沒選過預設暫不指定，避免沒注意就記到第一個對象
     const id = counterpartyOptions.some((a) => a.id === debt.counterpartyId)
       ? debt.counterpartyId
-      : (counterpartyOptions[0]?.id ?? "");
+      : UNASSIGNED_COUNTERPARTY;
     if (id !== debt.counterpartyId) setDebt((d) => ({ ...d, counterpartyId: id }));
-    if (id) ensureDebtAccount(id);
+    ensureDebtAccount(id);
   }
 
   function selectAccount(field: "accountId" | "toAccountId", id: ID) {
@@ -604,6 +625,7 @@ export function TransactionForm({
             state={debt}
             onChange={updateDebt}
             counterparties={counterpartyOptions}
+            counterparty={counterparty}
             outstanding={outstanding}
             balanceOf={balanceOf}
             accountField={
@@ -614,9 +636,13 @@ export function TransactionForm({
                 onChange={(id) => selectAccount("accountId", id)}
                 error={debtErrors.account}
                 hint={
-                  counterparty && debtAccountOptions.length === 0
-                    ? `沒有 ${counterparty.currency} 的帳戶`
-                    : undefined
+                  debtAccountOptions.length > 0
+                    ? undefined
+                    : paymentCurrency
+                      ? `沒有 ${paymentCurrency.currency} 的帳戶`
+                      : unassigned
+                        ? "沒有可用的帳戶"
+                        : undefined
                 }
               />
             }

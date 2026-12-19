@@ -26,7 +26,7 @@ import type {
   TimeOfDay,
   Transaction,
 } from "../interface/ledger";
-import { isDebtAccount, isRegularAccount } from "./accounts";
+import { isDebtAccount, isRegularAccount, nextSortOrder as nextAccountSortOrder } from "./accounts";
 import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./amountInput";
 import { accountBalances } from "./balance";
 import { CONTAINER_CATEGORY_MESSAGE, isCategoryArchived, isContainerCategory } from "./categories";
@@ -229,18 +229,82 @@ export function newCounterparty(input: {
   };
 }
 
-/** 付款／收款可選的帳戶：與對象同幣別、未封存的一般帳戶（不含其他對象與餘額調整帳戶），依 sortOrder */
+/**
+ * 付款／收款可選的帳戶：與對象同幣別、未封存的一般帳戶（不含其他對象與餘額調整帳戶），依 sortOrder。
+ * counterparty 省略（暫不指定對象）時不限幣別：「未指定」對象跟著選到的帳戶幣別走。
+ */
 export function debtPaymentAccounts(
   accounts: readonly Account[],
-  counterparty: Pick<Account, "currency">,
+  counterparty?: Pick<Account, "currency">,
 ): Account[] {
   return accounts
-    .filter((a) => !a.archived && isRegularAccount(a) && a.currency === counterparty.currency)
+    .filter(
+      (a) =>
+        !a.archived &&
+        isRegularAccount(a) &&
+        (!counterparty || a.currency === counterparty.currency),
+    )
     .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1));
+}
+
+/*
+ * 暫不指定對象：記帳當下還不知道是誰（或懶得建對象）時，記到每個幣別一個的「未指定」對象帳戶。
+ * 資料模型不變，它就是一個普通的往來對象，對象頁照常列出未結金額；之後修改那筆紀錄改選真正的對象即可。
+ * 表單上用 UNASSIGNED_COUNTERPARTY 代表這個選項，存檔時才依帳戶幣別找到（或建立）那個對象。
+ */
+
+/** 記帳表單「暫不指定」選項的值（不是帳戶 id） */
+export const UNASSIGNED_COUNTERPARTY = "__unassigned__";
+
+export const UNASSIGNED_COUNTERPARTY_NAME = "未指定";
+
+/** 是不是「未指定」對象（依名稱：使用者自己建的「未指定」也算同一個） */
+export function isUnassignedCounterparty(account: Pick<Account, "type" | "name">): boolean {
+  return (
+    isDebtAccount(account) &&
+    normalizeCounterpartyName(account.name) === UNASSIGNED_COUNTERPARTY_NAME
+  );
+}
+
+/** 某個幣別的「未指定」對象（含封存）；有多個時取 sortOrder 最前的 */
+export function findUnassignedCounterparty(
+  accounts: readonly Account[],
+  currency: CurrencyCode,
+): Account | undefined {
+  return accounts
+    .filter((a) => isUnassignedCounterparty(a) && a.currency === currency)
+    .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1))[0];
+}
+
+/**
+ * 存檔用的「未指定」對象：已有就沿用（封存的會解除封存），沒有就新建。
+ * save 為 true 時呼叫端要在寫入交易前先存這個帳戶。
+ */
+export function resolveUnassignedCounterparty(
+  accounts: readonly Account[],
+  currency: CurrencyCode,
+  create: { id: ID; sortOrder: number },
+): { account: Account; save: boolean } {
+  const existing = findUnassignedCounterparty(accounts, currency);
+  if (existing) {
+    return existing.archived
+      ? { account: { ...existing, archived: false }, save: true }
+      : { account: existing, save: false };
+  }
+  return {
+    account: newCounterparty({
+      id: create.id,
+      name: UNASSIGNED_COUNTERPARTY_NAME,
+      currency,
+      sortOrder: create.sortOrder,
+    }),
+    save: true,
+  };
 }
 
 export interface DebtEntryDraft {
   action: DebtAction;
+  /** 往來對象的帳戶 id；UNASSIGNED_COUNTERPARTY 是暫不指定（存到帳戶幣別的「未指定」對象） */
   counterpartyId: ID;
   /** 付款或收款的一般帳戶 */
   accountId: ID | "";
@@ -328,10 +392,13 @@ export function debtTransferParties(
 /**
  * 記帳表單的對象選單：未封存的往來對象，依 sortOrder。
  * keepId 是修改中交易原本的對象：已封存仍列出，表單才選得回原值。
+ * 「未指定」對象不列：表單用「暫不指定」選項代表它們（UNASSIGNED_COUNTERPARTY）。
  */
 export function debtCounterpartyOptions(accounts: readonly Account[], keepId?: ID): Account[] {
   return accounts
-    .filter((a) => isDebtAccount(a) && (!a.archived || a.id === keepId))
+    .filter(
+      (a) => isDebtAccount(a) && !isUnassignedCounterparty(a) && (!a.archived || a.id === keepId),
+    )
     .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1));
 }
 
@@ -369,6 +436,8 @@ export function debtSettlementDifference(
 export type DebtEntryResult =
   | {
       transaction: Transaction;
+      /** 暫不指定對象時新建（或解除封存）的「未指定」對象；呼叫端要在寫入交易前先存 */
+      counterparty?: Account;
       /** X07 銷帳差額；跟 transaction 在同一次寫入存檔 */
       settlement?: Transaction;
       /** 要在同一次寫入刪掉的交易 id（這次不再需要的舊銷帳差額） */
@@ -377,6 +446,7 @@ export type DebtEntryResult =
     }
   | {
       transaction?: undefined;
+      counterparty?: undefined;
       settlement?: undefined;
       deleteIds?: undefined;
       errors: DebtEntryErrors;
@@ -388,6 +458,8 @@ export interface DebtEntryContext {
   categories?: readonly Category[];
   /** 新增時的 id；有 base 時用 base.id */
   id: ID;
+  /** 暫不指定對象、而這個幣別還沒有「未指定」對象時，新建對象的 id；省略用「交易 id + "-counterparty"」 */
+  counterpartyId?: ID;
   now?: number;
   /** 修改時的原交易：保留 id、createdAt、對帳狀態等表單沒動到的欄位 */
   base?: Transaction;
@@ -414,13 +486,32 @@ export interface DebtEntryContext {
 export function debtEntryFromDraft(draft: DebtEntryDraft, ctx: DebtEntryContext): DebtEntryResult {
   const errors: DebtEntryErrors = {};
   const { base } = ctx;
-  const counterparty = ctx.accounts.find((a) => a.id === draft.counterpartyId);
-  if (!counterparty || !isDebtAccount(counterparty)) errors.counterparty = "找不到這個對象";
+  const unassigned = draft.counterpartyId === UNASSIGNED_COUNTERPARTY;
 
   const account = ctx.accounts.find((a) => a.id === draft.accountId);
   const originalAccount =
     account && (account.id === base?.accountId || account.id === base?.toAccountId);
-  if (!account || !isRegularAccount(account) || (account.archived && !originalAccount)) {
+  const accountUsable =
+    !!account && isRegularAccount(account) && (!account.archived || !!originalAccount);
+
+  // 暫不指定：對象依帳戶幣別決定，所以要先有帳戶
+  let counterparty: Account | undefined;
+  let counterpartyToSave: Account | undefined;
+  if (unassigned) {
+    if (accountUsable) {
+      const resolved = resolveUnassignedCounterparty(ctx.accounts, account.currency, {
+        id: ctx.counterpartyId ?? `${base?.id ?? ctx.id}-counterparty`,
+        sortOrder: nextAccountSortOrder(ctx.accounts),
+      });
+      counterparty = resolved.account;
+      if (resolved.save) counterpartyToSave = resolved.account;
+    }
+  } else {
+    counterparty = ctx.accounts.find((a) => a.id === draft.counterpartyId);
+    if (!counterparty || !isDebtAccount(counterparty)) errors.counterparty = "找不到這個對象";
+  }
+
+  if (!accountUsable) {
     errors.account = "請選擇帳戶";
   } else if (counterparty && account.currency !== counterparty.currency) {
     errors.account = `帳戶幣別要跟對象相同（${counterparty.currency}）`;
@@ -570,7 +661,7 @@ export function debtEntryFromDraft(draft: DebtEntryDraft, ctx: DebtEntryContext)
     if (transaction.tagIds) settlement.tagIds = [...transaction.tagIds];
   }
   const deleteIds = existing && !settlement ? [existing.id] : [];
-  return { transaction, settlement, deleteIds };
+  return { transaction, counterparty: counterpartyToSave, settlement, deleteIds };
 }
 
 /**

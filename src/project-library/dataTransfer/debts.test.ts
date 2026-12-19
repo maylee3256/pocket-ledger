@@ -26,6 +26,8 @@ import {
   suggestedDebtActions,
   summarizeDebts,
   validateCounterparty,
+  findUnassignedCounterparty,
+  UNASSIGNED_COUNTERPARTY,
   type DebtEntryDraft,
 } from "./debts";
 import { sumIncomeExpense, transactionAccountOptions } from "./transactions";
@@ -570,5 +572,84 @@ describe("X08 勾選銷帳", () => {
     expect(changed.transaction.debtClearingId).toBeUndefined();
     expect(changed.deleteIds).toEqual(["c1"]);
     expect(changed.updated.map((t) => t.id).sort()).toEqual([paid.id, taxi.id].sort());
+  });
+});
+
+describe("暫不指定對象", () => {
+  const unassignedDraft = (o: Partial<DebtEntryDraft> = {}) =>
+    draft({ counterpartyId: UNASSIGNED_COUNTERPARTY, ...o });
+
+  it("沒有「未指定」對象時依帳戶幣別新建，交易記到它", () => {
+    const result = debtEntryFromDraft(
+      unassignedDraft({ accountId: "usd-bank", amountInput: "12.5" }),
+      {
+        accounts,
+        id: "t-new",
+        now: 1,
+      },
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.counterparty).toMatchObject({
+      id: "t-new-counterparty",
+      name: "未指定",
+      type: "debt",
+      currency: "USD",
+      initialBalance: 0,
+      archived: false,
+      sortOrder: 4,
+    });
+    expect(result.transaction).toMatchObject({
+      type: "transfer",
+      accountId: "usd-bank",
+      toAccountId: "t-new-counterparty",
+      amount: 1250,
+    });
+  });
+
+  it("已有同幣別的「未指定」對象就沿用，不再新建；封存的會解除封存", () => {
+    const twd = newCounterparty({ id: "u-twd", name: "未指定", currency: "TWD", sortOrder: 9 });
+    const reused = debtEntryFromDraft(unassignedDraft({ action: "collect" }), {
+      accounts: [...accounts, twd],
+      id: "t1",
+    });
+    expect(reused.counterparty).toBeUndefined();
+    expect(reused.transaction).toMatchObject({ accountId: "u-twd", toAccountId: "bank" });
+
+    const archived = { ...twd, archived: true };
+    const revived = debtEntryFromDraft(unassignedDraft(), {
+      accounts: [...accounts, archived],
+      id: "t2",
+    });
+    expect(revived.counterparty).toEqual({ ...twd, archived: false });
+    expect(revived.transaction?.toAccountId).toBe("u-twd");
+  });
+
+  it("沒選帳戶時只報帳戶錯誤，不報對象錯誤", () => {
+    const result = debtEntryFromDraft(unassignedDraft({ accountId: "" }), { accounts, id: "t3" });
+    expect(result.errors).toEqual({ account: "請選擇帳戶" });
+  });
+
+  it("付款帳戶不限幣別；「未指定」對象不列在對象選單，依幣別找得到", () => {
+    const twd = newCounterparty({ id: "u-twd", name: " 未指定 ", currency: "TWD", sortOrder: 9 });
+    const all = [...accounts, twd];
+    expect(debtPaymentAccounts(all).map((a) => a.id)).toEqual(["bank", "usd-bank"]);
+    expect(debtCounterpartyOptions(all).map((a) => a.id)).toEqual(["amy", "bob"]);
+    expect(findUnassignedCounterparty(all, "TWD")?.id).toBe("u-twd");
+    expect(findUnassignedCounterparty(all, "USD")).toBeUndefined();
+  });
+
+  it("修改時可以從「未指定」改成真正的對象", () => {
+    const twd = newCounterparty({ id: "u-twd", name: "未指定", currency: "TWD", sortOrder: 9 });
+    const all = [...accounts, twd];
+    const original = debtEntryFromDraft(unassignedDraft(), {
+      accounts: all,
+      id: "t4",
+    }).transaction!;
+    const moved = debtEntryFromDraft(draft({ counterpartyId: "amy" }), {
+      accounts: all,
+      id: "ignored",
+      base: original,
+    });
+    expect(moved.transaction).toMatchObject({ id: "t4", accountId: "bank", toAccountId: "amy" });
   });
 });

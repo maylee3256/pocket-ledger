@@ -11,6 +11,7 @@ import {
   NEW_DEBT_ACTIONS,
   debtActionOption,
   debtStatus,
+  UNASSIGNED_COUNTERPARTY,
   type DebtAction,
   type DebtEntryErrors,
 } from "@/project-library/dataTransfer/debts";
@@ -20,13 +21,14 @@ import type { Account, Category, ID } from "@/project-library/interface/ledger";
 /** 記帳表單「應收應付」模式的欄位狀態；金額、帳戶、日期、備註等沿用表單草稿 */
 export interface DebtFormState {
   action: DebtAction;
+  /** UNASSIGNED_COUNTERPARTY：暫不指定，存到帳戶幣別的「未指定」對象 */
   counterpartyId: ID | "";
   settle: boolean;
   settlementCategoryId: ID | "";
 }
 
 /**
- * 記帳表單的「應收應付」欄位（X07）：動作、對象、付款／收款帳戶；銷帳只在修改舊紀錄時出現（見 legacySettle）。
+ * 記帳表單的「應收應付」欄位（X07）：動作、對象（可暫不指定）、付款／收款帳戶；銷帳只在修改舊紀錄時出現（見 legacySettle）。
  * 規則都在 dataTransfer/debts.ts；這裡只顯示與收集輸入。帳戶選單由表單傳進來（accountField），
  * 跟其他類型用同一個元件。
  */
@@ -34,6 +36,7 @@ export function DebtFields({
   state,
   onChange,
   counterparties,
+  counterparty,
   outstanding,
   balanceOf,
   accountField,
@@ -48,7 +51,10 @@ export function DebtFields({
 }: {
   state: DebtFormState;
   onChange: (patch: Partial<DebtFormState>) => void;
+  /** 對象選單（不含「未指定」對象，它們用「暫不指定」選項代表） */
   counterparties: readonly Account[];
+  /** 選中的對象；暫不指定時是帳戶幣別的「未指定」對象，還沒建過就是 undefined */
+  counterparty?: Account;
   /** 選中對象的未結金額（不含正在修改的這一筆）：正＝對方欠我，負＝我欠對方 */
   outstanding: number;
   /** 對象選單顯示用的未結金額 */
@@ -73,23 +79,12 @@ export function DebtFields({
 }) {
   const counterpartyId = useId();
   const formatForDisplay = useAmountFormatter();
-  const counterparty = counterparties.find((a) => a.id === state.counterpartyId);
+  const unassigned = state.counterpartyId === UNASSIGNED_COUNTERPARTY;
   const option = debtActionOption(state.action);
   const actionOptions = DEBT_ACTION_OPTIONS.filter(
     (o) => NEW_DEBT_ACTIONS.includes(o.value) || o.value === keepAction,
   );
   const canSettle = !!legacySettle && (state.action === "collect" || state.action === "repay");
-
-  if (counterparties.length === 0) {
-    return (
-      <div className="space-y-2 rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-        <p>還沒有往來對象。先新增一個對象（例如公司、朋友），再回來記代墊或收款。</p>
-        <Link href="/debts" className="font-medium text-primary underline-offset-4 hover:underline">
-          到應收應付新增對象
-        </Link>
-      </div>
-    );
-  }
 
   return (
     <>
@@ -131,6 +126,7 @@ export function DebtFields({
           <option value="" disabled>
             請選擇對象
           </option>
+          <option value={UNASSIGNED_COUNTERPARTY}>暫不指定</option>
           {counterparties.map((a) => {
             const balance = balanceOf(a.id);
             const status = debtStatus(balance);
@@ -143,9 +139,25 @@ export function DebtFields({
             );
           })}
         </select>
+        {unassigned && (
+          <p className="text-xs text-muted-foreground">
+            先記到「未指定」，之後修改這筆紀錄就能改成真正的對象。
+            {counterparties.length === 0 && (
+              <>
+                {" "}
+                <Link
+                  href="/debts"
+                  className="font-medium text-primary underline-offset-4 hover:underline"
+                >
+                  新增對象
+                </Link>
+              </>
+            )}
+          </p>
+        )}
         {counterparty && (
           <p className="text-xs text-muted-foreground">
-            目前{DEBT_STATUS_LABELS[debtStatus(outstanding)]}
+            {unassigned ? "「未指定」" : ""}目前{DEBT_STATUS_LABELS[debtStatus(outstanding)]}
             {outstanding !== 0 && (
               <>
                 {" "}
