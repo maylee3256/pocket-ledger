@@ -90,9 +90,10 @@ export function BudgetAlerts() {
               {a.level === "over" ? (
                 <>
                   {" "}
-                  預算 <Money amount={a.available} currency={currency} />
+                  超支 <Money amount={-a.remaining} currency={currency} />
+                  {" / "}
+                  <Money amount={a.available} currency={currency} />
                   <CarryOverNote carryOver={a.carryOver} />
-                  ，已超支 <Money amount={-a.remaining} currency={currency} />
                 </>
               ) : (
                 <>
@@ -117,9 +118,7 @@ export function BudgetAlerts() {
 /** X06：額度含結轉時註明，數字才對得上預算頁的上限 */
 function CarryOverNote({ carryOver }: { carryOver: number }) {
   if (carryOver === 0) return null;
-  return (
-    <span className="text-muted-foreground">（含{carryOver > 0 ? "上月剩餘" : "上月超支"}）</span>
-  );
+  return <span className="text-muted-foreground">（含結轉）</span>;
 }
 
 /** 今天所在的月份；掛載後才有值，回到前景時更新（App 可能整晚停在背景、隔月才打開） */
