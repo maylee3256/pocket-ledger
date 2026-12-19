@@ -24,6 +24,11 @@ export interface LedgerSource {
   saveAccount(account: Account): Promise<void>;
 
   listCategories(): Promise<Category[]>;
+  /**
+   * 新增或更新（同 id 覆蓋）。存的是子分類，而它的主分類自己還有交易或週期規則時
+   * （主分類第一次有子分類），同一個交易內把那些紀錄搬到「〇〇（其他）」子分類
+   * （dataTransfer/categories.ts 的容器規則）。名稱等規則由呼叫端先用 validateCategory 檢查。
+   */
   saveCategory(category: Category): Promise<void>;
   /** 使用這個分類的交易筆數（categoryId 相符）；有交易的分類只能封存不能刪 */
   countCategoryTransactions(categoryId: ID): Promise<number>;
@@ -37,6 +42,7 @@ export interface LedgerSource {
    * 分類合併（C02）：fromId 的交易全部改成 toId、子分類搬到 toId 底下、
    * 週期規則與預算引用 fromId 的改成 toId，最後封存 fromId。規則見 dataTransfer/categoryMerge.ts。
    * 全部在同一個交易內完成，任何一步失敗都不改任何資料；不合法時丟 CategoryRuleError。
+   * A 帶著子分類合到沒有子分類的 B 時，B 原有（與 A 帶來）的交易與週期規則搬到「B（其他）」。
    */
   mergeCategory(fromId: ID, toId: ID): Promise<CategoryMergeResult>;
 
@@ -101,6 +107,7 @@ export interface LedgerSource {
   /**
    * D04 匯入：一次新增帳戶、分類、專案與交易（同 id 覆蓋），全部在同一個交易內完成；
    * 任何一筆不合法（LedgerIntegrityError）或寫入失敗，都不改任何資料。跟 importAll 不同，不會清掉現有資料。
+   * 匯入的子分類掛在既有主分類下、而那個主分類自己有紀錄時，比照 saveCategory 搬到「〇〇（其他）」。
    */
   importRecords(records: LedgerImportRecords): Promise<void>;
 

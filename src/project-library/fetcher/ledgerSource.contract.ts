@@ -152,6 +152,78 @@ export function runLedgerSourceContract(
         expect(await source.listCategories()).toHaveLength(2);
       });
 
+      describe("容器規則：有子分類的主分類不能有紀錄", () => {
+        it("主分類第一次有子分類時，原有交易與週期規則搬到「〇〇（其他）」，預算不動", async () => {
+          await source.importAll({
+            ...emptyBackup(),
+            accounts: [account({ id: "cash" })],
+            categories: [category({ id: "food", name: "餐飲", icon: "utensils" })],
+            transactions: [
+              tx({ id: "t1", categoryId: "food", updatedAt: 1 }),
+              tx({ id: "t2", categoryId: "food", amount: 80, updatedAt: 1 }),
+            ],
+            budgets: [
+              { id: "b", name: "餐費", categoryLimits: [{ categoryId: "food", limit: 5000 }] },
+            ],
+            recurring: [
+              {
+                id: "r",
+                frequency: "monthly",
+                interval: 1,
+                nextDate: "2027-01-01",
+                template: { type: "expense", amount: 100, accountId: "cash", categoryId: "food" },
+              },
+            ],
+          });
+
+          await source.saveCategory(category({ id: "lunch", name: "午餐", parentId: "food" }));
+
+          const other = (await source.listCategories()).find((c) => c.id === "food-other");
+          expect(other).toEqual({
+            id: "food-other",
+            name: "餐飲（其他）",
+            kind: "expense",
+            archived: false,
+            parentId: "food",
+            sortOrder: 1,
+            icon: "utensils",
+          });
+          expect(await source.countCategoryTransactions("food")).toBe(0);
+          const moved = await source.listTransactions();
+          expect(moved.map((t) => t.categoryId)).toEqual(["food-other", "food-other"]);
+          expect(moved.every((t) => t.updatedAt > 1)).toBe(true);
+          const { recurring, budgets } = await source.exportAll();
+          expect(recurring[0].template.categoryId).toBe("food-other");
+          expect(budgets[0].categoryLimits).toEqual([{ categoryId: "food", limit: 5000 }]);
+        });
+
+        it("主分類沒有自己的紀錄時，新增子分類不會多建「其他」", async () => {
+          await source.saveCategory(category({ id: "food" }));
+          await source.saveCategory(category({ id: "lunch", parentId: "food" }));
+          await source.saveTransaction(tx({ id: "t1", categoryId: "lunch" }));
+          await source.saveCategory(category({ id: "cafe", parentId: "food", sortOrder: 1 }));
+          expect((await source.listCategories()).map((c) => c.id).sort()).toEqual([
+            "cafe",
+            "food",
+            "lunch",
+          ]);
+        });
+
+        it("匯入的子分類掛到有交易的既有主分類下，也會搬到「〇〇（其他）」", async () => {
+          await source.saveCategory(category({ id: "food", name: "餐飲" }));
+          await source.saveTransaction(tx({ id: "t1", categoryId: "food" }));
+          await source.importRecords({
+            accounts: [],
+            categories: [category({ id: "lunch", name: "午餐", parentId: "food" })],
+            projects: [],
+            transactions: [tx({ id: "t2", categoryId: "lunch" })],
+          });
+          expect(await source.countCategoryTransactions("food")).toBe(0);
+          expect(await source.countCategoryTransactions("food-other")).toBe(1);
+          expect(await source.countCategoryTransactions("lunch")).toBe(1);
+        });
+      });
+
       describe("合併（C02）", () => {
         beforeEach(async () => {
           await source.importAll(mergeBackup());
@@ -194,21 +266,26 @@ export function runLedgerSourceContract(
           expect(await source.countCategoryTransactions("dining")).toBe(1);
         });
 
-        it("子分類可以合併回自己的主分類", async () => {
-          await source.mergeCategory("lunch", "food");
-          expect(await source.countCategoryTransactions("food")).toBe(2);
-          expect(await byId("lunch")).toMatchObject({ archived: true, parentId: "food" });
-        });
-
-        it("有子分類的主分類：子分類搬到 B 底下，子分類的交易不動", async () => {
+        it("有子分類的主分類：子分類搬到 B 底下，子分類的交易不動；B 原有與 A 帶來的交易搬到「B（其他）」", async () => {
           const before = await totals();
           const result = await source.mergeCategory("food", "dining");
-          expect(result).toEqual({ movedTransactions: 1, movedChildIds: ["lunch"] });
+          expect(result).toEqual({
+            movedTransactions: 1,
+            movedChildIds: ["lunch", "cafe", "snack"],
+          });
           expect(await totals()).toEqual(before);
           expect(await byId("lunch")).toMatchObject({ parentId: "dining", archived: false });
           expect(await source.countCategoryTransactions("lunch")).toBe(1);
           expect(await source.countCategoryTransactions("food")).toBe(0);
           expect(await byId("food")).toMatchObject({ archived: true });
+          // dining 變成容器：自己的 d1 與 food 帶來的 f1 都改到新的子分類
+          expect(await source.countCategoryTransactions("dining")).toBe(0);
+          expect(await byId("dining-other")).toMatchObject({
+            name: "飲食（其他）",
+            parentId: "dining",
+            archived: false,
+          });
+          expect(await source.countCategoryTransactions("dining-other")).toBe(2);
         });
 
         it("週期規則與預算方案引用 A 的改成 B（同時有 B 時金額相加），其他不動", async () => {
@@ -231,6 +308,9 @@ export function runLedgerSourceContract(
           ["traffic", "old"],
           ["traffic", "snack"],
           ["food", "cafe"],
+          // 容器分類不能記帳：沒有子分類的分類不能合到有子分類的主分類，包括子分類合回自己的主分類
+          ["traffic", "food"],
+          ["lunch", "food"],
           ["traffic", "missing"],
           ["missing", "dining"],
         ])("不合法的合併 %s → %s 被拒絕，資料完全不變", async (from, to) => {
@@ -1190,7 +1270,10 @@ function tx(overrides: Partial<Transaction> = {}): Transaction {
   return merged;
 }
 
-/** 合併測試用：支出主分類 food（子分類 lunch）、dining（子分類 cafe、已封存的 snack）、traffic、已封存的 old */
+/**
+ * 合併測試用：支出主分類 food（子分類 lunch、cafe、已封存的 snack）、沒有子分類的 dining、traffic、已封存的 old。
+ * food 自己還有一筆 f1：模擬容器規則之前留下、記在有子分類主分類上的舊交易。
+ */
 function mergeBackup(): LedgerBackup {
   return {
     ...emptyBackup(),
@@ -1198,9 +1281,9 @@ function mergeBackup(): LedgerBackup {
     categories: [
       category({ id: "food", sortOrder: 0 }),
       category({ id: "lunch", parentId: "food", sortOrder: 0 }),
+      category({ id: "cafe", parentId: "food", sortOrder: 1 }),
+      category({ id: "snack", parentId: "food", sortOrder: 2, archived: true }),
       category({ id: "dining", sortOrder: 1 }),
-      category({ id: "cafe", parentId: "dining", sortOrder: 0 }),
-      category({ id: "snack", parentId: "dining", sortOrder: 1, archived: true }),
       category({ id: "traffic", sortOrder: 2 }),
       category({ id: "old", sortOrder: 3, archived: true }),
       category({ id: "salary", kind: "income", sortOrder: 0 }),

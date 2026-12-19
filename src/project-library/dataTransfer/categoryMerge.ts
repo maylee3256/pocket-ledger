@@ -1,5 +1,10 @@
 import type { Budget, Category, ID, RecurringRule } from "../interface/ledger";
-import { CategoryRuleError, isCategoryArchived, nextSortOrder } from "./categories";
+import {
+  CategoryRuleError,
+  isCategoryArchived,
+  isContainerCategory,
+  nextSortOrder,
+} from "./categories";
 import { compareBySortOrder } from "./transactionQuery";
 
 /**
@@ -9,6 +14,7 @@ import { compareBySortOrder } from "./transactionQuery";
  * - A、B 必須同為支出或收入，且不是同一個分類。
  * - B 不能是已封存的分類（含主分類封存而一併視為封存的子分類）：合併後的交易應該還能在記帳選單選到。
  * - B 可以是子分類，交易就直接掛在該子分類。
+ * - 沒有子分類的 A 不能合到有子分類的主分類（容器分類不能記帳），要選 B 的某個子分類。
  * - A 是有子分類的主分類時，子分類跟著搬到 B 底下成為 B 的子分類（保留各自的封存狀態，
  *   排到 B 現有子分類之後）。這時 B 必須是主分類，因為分類最多兩層；B 也不能是 A 自己的子分類
  *   （這條已被「B 必須是主分類」涵蓋）。
@@ -47,6 +53,11 @@ export function planCategoryMerge(
   const children = categories.filter((c) => c.parentId === from.id).sort(compareBySortOrder);
   if (children.length > 0 && to.parentId) {
     throw new CategoryRuleError("這個分類底下有子分類，只能合併到主分類（分類最多兩層）");
+  }
+  // 容器分類不能記帳：沒有子分類的 A 只能合到 B 的某個子分類。
+  // A 本身有子分類時可以合到任何主分類（子分類搬過去，A 自己若有舊紀錄由資料來源搬到「B（其他）」）
+  if (children.length === 0 && isContainerCategory(to.id, categories)) {
+    throw new CategoryRuleError(`「${to.name}」底下有子分類，請合併到其中一個子分類`);
   }
 
   const start = nextSortOrder(categories, to.kind, to.id);

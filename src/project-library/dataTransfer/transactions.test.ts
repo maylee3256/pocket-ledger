@@ -99,9 +99,15 @@ describe("transactionFromDraft：支出與收入", () => {
     expect(transaction?.amount).toBe(1999);
   });
 
-  it("主分類可以直接選", () => {
-    const { transaction } = transactionFromDraft(draft({ categoryId: "food" }), ctx());
-    expect(transaction?.categoryId).toBe("food");
+  it("沒有子分類的主分類可以直接選；有子分類的主分類不行，要選子分類", () => {
+    const { transaction } = transactionFromDraft(
+      draft({ type: "income", categoryId: "salary", amountInput: "100" }),
+      ctx(),
+    );
+    expect(transaction?.categoryId).toBe("salary");
+    expect(transactionFromDraft(draft({ categoryId: "food" }), ctx()).errors?.categoryId).toBe(
+      "這個分類底下有子分類，請選擇子分類",
+    );
   });
 
   it("建立收入", () => {
@@ -272,6 +278,15 @@ describe("transactionFromDraft：修改既有交易", () => {
       createdAt: 100,
       updatedAt: NOW,
     });
+  });
+
+  it("舊交易原本記在有子分類的主分類上，沒換分類時照樣可存", () => {
+    const legacy: Transaction = { ...existing, categoryId: "food" };
+    const d = draftFromTransaction(legacy, accounts);
+    expect(transactionFromDraft(d, ctx(legacy)).transaction?.categoryId).toBe("food");
+    expect(transactionFromDraft(d, ctx(existing)).errors?.categoryId).toBe(
+      "這個分類底下有子分類，請選擇子分類",
+    );
   });
 
   it("改成轉帳時清掉分類；改回收支時清掉轉入帳戶", () => {

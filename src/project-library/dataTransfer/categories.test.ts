@@ -7,8 +7,11 @@ import {
   CategoryRuleError,
   countCategoryReferences,
   isCategoryArchived,
+  isContainerCategory,
   moveCategory,
   nextSortOrder,
+  otherChildName,
+  planOtherChild,
   selectableCategories,
   validateCategory,
 } from "./categories";
@@ -226,5 +229,54 @@ describe("countCategoryReferences", () => {
         ],
       }),
     ).toEqual({ recurringCount: 1, budgetCount: 1 });
+  });
+});
+
+describe("容器規則", () => {
+  it("有子分類（含已封存的子分類）的主分類是容器；子分類、沒有子分類的主分類、不存在的 id 不是", () => {
+    expect(isContainerCategory("food", sample)).toBe(true);
+    expect(isContainerCategory("salary", sample)).toBe(true);
+    expect(isContainerCategory("traffic", sample)).toBe(false);
+    expect(isContainerCategory("lunch", sample)).toBe(false);
+    expect(isContainerCategory("missing", sample)).toBe(false);
+    const onlyArchivedChild = [cat({ id: "a" }), cat({ id: "a1", parentId: "a", archived: true })];
+    expect(isContainerCategory("a", onlyArchivedChild)).toBe(true);
+  });
+
+  it("「其他」子分類名稱：主分類名稱加（其他），超過長度上限時只叫「其他」", () => {
+    expect(otherChildName(" 餐飲 ")).toBe("餐飲（其他）");
+    expect(otherChildName("一二三四五六七八九十一二三四五六七")).toBe("其他");
+  });
+
+  it("planOtherChild：建立新的子分類，沿用主分類的圖示，排在同層最後", () => {
+    const parent = cat({ id: "food", name: "餐飲", icon: "utensils", sortOrder: 1 });
+    expect(planOtherChild(parent, sample)).toEqual({
+      created: true,
+      child: {
+        id: "food-other",
+        name: "餐飲（其他）",
+        kind: "expense",
+        archived: false,
+        parentId: "food",
+        sortOrder: 3,
+        icon: "utensils",
+      },
+    });
+  });
+
+  it("planOtherChild：已有同名、未封存的子分類就沿用；id 被占用時換一個", () => {
+    const parent = cat({ id: "food", name: "餐飲" });
+    const existing = cat({ id: "x", name: "餐飲（其他）", parentId: "food" });
+    expect(planOtherChild(parent, [parent, existing])).toEqual({ child: existing, created: false });
+
+    const archived = cat({
+      id: "food-other",
+      name: "餐飲（其他）",
+      parentId: "food",
+      archived: true,
+    });
+    const { child, created } = planOtherChild(parent, [parent, archived]);
+    expect(created).toBe(true);
+    expect(child.id).toBe("food-other-2");
   });
 });

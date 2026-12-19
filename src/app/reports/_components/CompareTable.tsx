@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { Fragment, useState } from "react";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money } from "@/components/Money/Money";
+import { IncludeToggle } from "./IncludeToggle";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
 import {
@@ -143,12 +144,11 @@ function StatRow({
       >
         <div className="flex items-center gap-1.5">
           {onToggleIncluded && (
-            <input
-              type="checkbox"
-              checked={included}
-              onChange={onToggleIncluded}
-              aria-label={`${row.name}納入合計與平均`}
-              className="size-3.5 shrink-0 accent-primary"
+            <IncludeToggle
+              name={row.name}
+              included={included}
+              onToggle={onToggleIncluded}
+              className="p-0.5"
             />
           )}
           {expandable ? (

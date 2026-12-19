@@ -29,7 +29,7 @@ import type {
 import { isDebtAccount, isRegularAccount } from "./accounts";
 import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./amountInput";
 import { accountBalances } from "./balance";
-import { isCategoryArchived } from "./categories";
+import { CONTAINER_CATEGORY_MESSAGE, isCategoryArchived, isContainerCategory } from "./categories";
 import { convertAmount, normalizeRateInput, RATE_INPUT_HINT } from "./currency";
 import { LedgerIntegrityError, isValidTimeOfDay } from "./ledgerIntegrity";
 import { normalizeTagIds } from "./tags";
@@ -467,6 +467,11 @@ export function debtEntryFromDraft(draft: DebtEntryDraft, ctx: DebtEntryContext)
       isCategoryArchived(category, ctx.categories!)
     ) {
       errors.settlementCategory = "這個分類已封存，請改選其他分類";
+    } else if (
+      category.id !== ctx.existingSettlement?.categoryId &&
+      isContainerCategory(category.id, ctx.categories!)
+    ) {
+      errors.settlementCategory = CONTAINER_CATEGORY_MESSAGE;
     }
     if (counterparty && counterparty.currency !== primaryCurrency) {
       rate = normalizeRateInput(draft.rateInput ?? "");
@@ -740,6 +745,8 @@ export function clearDebtEntries(
       errors.category = `請選擇差額的${kindLabel}分類`;
     } else if (isCategoryArchived(category, ctx.categories)) {
       errors.category = "這個分類已封存，請改選其他分類";
+    } else if (isContainerCategory(category.id, ctx.categories)) {
+      errors.category = CONTAINER_CATEGORY_MESSAGE;
     }
     if (counterparty && counterparty.currency !== primaryCurrency) {
       rate = normalizeRateInput(draft.rateInput ?? "");

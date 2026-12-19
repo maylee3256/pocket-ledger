@@ -132,6 +132,13 @@ describe("planBatchCategoryChange", () => {
       expect(() => planBatchCategoryChange(["lunch"], all, categories, id)).toThrow(BatchEditError);
     }
   });
+
+  it("目標是有子分類的主分類：整批不合法，要選子分類", () => {
+    const withChild = [...categories, category("food-lunch", { parentId: "food" })];
+    expect(() => planBatchCategoryChange(["lunch"], all, withChild, "food")).toThrow(
+      /底下有子分類/,
+    );
+  });
 });
 
 describe("planBatchAccountChange", () => {

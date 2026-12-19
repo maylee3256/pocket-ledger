@@ -17,7 +17,7 @@
  * - 復原：三種操作都留下原樣（previous / removed），可在提示出現時復原一次（見 TransactionDeletionProvider）。
  */
 import type { Account, Category, ID, Transaction } from "../interface/ledger";
-import { isCategoryArchived } from "./categories";
+import { isCategoryArchived, isContainerCategory } from "./categories";
 import { debtClearingAfterEdit, releaseDebtClearing } from "./debts";
 import { LedgerIntegrityError } from "./ledgerIntegrity";
 import { planTransactionDeletion, type TransactionDeletionPlan } from "./transactionDeletion";
@@ -154,6 +154,9 @@ export function planBatchCategoryChange(
   if (!category) throw new BatchEditError("找不到這個分類，請重新選擇");
   if (isCategoryArchived(category, categories)) {
     throw new BatchEditError(`分類「${category.name}」已封存，請改選其他分類`);
+  }
+  if (isContainerCategory(category.id, categories)) {
+    throw new BatchEditError(`「${category.name}」底下有子分類，請選擇子分類`);
   }
 
   const byId = new Map(transactions.map((t) => [t.id, t]));

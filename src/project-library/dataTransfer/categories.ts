@@ -9,6 +9,9 @@ import { compareBySortOrder } from "./transactionQuery";
  * 封存規則：主分類封存時，底下子分類一律「視為封存」（不出現在記帳選單），
  * 但不改子分類本身的 archived 欄位；主分類取消封存後，子分類回到各自原本的狀態。
  * 這樣封存／取消封存主分類是一次寫入，不會把使用者單獨封存過的子分類意外放出來。
+ *
+ * 容器規則：有子分類的主分類只當群組，不能記帳（isContainerCategory）。主分類第一次有子分類時，
+ * 資料來源會把它原有的交易與週期規則搬到「〇〇（其他）」子分類（planOtherChild）。
  */
 
 export interface CategoryNode {
@@ -99,6 +102,55 @@ export function selectableCategories(
   return buildCategoryTree(categories, kind)
     .filter((node) => !node.category.archived)
     .map((node) => ({ ...node, children: node.children.filter((c) => !c.archived) }));
+}
+
+/**
+ * 容器分類：底下有子分類（含已封存的子分類）的主分類。
+ * 容器分類本身不能記帳，交易、週期規則都要記在子分類上；預算、篩選選主分類則代表含全部子分類。
+ */
+export function isContainerCategory(
+  id: ID,
+  categories: readonly Pick<Category, "id" | "parentId">[],
+): boolean {
+  const self = categories.find((c) => c.id === id);
+  if (!self || self.parentId) return false;
+  return categories.some((c) => c.parentId === id);
+}
+
+export const CONTAINER_CATEGORY_MESSAGE = "這個分類底下有子分類，請選擇子分類";
+
+/** 主分類原本的紀錄搬去的子分類名稱：「餐飲（其他）」，太長時只叫「其他」 */
+export function otherChildName(parentName: string): string {
+  const name = `${parentName.trim()}（其他）`;
+  return name.length <= CATEGORY_NAME_MAX_LENGTH ? name : "其他";
+}
+
+/**
+ * 主分類有了子分類之後，它自己原有的紀錄要搬到「〇〇（其他）」子分類。
+ * 已有同名、未封存的子分類就沿用；否則建一個新的（id 由主分類 id 推出，避免資料來源要自己產生亂數 id）。
+ */
+export function planOtherChild(
+  parent: Category,
+  categories: readonly Category[],
+): { child: Category; created: boolean } {
+  const name = otherChildName(parent.name);
+  const existing = categories.find(
+    (c) => c.parentId === parent.id && !c.archived && c.name.trim() === name,
+  );
+  if (existing) return { child: existing, created: false };
+
+  let id = `${parent.id}-other`;
+  for (let n = 2; categories.some((c) => c.id === id); n++) id = `${parent.id}-other-${n}`;
+  const child: Category = {
+    id,
+    name,
+    kind: parent.kind,
+    archived: false,
+    parentId: parent.id,
+    sortOrder: nextSortOrder(categories, parent.kind, parent.id),
+  };
+  if (parent.icon) child.icon = parent.icon;
+  return { child, created: true };
 }
 
 /** 新分類排在同層最後 */

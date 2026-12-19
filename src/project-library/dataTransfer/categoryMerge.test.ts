@@ -25,16 +25,19 @@ const sample: Category[] = [
   cat({ id: "salary", kind: "income", sortOrder: 0 }),
 ];
 
+/** dining 沒有子分類的版本 */
+const withoutDiningChildren = sample.filter((c) => c.parentId !== "dining");
+
 describe("planCategoryMerge", () => {
   it("沒有子分類：只封存 A", () => {
-    const plan = planCategoryMerge("traffic", "dining", sample);
-    expect(plan.categories).toEqual([cat({ id: "traffic", sortOrder: 3, archived: true })]);
+    const plan = planCategoryMerge("dining", "traffic", withoutDiningChildren);
+    expect(plan.categories).toEqual([cat({ id: "dining", sortOrder: 1, archived: true })]);
     expect(plan.movedChildIds).toEqual([]);
   });
 
-  it("可以合併到子分類，也可以把子分類合併回主分類", () => {
+  it("可以合併到子分類，包括同一個主分類底下的另一個子分類", () => {
     expect(planCategoryMerge("traffic", "cafe", sample).to.id).toBe("cafe");
-    expect(planCategoryMerge("lunch", "food", sample).categories).toEqual([
+    expect(planCategoryMerge("lunch", "breakfast", sample).categories).toEqual([
       cat({ id: "lunch", parentId: "food", sortOrder: 1, archived: true }),
     ]);
   });
@@ -68,6 +71,9 @@ describe("planCategoryMerge", () => {
     // 有子分類只能合併到主分類（最多兩層），包含自己的子分類
     ["food", "cafe", /最多兩層/],
     ["food", "lunch", /最多兩層/],
+    // 容器分類不能記帳：沒有子分類的 A 只能合到 B 的子分類，包括子分類合回自己的主分類
+    ["traffic", "food", /底下有子分類/],
+    ["lunch", "food", /底下有子分類/],
     ["missing", "food", /找不到要合併/],
     ["food", "missing", /找不到合併的目標/],
   ])("拒絕 %s → %s", (from, to, message) => {
@@ -84,11 +90,10 @@ describe("planCategoryMerge", () => {
 
 describe("categoryMergeTargets", () => {
   it("只列合法目標，依分類樹順序", () => {
+    // 有子分類的主分類（food、dining）不是沒有子分類的 A 的合法目標
     expect(categoryMergeTargets("traffic", sample).map((c) => c.id)).toEqual([
-      "food",
       "breakfast",
       "lunch",
-      "dining",
       "cafe",
     ]);
     expect(categoryMergeTargets("food", sample).map((c) => c.id)).toEqual(["dining", "traffic"]);

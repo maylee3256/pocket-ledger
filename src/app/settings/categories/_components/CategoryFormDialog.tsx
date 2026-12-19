@@ -19,6 +19,7 @@ import {
   buildCategoryTree,
   CATEGORY_NAME_MAX_LENGTH,
   nextSortOrder,
+  otherChildName,
   validateCategory,
 } from "@/project-library/dataTransfer/categories";
 import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
@@ -78,6 +79,22 @@ export function CategoryFormDialog({
       cancelled = true;
     };
   }, [source, existing]);
+
+  // 改掛到某個主分類底下時，那個主分類自己原有的交易會被資料來源搬到「〇〇（其他）」，先查筆數提示使用者
+  const joinsParent = parentId !== "" && parentId !== existing?.parentId;
+  const [parentTx, setParentTx] = useState<{ id: ID; count: number } | null>(null);
+  useEffect(() => {
+    if (!joinsParent) return;
+    let cancelled = false;
+    source
+      .countCategoryTransactions(parentId)
+      .then((count) => !cancelled && setParentTx({ id: parentId, count }));
+    return () => {
+      cancelled = true;
+    };
+  }, [source, parentId, joinsParent]);
+  const parentTxCount = joinsParent && parentTx?.id === parentId ? parentTx.count : 0;
+  const selectedParent = categories.find((c) => c.id === parentId);
 
   const childCount = existing ? categories.filter((c) => c.parentId === existing.id).length : 0;
   // 可選的主分類：同 kind、本身是主分類、不是自己；封存的只在目前就是它時才列出
@@ -177,6 +194,12 @@ export function CategoryFormDialog({
             {childCount > 0 && (
               <span className="block text-xs text-muted-foreground">
                 底下有 {childCount} 個子分類，不能改成子分類。
+              </span>
+            )}
+            {parentTxCount > 0 && selectedParent && (
+              <span className="block text-xs text-muted-foreground">
+                「{selectedParent.name}」原有 {parentTxCount} 筆交易，存檔後會搬到子分類「
+                {otherChildName(selectedParent.name)}」；有子分類的主分類不能直接記帳。
               </span>
             )}
           </label>

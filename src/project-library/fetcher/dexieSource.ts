@@ -9,7 +9,12 @@ import { removeTagFromRecurring, removeTagId, sortTags } from "../dataTransfer/t
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { refundSourcesToSync, syncRefunds } from "../dataTransfer/refunds";
-import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
+import {
+  assertCanDeleteCategory,
+  countCategoryReferences,
+  isContainerCategory,
+  planOtherChild,
+} from "../dataTransfer/categories";
 import {
   assertCanDeleteProject,
   compareProjects,
@@ -34,6 +39,7 @@ import type {
   Account,
   Budget,
   Category,
+  ID,
   LedgerBackup,
   Project,
   RecurringRule,
@@ -89,6 +95,30 @@ export function createDexieSource(
 ): LedgerSource & { db: LedgerDB } {
   const db = new LedgerDB(options.dbName, options.dexieOptions);
 
+  /**
+   * 主分類有子分類之後，把它自己的交易與週期規則搬到「〇〇（其他）」子分類（容器規則見 categories.ts）。
+   * 要在含 categories、transactions、recurring 的讀寫交易內呼叫。
+   */
+  async function moveContainerRecords(parentId: ID | undefined, now: number) {
+    if (!parentId) return;
+    const all = await db.categories.toArray();
+    if (!isContainerCategory(parentId, all)) return;
+    const ownCount = await db.transactions.where("categoryId").equals(parentId).count();
+    // 規則通常只有幾筆，不建索引，整表讀出來找
+    const rules = (await db.recurring.toArray()).filter((r) => r.template.categoryId === parentId);
+    if (ownCount === 0 && rules.length === 0) return;
+    const { child, created } = planOtherChild(
+      all.find((c) => c.id === parentId)!,
+      all,
+    );
+    if (created) await db.categories.put(child);
+    await db.transactions
+      .where("categoryId")
+      .equals(parentId)
+      .modify({ categoryId: child.id, updatedAt: now });
+    await db.recurring.bulkPut(rules.map((r) => remapRecurringCategory(r, parentId, child.id)!));
+  }
+
   return {
     db,
 
@@ -104,7 +134,11 @@ export function createDexieSource(
       return (await db.categories.toArray()).sort(compareBySortOrder);
     },
     async saveCategory(category) {
-      await db.categories.put(category);
+      // 新增子分類時，主分類原有的紀錄在同一個讀寫交易內搬到「〇〇（其他）」
+      await db.transaction("rw", [db.categories, db.transactions, db.recurring], async () => {
+        await db.categories.put(category);
+        await moveContainerRecords(category.parentId, Date.now());
+      });
     },
     async countCategoryTransactions(categoryId) {
       return db.transactions.where("categoryId").equals(categoryId).count();
@@ -150,6 +184,8 @@ export function createDexieSource(
             .map((r) => remapRecurringCategory(r, fromId, toId))
             .filter((r) => r !== null);
           await db.recurring.bulkPut(recurring);
+          // A 帶著子分類合到沒有子分類的 B：B 變成容器，B 原有（與 A 帶來）的紀錄搬到「B（其他）」
+          await moveContainerRecords(toId, now);
           return { movedTransactions, movedChildIds: plan.movedChildIds };
         },
       );
@@ -308,13 +344,18 @@ export function createDexieSource(
       // 所有表在同一個讀寫交易：任何一步失敗 Dexie 會整個回滾，不會只建了帳戶沒寫交易
       await db.transaction(
         "rw",
-        [db.accounts, db.categories, db.projects, db.transactions, db.tags],
+        [db.accounts, db.categories, db.projects, db.transactions, db.tags, db.recurring],
         async () => {
           await db.accounts.bulkPut([...records.accounts]);
           await db.categories.bulkPut([...records.categories]);
           await db.projects.bulkPut([...records.projects]);
           await db.tags.bulkPut([...(records.tags ?? [])]);
           await db.transactions.bulkPut([...records.transactions]);
+          // 匯入的子分類讓既有主分類第一次有子分類時，主分類原有的紀錄搬到「〇〇（其他）」
+          const now = Date.now();
+          for (const parentId of new Set(records.categories.map((c) => c.parentId))) {
+            await moveContainerRecords(parentId, now);
+          }
         },
       );
     },

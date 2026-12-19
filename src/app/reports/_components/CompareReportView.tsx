@@ -20,6 +20,7 @@ import {
 import { formatCompactAmountForDisplay } from "@/project-library/dataTransfer/money";
 import { todayISO } from "@/project-library/dataTransfer/transactions";
 import { CompareTable } from "./CompareTable";
+import { IncludeToggle } from "./IncludeToggle";
 import { ReportFilterBar } from "./ReportFilterBar";
 import { SegmentedToggle } from "./SegmentedToggle";
 import { useReportData } from "./useReportData";
@@ -293,21 +294,22 @@ function CategoryStatRow({
   const currency = appConfig.defaultCurrency;
   const expandable = row.children.length > 0;
   return (
-    <li className="flex items-start gap-2">
-      <input
-        type="checkbox"
-        checked={included}
-        onChange={() => onToggleIncluded(row.key)}
-        aria-label={`${row.name}納入合計與平均`}
-        className="mt-3.5 size-4 shrink-0 accent-primary"
-      />
-      <div className={cn("min-w-0 flex-1", !included && "opacity-50")}>
+    <li className="min-w-0">
+      <div className="flex items-center gap-2">
+        <IncludeToggle
+          name={row.name}
+          included={included}
+          onToggle={() => onToggleIncluded(row.key)}
+        />
         <button
           type="button"
           aria-expanded={expandable ? open : undefined}
           disabled={!expandable}
           onClick={onToggle}
-          className="flex w-full items-center gap-2 py-2 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-2 py-2 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+            !included && "opacity-50",
+          )}
         >
           <CategoryIcon name={row.icon} className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{row.name}</span>
@@ -326,34 +328,33 @@ function CategoryStatRow({
             )}
           />
         </button>
-        {open && expandable && (
-          <ul className="mb-2 divide-y rounded-lg bg-muted/50 px-2 text-xs">
-            {row.children.map((child) => (
-              <li
-                key={child.key}
-                className={cn(
-                  "flex items-center gap-2 py-1.5",
-                  (!included || excluded.has(child.key)) && "opacity-50",
-                )}
-              >
-                <input
-                  type="checkbox"
-                  checked={included && !excluded.has(child.key)}
-                  disabled={!included}
-                  onChange={() => onToggleIncluded(child.key)}
-                  aria-label={`${child.name}納入合計與平均`}
-                  className="size-3.5 shrink-0 accent-primary"
-                />
-                <span className="min-w-0 flex-1 truncate">{child.name}</span>
-                <span className="text-muted-foreground">
-                  平均 <Money amount={child.average} currency={currency} />
-                </span>
-                <Money amount={child.total} currency={currency} />
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
+      {open && expandable && (
+        <ul className="mb-2 ml-8 divide-y rounded-lg bg-muted/50 px-2 text-xs">
+          {row.children.map((child) => (
+            <li
+              key={child.key}
+              className={cn(
+                "flex items-center gap-2 py-1.5",
+                (!included || excluded.has(child.key)) && "opacity-50",
+              )}
+            >
+              <IncludeToggle
+                name={child.name}
+                included={included && !excluded.has(child.key)}
+                disabled={!included}
+                onToggle={() => onToggleIncluded(child.key)}
+                className="p-0.5"
+              />
+              <span className="min-w-0 flex-1 truncate">{child.name}</span>
+              <span className="text-muted-foreground">
+                平均 <Money amount={child.average} currency={currency} />
+              </span>
+              <Money amount={child.total} currency={currency} />
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   );
 }

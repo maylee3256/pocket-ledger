@@ -311,6 +311,30 @@ describe("planMozeImport：對應規則", () => {
     expect(result.balanceChecks.every((c) => c.expected === c.actual)).toBe(true);
   });
 
+  it("同一個主類別有些列沒填子類別：那些交易放進「〇〇（其他）」子分類（有子分類的主分類不能記帳）", () => {
+    const csv = [
+      "帳戶,幣種,記錄類型,主類別,子類別,金額,手續費,折扣,名稱,商家,日期,時間,專案,描述,標籤,對象",
+      "錢包,TWD,初始金額,,,0,,,,,,,,,,",
+      "錢包,TWD,支出,餐飲,,-50,0,0,,,2025/08/01,12:00,,,,",
+      "錢包,TWD,支出,餐飲,午餐,-120,0,0,,,2025/08/01,12:30,,,,",
+      "錢包,TWD,支出,雜項,,-30,0,0,,,2025/08/01,13:00,,,,",
+    ].join("\n");
+    let seq = 0;
+    const { records } = planMozeImport(parseMozeCsv(csv), EMPTY, {
+      primaryCurrency: "TWD",
+      newId: () => `id${++seq}`,
+      now: 0,
+    });
+    const paths = records.transactions
+      .map((t) => [t.amount, categoryPath(records.categories, t.categoryId)])
+      .sort((x, y) => Number(x[0]) - Number(y[0]));
+    expect(paths).toEqual([
+      [30, "雜項"],
+      [50, "餐飲 › 餐飲（其他）"],
+      [120, "餐飲 › 午餐"],
+    ]);
+  });
+
   it("給匯率時外幣收支存 rate／baseAmount，新外幣帳戶設估值匯率", () => {
     const { records, summary } = plan(
       EMPTY,

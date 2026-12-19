@@ -57,7 +57,11 @@ import type {
 import type { LedgerImportRecords } from "../fetcher/LedgerSource";
 import { isDebtAccount, isRegularAccount, nextSortOrder as nextAccountSortOrder } from "./accounts";
 import { accountBalances } from "./balance";
-import { nextSortOrder as nextCategorySortOrder } from "./categories";
+import {
+  isContainerCategory,
+  nextSortOrder as nextCategorySortOrder,
+  planOtherChild,
+} from "./categories";
 import { suggestCategoryIcon } from "./categoryIconSuggestion";
 import { convertAmount, normalizeRateInput } from "./currency";
 import { parseCsv } from "./csv";
@@ -1031,6 +1035,29 @@ export function planMozeImport(
     expected: expected.get(account.id)!,
     actual: actual.get(account.id)!,
   }));
+
+  // 容器規則（categories.ts）：Moze 同一個主類別可能有些列沒填子類別、有些列有。
+  // 主分類最後有子分類時，記在主分類本身的交易改到「〇〇（其他）」子分類
+  const otherChildOf = new Map<ID, ID>();
+  for (const tx of transactions) {
+    const id = tx.categoryId;
+    if (!id || !isContainerCategory(id, allCategories)) continue;
+    let otherId = otherChildOf.get(id);
+    if (!otherId) {
+      const { child, created } = planOtherChild(
+        allCategories.find((c) => c.id === id)!,
+        allCategories,
+      );
+      if (created) {
+        child.id = newId();
+        allCategories.push(child);
+        newCategories.push(child);
+      }
+      otherId = child.id;
+      otherChildOf.set(id, otherId);
+    }
+    tx.categoryId = otherId;
+  }
 
   const typeCounts = new Map<string, number>();
   for (const row of rows) {

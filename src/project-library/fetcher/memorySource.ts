@@ -8,7 +8,12 @@ import { removeTagFromRecurring, removeTagId, sortTags } from "../dataTransfer/t
 import { migrateBackup } from "../dataTransfer/backupMigration";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { refundSourcesToSync, syncRefunds } from "../dataTransfer/refunds";
-import { assertCanDeleteCategory, countCategoryReferences } from "../dataTransfer/categories";
+import {
+  assertCanDeleteCategory,
+  countCategoryReferences,
+  isContainerCategory,
+  planOtherChild,
+} from "../dataTransfer/categories";
 import {
   assertCanDeleteProject,
   compareProjects,
@@ -74,6 +79,23 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
     tags = toMap(backup.tags);
   }
 
+  /**
+   * 主分類有子分類之後，把它自己的交易與週期規則搬到「〇〇（其他）」子分類（容器規則見 categories.ts）。
+   * 跟 Dexie 版的 moveContainerRecords 同一套規則。
+   */
+  function moveContainerRecords(parentId: ID | undefined, now: number) {
+    if (!parentId) return;
+    const all = values(categories);
+    if (!isContainerCategory(parentId, all)) return;
+    const own = values(transactions).filter((t) => t.categoryId === parentId);
+    const rules = values(recurring).filter((r) => r.template.categoryId === parentId);
+    if (own.length === 0 && rules.length === 0) return;
+    const { child, created } = planOtherChild(categories.get(parentId)!, all);
+    if (created) categories.set(child.id, child);
+    own.forEach((t) => transactions.set(t.id, { ...t, categoryId: child.id, updatedAt: now }));
+    rules.forEach((r) => recurring.set(r.id, remapRecurringCategory(r, parentId, child.id)!));
+  }
+
   const source: LedgerSource = {
     async listAccounts() {
       return values(accounts).sort(compareBySortOrder);
@@ -88,6 +110,7 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
     },
     async saveCategory(category) {
       categories.set(category.id, structuredClone(category));
+      moveContainerRecords(category.parentId, Date.now());
     },
     async countCategoryTransactions(categoryId) {
       return [...transactions.values()].filter((t) => t.categoryId === categoryId).length;
@@ -121,6 +144,8 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       plan.categories.forEach((c) => categories.set(c.id, structuredClone(c)));
       nextBudgets.forEach((b) => budgets.set(b.id, b));
       nextRecurring.forEach((r) => recurring.set(r.id, r));
+      // A 帶著子分類合到沒有子分類的 B：B 變成容器，B 原有（與 A 帶來）的紀錄搬到「B（其他）」
+      moveContainerRecords(toId, now);
       return { movedTransactions: txs.length, movedChildIds: plan.movedChildIds };
     },
 
@@ -239,6 +264,11 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       for (const c of records.categories) categories.set(c.id, structuredClone(c));
       for (const p of records.projects) projects.set(p.id, structuredClone(p));
       for (const t of records.transactions) transactions.set(t.id, structuredClone(t));
+      // 匯入的子分類讓既有主分類第一次有子分類時，主分類原有的紀錄搬到「〇〇（其他）」
+      const now = Date.now();
+      for (const parentId of new Set(records.categories.map((c) => c.parentId))) {
+        moveContainerRecords(parentId, now);
+      }
     },
 
     async exportAll() {

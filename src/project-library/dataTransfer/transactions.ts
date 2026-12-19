@@ -17,7 +17,13 @@ import type {
 import { isRegularAccount, selectableAccounts } from "./accounts";
 import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./amountInput";
 import { convertAmount, normalizeRateInput, RATE_INPUT_HINT } from "./currency";
-import { buildCategoryTree, isCategoryArchived, type CategoryNode } from "./categories";
+import {
+  buildCategoryTree,
+  CONTAINER_CATEGORY_MESSAGE,
+  isCategoryArchived,
+  isContainerCategory,
+  type CategoryNode,
+} from "./categories";
 import { DEFAULT_FEE_CATEGORY_ID } from "./defaultLedgerData";
 import { isValidTimeOfDay } from "./ledgerIntegrity";
 import { normalizeTagIds } from "./tags";
@@ -248,7 +254,10 @@ export function findDebtSettlement(
  */
 export function defaultFeeCategoryId(categories: readonly Category[]): ID | "" {
   const usable = (c: Category | undefined) =>
-    !!c && c.kind === "expense" && !isCategoryArchived(c, categories);
+    !!c &&
+    c.kind === "expense" &&
+    !isCategoryArchived(c, categories) &&
+    !isContainerCategory(c.id, categories);
   const byId = categories.find((c) => c.id === DEFAULT_FEE_CATEGORY_ID);
   if (usable(byId)) return byId!.id;
   return categories.find((c) => c.name.trim() === "手續費" && usable(c))?.id ?? "";
@@ -414,6 +423,12 @@ export function transactionFromDraft(
       errors.categoryId = "請選擇分類";
     } else if (category.id !== base.categoryId && isCategoryArchived(category, ctx.categories)) {
       errors.categoryId = "這個分類已封存，請改選其他分類";
+    } else if (
+      category.id !== base.categoryId &&
+      isContainerCategory(category.id, ctx.categories)
+    ) {
+      // 舊交易原本就記在主分類上、這次沒換分類時照樣放行，跟封存的例外一致
+      errors.categoryId = CONTAINER_CATEGORY_MESSAGE;
     }
   }
 
@@ -442,6 +457,11 @@ export function transactionFromDraft(
       isCategoryArchived(category, ctx.categories)
     ) {
       errors.feeCategoryId = "這個分類已封存，請改選其他分類";
+    } else if (
+      category.id !== ctx.existingFee?.categoryId &&
+      isContainerCategory(category.id, ctx.categories)
+    ) {
+      errors.feeCategoryId = CONTAINER_CATEGORY_MESSAGE;
     }
   }
 

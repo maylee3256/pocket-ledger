@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { Check } from "lucide-react";
 import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
@@ -18,8 +18,9 @@ const chipClass =
 
 /**
  * 單選分類（記帳、手續費、銷帳差額、批次改分類共用）：
- * 主分類是圖示格子，選了有子分類的主分類，子分類會在那一列下方換行列出，不會超出畫面。
- * 子分類面板的第一個選項是主分類本身（不細分）。
+ * 主分類是圖示格子。有子分類的主分類只是群組、不能直接選（categories.ts 的容器規則），
+ * 點了會在那一列下方換行列出子分類，不會超出畫面；沒有子分類的主分類點了就選取。
+ * 舊交易原本就記在有子分類的主分類上時，子分類面板會多列一個「（不細分）」顯示目前的值。
  */
 export function CategoryPicker({
   tree,
@@ -34,29 +35,39 @@ export function CategoryPicker({
   label: string;
   disabled?: boolean;
 }) {
-  const rootIndex = tree.findIndex(
+  // 使用者點開、但還沒選子分類的主分類；沒有時展開目前值所在的主分類
+  const [expandedId, setExpandedId] = useState<ID | null>(null);
+  const valueIndex = tree.findIndex(
     (n) => n.category.id === value || n.children.some((c) => c.id === value),
   );
-  const selectedNode = rootIndex >= 0 ? tree[rootIndex] : undefined;
+  const expandedIndex = expandedId ? tree.findIndex((n) => n.category.id === expandedId) : -1;
+  const openIndex = expandedIndex >= 0 ? expandedIndex : valueIndex;
+  const openNode = openIndex >= 0 ? tree[openIndex] : undefined;
   const panelAfter =
-    selectedNode && selectedNode.children.length > 0
-      ? Math.min(Math.floor(rootIndex / COLUMNS) * COLUMNS + COLUMNS, tree.length) - 1
+    openNode && openNode.children.length > 0
+      ? Math.min(Math.floor(openIndex / COLUMNS) * COLUMNS + COLUMNS, tree.length) - 1
       : -1;
+
+  function select(id: ID) {
+    setExpandedId(null);
+    onChange(id);
+  }
 
   return (
     <div role="group" aria-label={label} className="grid grid-cols-5 gap-x-1 gap-y-2">
-      {tree.map(({ category }, index) => (
+      {tree.map(({ category, children }, index) => (
         <Fragment key={category.id}>
           <button
             type="button"
-            aria-pressed={selectedNode?.category.id === category.id}
+            aria-pressed={valueIndex === index}
+            aria-expanded={children.length > 0 ? openIndex === index : undefined}
             disabled={disabled}
-            onClick={() => onChange(category.id)}
+            onClick={() => (children.length > 0 ? setExpandedId(category.id) : select(category.id))}
             className="group flex min-w-0 flex-col items-center gap-1 rounded-lg py-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
           >
             <CategoryBadge
               color={categoryColor(category)}
-              className="size-10 ring-offset-2 ring-offset-background group-aria-pressed:ring-2 group-aria-pressed:ring-foreground"
+              className="size-10 ring-offset-2 ring-offset-background group-aria-expanded:ring-2 group-aria-expanded:ring-foreground/30 group-aria-pressed:ring-2 group-aria-pressed:ring-foreground"
             >
               <CategoryIcon name={category.icon} className="size-5" />
             </CategoryBadge>
@@ -64,38 +75,28 @@ export function CategoryPicker({
               {category.name}
             </span>
           </button>
-          {index === panelAfter && selectedNode && (
+          {index === panelAfter && openNode && (
             <div
               role="group"
-              aria-label={`${selectedNode.category.name}的子分類`}
+              aria-label={`${openNode.category.name}的子分類`}
               className="col-span-5 flex flex-wrap gap-2 rounded-xl bg-muted/60 p-2"
             >
-              <button
-                type="button"
-                aria-pressed={value === selectedNode.category.id}
-                disabled={disabled}
-                onClick={() => onChange(selectedNode.category.id)}
-                className={chipClass}
-              >
-                <span className="truncate">{selectedNode.category.name}（不細分）</span>
-              </button>
-              {selectedNode.children.map((child) => (
+              {value === openNode.category.id && (
+                <button type="button" aria-pressed disabled={disabled} className={chipClass}>
+                  <span className="truncate">{openNode.category.name}（不細分）</span>
+                </button>
+              )}
+              {openNode.children.map((child) => (
                 <button
                   key={child.id}
                   type="button"
                   aria-pressed={value === child.id}
                   disabled={disabled}
-                  onClick={() => onChange(child.id)}
+                  onClick={() => select(child.id)}
                   className={chipClass}
                 >
-                  <CategoryBadge
-                    color={categoryColor(child, selectedNode.category)}
-                    className="size-5"
-                  >
-                    <CategoryIcon
-                      name={child.icon ?? selectedNode.category.icon}
-                      className="size-3"
-                    />
+                  <CategoryBadge color={categoryColor(child, openNode.category)} className="size-5">
+                    <CategoryIcon name={child.icon ?? openNode.category.icon} className="size-3" />
                   </CategoryBadge>
                   <span className="truncate">{child.name}</span>
                 </button>
