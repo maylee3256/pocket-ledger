@@ -17,30 +17,26 @@ export default function Page() {
       <StorageStatus />
       <BackupSection />
       <CategoriesLink />
-      <ProjectsLink description="旅行、裝修等跨分類的收支" />
+      <ProjectsLink />
       <FeatureLink
         href="/tags"
         icon={Hash}
         label="標籤"
-        description="一筆可貼多個，例如報帳、生日；搜尋可依標籤篩選"
       />
       <FeatureLink
         href="/recurring"
         icon={Repeat}
         label="週期交易"
-        description="房租、訂閱等，開啟 App 時自動記到今天"
       />
       <FeatureLink
         href="/installments"
         icon={CalendarRange}
         label="分期"
-        description="信用卡分期等，輸入總額與期數，一次記好每一期"
       />
       <FeatureLink
         href="/budgets"
         icon={PiggyBank}
         label="預算"
-        description="預算方案：每月總額與各分類金額，接近上限時提示"
       />
       <DebtsLink />
       <CsvImportLink />

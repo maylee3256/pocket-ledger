@@ -12,9 +12,6 @@ export function DebtsLink() {
         <HandCoins className="size-5 text-primary" aria-hidden />
         <span className="flex min-w-0 flex-1 flex-col">
           <span>應收應付</span>
-          <span className="text-xs font-normal text-muted-foreground">
-            代墊與收款，每個對象的未結金額
-          </span>
         </span>
         <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
       </Link>

@@ -12,9 +12,6 @@ export function CsvImportLink() {
         <FileInput className="size-5 text-primary" aria-hidden />
         <span className="flex min-w-0 flex-1 flex-col">
           <span>從其他記帳 App 匯入</span>
-          <span className="text-xs font-normal text-muted-foreground">
-            匯入 CSV，自動建立帳戶、分類與專案
-          </span>
         </span>
         <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
       </Link>
