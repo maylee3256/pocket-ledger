@@ -11,6 +11,8 @@
  *   缺匯率的舊外幣交易不計入，回報筆數讓畫面標示。
  * - 每月重新計算：已用金額不存在任何地方，每次都依「選的月份」從交易即時算出，換月自然歸零。
  * - 提示：已用 ≥ 上限 × alertPercent%（預設 80%）是「接近上限」；超過上限是「已超支」；剛好用完算接近上限。
+ *   門檻每個方案一個，但總額（Budget.totalAlertOff）與每個分類（BudgetCategoryLimit.alertOff）可各自關閉門檻提醒：
+ *   關閉的那一行不會變成「接近上限」，超過上限仍是「已超支」。
  *
  * ## X06 結轉
  * 結轉只用在分類，每個分類各自開關（BudgetCategoryLimit.rolloverSince）；總額不結轉，每月重新計算。
@@ -83,6 +85,12 @@ export function validateBudget(budget: Budget): void {
   ) {
     throw new BudgetRuleError("結轉起始月份不正確");
   }
+  if (
+    (budget.totalAlertOff !== undefined && budget.totalAlertOff !== true) ||
+    budget.categoryLimits.some((l) => l.alertOff !== undefined && l.alertOff !== true)
+  ) {
+    throw new BudgetRuleError("門檻提醒設定不正確");
+  }
   const { alertPercent } = budget;
   if (
     alertPercent !== undefined &&
@@ -101,6 +109,8 @@ export interface BudgetLine {
   categoryIds?: ReadonlySet<ID>;
   /** X06 這一行的結轉起始月；沒有＝不結轉 */
   rolloverSince?: MonthKey;
+  /** 關閉門檻提醒：不會是 "warning"，超支仍是 "over" */
+  alertOff?: true;
 }
 
 export const TOTAL_LINE_KEY = "total";
@@ -110,23 +120,26 @@ export const TOTAL_LINE_KEY = "total";
  * 已刪除的分類（不在 categories 裡）仍會列出，只算得到那個 id 本身。
  */
 export function budgetLines(
-  budget: Pick<Budget, "totalLimit" | "categoryLimits">,
+  budget: Pick<Budget, "totalLimit" | "categoryLimits" | "totalAlertOff">,
   categories: readonly Pick<Category, "id" | "parentId">[],
 ): BudgetLine[] {
   const lines: BudgetLine[] = [];
   // 總額不結轉
-  if (budget.totalLimit !== undefined)
-    lines.push({ key: TOTAL_LINE_KEY, limit: budget.totalLimit });
+  if (budget.totalLimit !== undefined) {
+    const total: BudgetLine = { key: TOTAL_LINE_KEY, limit: budget.totalLimit };
+    lines.push(budget.totalAlertOff ? { ...total, alertOff: true } : total);
+  }
   const order = new Map(categories.map((c, i) => [c.id, i]));
   const sorted = [...budget.categoryLimits].sort(
     (a, b) =>
       (order.get(a.categoryId) ?? Number.MAX_SAFE_INTEGER) -
       (order.get(b.categoryId) ?? Number.MAX_SAFE_INTEGER),
   );
-  for (const { categoryId, limit, rolloverSince } of sorted) {
+  for (const { categoryId, limit, rolloverSince, alertOff } of sorted) {
     const ids = new Set<ID>([categoryId]);
     for (const c of categories) if (c.parentId === categoryId) ids.add(c.id);
-    lines.push(withRollover({ key: categoryId, limit, categoryIds: ids }, rolloverSince));
+    const line = withRollover({ key: categoryId, limit, categoryIds: ids }, rolloverSince);
+    lines.push(alertOff ? { ...line, alertOff: true } : line);
   }
   return lines;
 }
@@ -187,10 +200,17 @@ export interface BudgetContext {
   primaryCurrency: CurrencyCode;
 }
 
-/** 依已用與上限決定提示等級；用整數比較，不經過浮點數百分比 */
-export function budgetLevel(spent: number, limit: number, alertPercent: number): BudgetLevel {
+/**
+ * 依已用與上限決定提示等級；用整數比較，不經過浮點數百分比。
+ * alertPercent 為 null＝關閉門檻提醒，只分「正常」與「已超支」。
+ */
+export function budgetLevel(
+  spent: number,
+  limit: number,
+  alertPercent: number | null,
+): BudgetLevel {
   if (spent > limit) return "over";
-  if (spent * 100 >= limit * alertPercent) return "warning";
+  if (alertPercent !== null && spent * 100 >= limit * alertPercent) return "warning";
   return "ok";
 }
 
@@ -266,7 +286,7 @@ export function evaluateBudgetLine(
     remaining: available - spent,
     // 額度 ≤ 0（結轉扣光了）時不除以 0，視為已用完
     percent: available > 0 ? Math.floor((spent * 100) / available) : 100,
-    level: budgetLevel(spent, available, budgetAlertPercent(budget)),
+    level: budgetLevel(spent, available, line.alertOff ? null : budgetAlertPercent(budget)),
     missingRateCount,
   };
 }

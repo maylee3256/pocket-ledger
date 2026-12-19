@@ -223,6 +223,11 @@ function BudgetLineRow({
               結轉
             </span>
           )}
+          {line.alertOff && (
+            <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal text-muted-foreground">
+              不提醒
+            </span>
+          )}
         </span>
         <span
           className={cn(
@@ -253,12 +258,14 @@ function BudgetLineRow({
           )}
           style={{ width: `${Math.min(percent, 100)}%` }}
         />
-        {/* 提示門檻的刻度 */}
-        <div
-          className="absolute inset-y-0 w-px bg-foreground/30"
-          style={{ left: `${alertAt}%` }}
-          aria-hidden
-        />
+        {/* 提示門檻的刻度；關閉門檻提醒的行不畫 */}
+        {!line.alertOff && (
+          <div
+            className="absolute inset-y-0 w-px bg-foreground/30"
+            style={{ left: `${alertAt}%` }}
+            aria-hidden
+          />
+        )}
       </div>
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="text-muted-foreground">

@@ -200,6 +200,29 @@ describe("提示等級", () => {
     expect(over).toMatchObject({ level: "over", percent: 333, remaining: -700 });
   });
 
+  it("關閉門檻提醒的行：不會是接近上限，超支仍是超支；其他行照門檻", () => {
+    expect(budgetLevel(9999, 10000, null)).toBe("ok");
+    expect(budgetLevel(10000, 10000, null)).toBe("ok");
+    expect(budgetLevel(10001, 10000, null)).toBe("over");
+    const plan = budget({
+      totalLimit: 1000,
+      totalAlertOff: true,
+      categoryLimits: [
+        { categoryId: "lunch", limit: 900, alertOff: true },
+        { categoryId: "traffic", limit: 100, alertOff: true },
+        { categoryId: "food", limit: 1000 },
+      ],
+    });
+    const txs = [tx({ id: "l", amount: 850 }), tx({ id: "t", amount: 150, categoryId: "traffic" })];
+    expect(line(plan, txs, ctx())).toMatchObject({ level: "ok", percent: 100 });
+    expect(line(plan, txs, ctx(), "lunch")).toMatchObject({ level: "ok", percent: 94 });
+    expect(line(plan, txs, ctx(), "traffic")).toMatchObject({ level: "over" });
+    expect(line(plan, txs, ctx(), "food")).toMatchObject({ level: "warning" });
+    expect(
+      budgetAlerts(evaluateBudgets([plan], txs, ctx())).map((a) => `${a.line.key}:${a.level}`),
+    ).toEqual(["traffic:over", "food:warning"]);
+  });
+
   it("budgetAlerts：攤平所有方案的行，只留接近與超支，超支在前、同等級依百分比", () => {
     const statuses = evaluateBudgets(
       [
@@ -250,6 +273,14 @@ describe("validateBudget", () => {
       categoryPlan(
         {},
         { categoryLimits: [{ categoryId: "food", limit: 1, rolloverSince: "2026-13" }] },
+      ),
+    ],
+    ["總額提醒設定格式錯", budget({ totalAlertOff: false as unknown as true })],
+    [
+      "分類提醒設定格式錯",
+      categoryPlan(
+        {},
+        { categoryLimits: [{ categoryId: "food", limit: 1, alertOff: 1 as unknown as true }] },
       ),
     ],
   ])("%s 被拒絕", (_, b) => {

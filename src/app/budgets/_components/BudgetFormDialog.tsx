@@ -24,6 +24,7 @@ import {
   DEFAULT_BUDGET_ALERT_PERCENT,
   DEFAULT_BUDGET_NAME,
   subcategoryOverflow,
+  TOTAL_LINE_KEY,
   validateBudget,
 } from "@/project-library/dataTransfer/budgets";
 import { buildCategoryTree, isCategoryArchived } from "@/project-library/dataTransfer/categories";
@@ -42,7 +43,7 @@ const cleanAmount = (input: string) => input.replace(/[,\s]/g, "");
 
 /**
  * 新增或編輯預算方案：名稱、總金額（選填）、各主分類／子分類金額（留空＝不納入管理）、
- * 提示門檻、結轉、刪除。子分類加總超過主分類時提醒，但仍可儲存。
+ * 提示門檻（總額與每個分類可各自關閉）、結轉、刪除。子分類加總超過主分類時提醒，但仍可儲存。
  */
 export function BudgetFormDialog({
   budget,
@@ -87,6 +88,21 @@ export function BudgetFormDialog({
   // 已經在結轉的沿用原本的起始月；這次才開啟的從本月開始，不把之前的剩餘一次帶進來
   const rolloverSinceFor = (key: string) =>
     rollover.has(key) ? (originalRollover.get(key) ?? dayjs().format("YYYY-MM")) : undefined;
+  /** 關閉門檻提醒的行：分類 id，或總額用 TOTAL_LINE_KEY */
+  const [alertOff, setAlertOff] = useState<ReadonlySet<string>>(
+    () =>
+      new Set([
+        ...(budget?.totalAlertOff ? [TOTAL_LINE_KEY] : []),
+        ...(budget?.categoryLimits ?? []).filter((l) => l.alertOff).map((l) => l.categoryId),
+      ]),
+  );
+  const toggleAlert = (key: string, on: boolean) =>
+    setAlertOff((s) => {
+      const next = new Set(s);
+      if (on) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -181,17 +197,21 @@ export function BudgetFormDialog({
         if (!category) continue;
         const limit = amountFromInput(cleanAmount(input), currency);
         if (limit === null) throw new Error(`「${category.name}」的金額要是大於 0 的金額`);
+        const entry: BudgetCategoryLimit = { categoryId, limit };
         const rolloverSince = rolloverSinceFor(categoryId);
-        categoryLimits.push(
-          rolloverSince ? { categoryId, limit, rolloverSince } : { categoryId, limit },
-        );
+        if (rolloverSince) entry.rolloverSince = rolloverSince;
+        if (alertOff.has(categoryId)) entry.alertOff = true;
+        categoryLimits.push(entry);
       }
       const draft: Budget = {
         id: budget?.id ?? newId(),
         name: name.trim() || DEFAULT_BUDGET_NAME,
         categoryLimits,
       };
-      if (totalLimit !== undefined) draft.totalLimit = totalLimit;
+      if (totalLimit !== undefined) {
+        draft.totalLimit = totalLimit;
+        if (alertOff.has(TOTAL_LINE_KEY)) draft.totalAlertOff = true;
+      }
       const alertPercent = Number(alertInput);
       // 預設值不存欄位
       if (alertPercent !== DEFAULT_BUDGET_ALERT_PERCENT) draft.alertPercent = alertPercent;
@@ -220,6 +240,26 @@ export function BudgetFormDialog({
     </label>
   );
 
+  /** 門檻提醒勾選：預設勾選；沒填金額時停用 */
+  const alertToggle = (key: string, label: string, enabled: boolean) => (
+    <label
+      className={cn(
+        "flex shrink-0 items-center gap-1 text-xs",
+        !enabled && "text-muted-foreground opacity-50",
+      )}
+    >
+      <input
+        type="checkbox"
+        checked={enabled && !alertOff.has(key)}
+        disabled={!enabled}
+        onChange={(e) => toggleAlert(key, e.target.checked)}
+        aria-label={`${label}用到門檻時提醒`}
+        className="size-4 accent-primary"
+      />
+      提醒
+    </label>
+  );
+
   const amountInput = (category: Category, small?: boolean) => (
     <>
       <Input
@@ -234,6 +274,7 @@ export function BudgetFormDialog({
         )}
         autoComplete="off"
       />
+      {alertToggle(category.id, category.name, hasAmount(category.id))}
       {rolloverToggle(category.id, category.name, hasAmount(category.id))}
     </>
   );
@@ -267,15 +308,18 @@ export function BudgetFormDialog({
             <label htmlFor={totalId} className="block text-sm font-medium">
               每月總金額（{currency}，選填）
             </label>
-            <Input
-              id={totalId}
-              value={totalInput}
-              onChange={(e) => setTotalInput(e.target.value)}
-              inputMode="numeric"
-              placeholder="不限制總額"
-              className="h-10 text-base tabular-nums"
-              autoComplete="off"
-            />
+            <div className="flex items-center gap-3">
+              <Input
+                id={totalId}
+                value={totalInput}
+                onChange={(e) => setTotalInput(e.target.value)}
+                inputMode="numeric"
+                placeholder="不限制總額"
+                className="h-10 min-w-0 flex-1 text-base tabular-nums"
+                autoComplete="off"
+              />
+              {alertToggle(TOTAL_LINE_KEY, "總金額", !!totalInput.trim())}
+            </div>
             {parsedTotal !== null && (
               <p
                 className={cn(
@@ -392,6 +436,9 @@ export function BudgetFormDialog({
                 className="h-10 w-20 text-base tabular-nums"
               />
             </div>
+            <p className="text-xs text-muted-foreground">
+              只套用在有勾「提醒」的總額與分類；沒勾的不提示接近上限，超支仍會提示。
+            </p>
           </div>
 
           {error && (

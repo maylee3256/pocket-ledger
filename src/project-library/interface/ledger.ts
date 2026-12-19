@@ -246,6 +246,8 @@ export interface BudgetCategoryLimit {
    * 開啟時記下當月，避免把開啟之前好幾個月的剩餘一次帶進來。
    */
   rolloverSince?: string;
+  /** 關閉這個分類的門檻提醒（不提示「接近上限」，超支仍會提示）；沒有＝照方案的 alertPercent 提示 */
+  alertOff?: true;
 }
 
 /**
@@ -262,6 +264,8 @@ export interface Budget {
   categoryLimits: BudgetCategoryLimit[];
   /** 用到幾 % 開始提示（1–100 的整數）；沒有用 80 */
   alertPercent?: number;
+  /** 關閉總額的門檻提醒（不提示「接近上限」，超支仍會提示）；沒有＝照 alertPercent 提示 */
+  totalAlertOff?: true;
 }
 
 export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";
