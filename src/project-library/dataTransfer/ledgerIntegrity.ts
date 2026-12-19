@@ -135,9 +135,6 @@ function assertValidAutopay(account: Account): void {
 }
 
 function assertValidBudget(budget: Budget): void {
-  if (budget.totalLimit !== undefined) {
-    assertSafeInteger(budget.totalLimit, `預算方案 ${budget.id} 的總金額`);
-  }
   if (!Array.isArray(budget.categoryLimits)) {
     throw new LedgerIntegrityError(`預算方案 ${budget.id} 缺少分類金額`);
   }

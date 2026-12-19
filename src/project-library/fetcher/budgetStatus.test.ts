@@ -39,7 +39,6 @@ describe("loadBudgetStatuses", () => {
     await source.saveBudget({
       id: "m",
       name: "日常",
-      totalLimit: 2000,
       categoryLimits: [
         { categoryId: "traffic", limit: 400, rolloverSince: "2026-11" },
         { categoryId: "lunch", limit: 900, rolloverSince: "2026-11" },
@@ -48,7 +47,7 @@ describe("loadBudgetStatuses", () => {
     });
     const [status] = await loadBudgetStatuses(source, "2026-12", "TWD");
     expect(status.lines.map((l) => [l.line.key, l.spent, l.carryOver, l.level])).toEqual([
-      ["total", 1300, 0, "ok"],
+      ["total", 1300, -100, "ok"],
       ["food", 1000, 0, "ok"],
       ["lunch", 1000, 900, "ok"],
       ["traffic", 300, -100, "warning"],

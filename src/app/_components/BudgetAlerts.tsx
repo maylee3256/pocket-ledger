@@ -14,7 +14,8 @@ import {
 } from "@/project-library/contexts/LedgerSourceProvider";
 import {
   budgetAlerts,
-  TOTAL_LINE_KEY,
+  budgetLineLabel,
+  budgetLineLabelText,
   type BudgetAlert,
 } from "@/project-library/dataTransfer/budgets";
 import { loadBudgetStatuses } from "@/project-library/fetcher/budgetStatus";
@@ -84,26 +85,21 @@ export function BudgetAlerts() {
             <li key={`${a.budget.id}:${a.line.key}`}>
               <span className="font-medium">
                 {a.budget.name}・
-                {a.line.key === TOTAL_LINE_KEY
-                  ? "總額"
-                  : (loaded.categoriesById.get(a.line.key)?.name ?? "（已刪除的分類）")}
+                {budgetLineLabelText(budgetLineLabel(a.line.key, loaded.categoriesById))}
               </span>
               {a.level === "over" ? (
                 <>
                   {" "}
-                  已超支 <Money amount={-a.remaining} currency={currency} />
+                  預算 <Money amount={a.available} currency={currency} />
+                  <CarryOverNote carryOver={a.carryOver} />
+                  ，已超支 <Money amount={-a.remaining} currency={currency} />
                 </>
               ) : (
                 <>
                   {" "}
                   已用 {a.percent}%，剩 <Money amount={a.remaining} currency={currency} />
+                  <CarryOverNote carryOver={a.carryOver} />
                 </>
-              )}
-              {/* X06：額度含結轉時註明，數字才對得上預算頁的上限 */}
-              {a.carryOver !== 0 && (
-                <span className="text-muted-foreground">
-                  （含{a.carryOver > 0 ? "上月剩餘" : "上月超支"}）
-                </span>
               )}
             </li>
           ))}
@@ -115,6 +111,14 @@ export function BudgetAlerts() {
         </Button>
       </div>
     </section>
+  );
+}
+
+/** X06：額度含結轉時註明，數字才對得上預算頁的上限 */
+function CarryOverNote({ carryOver }: { carryOver: number }) {
+  if (carryOver === 0) return null;
+  return (
+    <span className="text-muted-foreground">（含{carryOver > 0 ? "上月剩餘" : "上月超支"}）</span>
   );
 }
 

@@ -283,12 +283,14 @@ describe("報表以扣除退款後的淨額計算", () => {
     const plan = {
       id: "b",
       name: "每月",
-      totalLimit: 10000,
-      categoryLimits: [{ categoryId: "shop", limit: 10000 }],
+      categoryLimits: [
+        { categoryId: "shop", limit: 10000 },
+        { categoryId: "lunch", limit: 10000 },
+      ],
     };
-    const [total, shop] = evaluateBudget(plan, dec, ctx).lines;
-    expect(total.spent).toBe(700);
-    expect(shop.spent).toBe(500);
+    const { lines } = evaluateBudget(plan, dec, ctx);
+    expect(lines.find((l) => l.line.key === "total")?.spent).toBe(700);
+    expect(lines.find((l) => l.line.key === "shop")?.spent).toBe(500);
   });
 
   it("轉帳不受影響：不計入收支，退款也不會被當成轉帳", () => {

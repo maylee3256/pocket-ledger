@@ -225,7 +225,7 @@ describe("countCategoryReferences", () => {
               { categoryId: "food", limit: 1 },
             ],
           },
-          { id: "b2", name: "b", totalLimit: 1, categoryLimits: [] },
+          { id: "b2", name: "b", categoryLimits: [{ categoryId: "traffic", limit: 1 }] },
         ],
       }),
     ).toEqual({ recurringCount: 1, budgetCount: 1 });

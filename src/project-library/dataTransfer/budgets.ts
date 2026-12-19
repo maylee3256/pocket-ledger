@@ -1,10 +1,13 @@
 /**
  * X05 預算方案的規則：已用金額、提示等級與結轉。預算頁與首頁超支提示共用，數字驗證在 budgets.test.ts。
  *
- * 一個方案（Budget）展開成多「行」（BudgetLine）：有填總額就有一行「總額」，每個有填金額的分類各一行。
+ * 一個方案（Budget）展開成多「行」（BudgetLine）：每個有填金額的分類各一行，再加一行「總額」。
  * 每一行各自算已用、剩餘與提示等級。
  * - 分類行：主分類含它底下的子分類；主分類與子分類都填了金額時各自檢查（子分類的支出同時算進主分類那一行）。
- *   沒填金額的分類不納入管理，但它的支出照樣算進「總額」。
+ *   沒填金額的分類不納入管理，也不算進總額。
+ * - 總額不能自己填，是分類的加總（budgetTotalStatus）：只加「頂層」的分類行（主分類；或主分類沒填金額的子分類），
+ *   主分類有填時它的子分類已包含在內，不重複加。上限、結轉、可用額度、已用都是這些行的加總，
+ *   所以總額的已用只算有填金額的分類。頂層分類行少於兩行時總額等於那一行，不另外列出。
  * - 只計支出（type === "expense"）：收入（含「退款」分類）與轉帳都不計入；轉帳手續費是一般支出，照算。
  *   T12 退款（refundOfId）當負的支出，從退款當天所屬月份、原支出的分類扣掉（已用可能因此變少）。
  * - 金額換算成主幣別：主幣別帳戶用 amount，外幣用交易上存的 baseAmount（currency.ts 的 baseAmountOf）；
@@ -15,7 +18,8 @@
  *   關閉的那一行不會變成「接近上限」，超過上限仍是「已超支」。
  *
  * ## X06 結轉
- * 結轉只用在分類，每個分類各自開關（BudgetCategoryLimit.rolloverSince）；總額不結轉，每月重新計算。
+ * 結轉只用在分類，每個分類各自開關（BudgetCategoryLimit.rolloverSince）；總額沒有自己的結轉，
+ * 它的結轉就是頂層分類行結轉的加總。
  * 開啟結轉的那一行，本月可用額度 = 上限 + 結轉；
  * 結轉 = 從 rolloverSince 到上個月，每個月「上限 − 已用」的加總（剩餘帶入為正、超支扣減為負）。
  * 每次都從交易重算，不存任何累計值：改了前幾個月的交易，之後每個月的結轉自動跟著變。
@@ -65,11 +69,8 @@ export function validateBudget(budget: Budget): void {
     throw new BudgetRuleError(`方案名稱最多 ${BUDGET_NAME_MAX_LENGTH} 個字`);
   }
   if (!Array.isArray(budget.categoryLimits)) throw new BudgetRuleError("分類金額格式不正確");
-  if (budget.totalLimit === undefined && budget.categoryLimits.length === 0) {
-    throw new BudgetRuleError("請填總金額，或至少一個分類的金額");
-  }
-  if (budget.totalLimit !== undefined && !isPositiveAmount(budget.totalLimit)) {
-    throw new BudgetRuleError("總金額要是大於 0 的金額");
+  if (budget.categoryLimits.length === 0) {
+    throw new BudgetRuleError("請至少填一個分類的金額");
   }
   const seen = new Set<ID>();
   for (const { categoryId, limit } of budget.categoryLimits) {
@@ -105,8 +106,8 @@ export interface BudgetLine {
   /** "total" 或分類 id */
   key: "total" | ID;
   limit: number;
-  /** 分類行要算的分類（含子分類）；總額行為 undefined（不限分類） */
-  categoryIds?: ReadonlySet<ID>;
+  /** 這一行要算的分類（分類行含子分類；總額行是所有分類行的聯集） */
+  categoryIds: ReadonlySet<ID>;
   /** X06 這一行的結轉起始月；沒有＝不結轉 */
   rolloverSince?: MonthKey;
   /** 關閉門檻提醒：不會是 "warning"，超支仍是 "over" */
@@ -116,19 +117,15 @@ export interface BudgetLine {
 export const TOTAL_LINE_KEY = "total";
 
 /**
- * 把方案展開成多行：總額在最前，分類依 categories 的順序（呼叫端傳分類樹順序時，主分類後接它的子分類）。
+ * 把方案展開成分類行（不含總額，總額見 budgetTotalStatus），依 categories 的順序
+ * （呼叫端傳分類樹順序時，主分類後接它的子分類）。
  * 已刪除的分類（不在 categories 裡）仍會列出，只算得到那個 id 本身。
  */
 export function budgetLines(
-  budget: Pick<Budget, "totalLimit" | "categoryLimits" | "totalAlertOff">,
+  budget: Pick<Budget, "categoryLimits">,
   categories: readonly Pick<Category, "id" | "parentId">[],
 ): BudgetLine[] {
   const lines: BudgetLine[] = [];
-  // 總額不結轉
-  if (budget.totalLimit !== undefined) {
-    const total: BudgetLine = { key: TOTAL_LINE_KEY, limit: budget.totalLimit };
-    lines.push(budget.totalAlertOff ? { ...total, alertOff: true } : total);
-  }
   const order = new Map(categories.map((c, i) => [c.id, i]));
   const sorted = [...budget.categoryLimits].sort(
     (a, b) =>
@@ -142,6 +139,61 @@ export function budgetLines(
     lines.push(alertOff ? { ...line, alertOff: true } : line);
   }
   return lines;
+}
+
+/** 一行的顯示名稱；子分類附上主分類名稱，畫面寫成「主分類 › 子分類」 */
+export interface BudgetLineLabel {
+  name: string;
+  /** 子分類的主分類名稱 */
+  parentName?: string;
+  /** 分類行的分類；總額或已刪除的分類為 undefined */
+  category?: Category;
+  parent?: Category;
+}
+
+export function budgetLineLabel(
+  key: BudgetLine["key"],
+  categoriesById: ReadonlyMap<ID, Category>,
+): BudgetLineLabel {
+  if (key === TOTAL_LINE_KEY) return { name: "總額" };
+  const category = categoriesById.get(key);
+  if (!category) return { name: "（已刪除的分類）" };
+  const parent = category.parentId ? categoriesById.get(category.parentId) : undefined;
+  return parent
+    ? { name: category.name, parentName: parent.name, category, parent }
+    : { name: category.name, category };
+}
+
+/** 純文字的行名稱（首頁提示用）：子分類寫成「主分類 › 子分類」 */
+export function budgetLineLabelText(label: BudgetLineLabel): string {
+  return label.parentName ? `${label.parentName} › ${label.name}` : label.name;
+}
+
+/**
+ * 頂層的分類：主分類，或主分類沒在本方案填金額的子分類（已刪除的分類也算頂層）。
+ * 頂層分類的範圍互不重疊，加起來就是總額。
+ */
+export function topLevelBudgetCategoryIds(
+  budget: Pick<Budget, "categoryLimits">,
+  categories: readonly Pick<Category, "id" | "parentId">[],
+): Set<ID> {
+  const inBudget = new Set(budget.categoryLimits.map((l) => l.categoryId));
+  const parentOf = new Map(categories.map((c) => [c.id, c.parentId]));
+  return new Set(
+    [...inBudget].filter((id) => {
+      const parentId = parentOf.get(id);
+      return !parentId || !inBudget.has(parentId);
+    }),
+  );
+}
+
+/** 總額的每月上限：頂層分類上限的加總（表單顯示用） */
+export function budgetTotalLimit(
+  budget: Pick<Budget, "categoryLimits">,
+  categories: readonly Pick<Category, "id" | "parentId">[],
+): number {
+  const top = topLevelBudgetCategoryIds(budget, categories);
+  return budget.categoryLimits.reduce((sum, l) => (top.has(l.categoryId) ? sum + l.limit : sum), 0);
 }
 
 /** 有結轉才加上 rolloverSince 欄位，沒有就不出現（比對、序列化較乾淨） */
@@ -187,7 +239,7 @@ export interface BudgetLineStatus {
 
 export interface BudgetStatus {
   budget: Budget;
-  /** 總額在前，分類依分類順序 */
+  /** 總額（有兩行以上頂層分類時）在前，分類依分類順序 */
   lines: BudgetLineStatus[];
 }
 
@@ -222,7 +274,7 @@ function lineExpense(
 ): number | null | undefined {
   // T12 退款是負的支出：記在退款當天、原支出的分類，從已用扣掉
   if (tx.type !== "expense" && !isRefund(tx)) return undefined;
-  if (line.categoryIds && !(tx.categoryId && line.categoryIds.has(tx.categoryId))) return undefined;
+  if (!(tx.categoryId && line.categoryIds.has(tx.categoryId))) return undefined;
   return (
     incomeExpenseEffect(tx, ctx.accountsById.get(tx.accountId), ctx.primaryCurrency)?.amount ?? null
   );
@@ -291,17 +343,50 @@ export function evaluateBudgetLine(
   };
 }
 
+/**
+ * 總額這一行：頂層分類行的加總。頂層分類行少於兩行時回傳 null（總額就等於那一行，不重複列出、不重複提示）。
+ */
+export function budgetTotalStatus(
+  budget: Budget,
+  categoryLines: readonly BudgetLineStatus[],
+  categories: readonly Pick<Category, "id" | "parentId">[],
+): BudgetLineStatus | null {
+  const top = topLevelBudgetCategoryIds(budget, categories);
+  const parts = categoryLines.filter((l) => top.has(l.line.key));
+  if (parts.length < 2) return null;
+  const sum = (pick: (l: BudgetLineStatus) => number) => parts.reduce((n, l) => n + pick(l), 0);
+  const categoryIds = new Set<ID>(parts.flatMap((l) => [...l.line.categoryIds]));
+  const line: BudgetLine = {
+    key: TOTAL_LINE_KEY,
+    limit: sum((l) => l.line.limit),
+    categoryIds,
+    ...(budget.totalAlertOff ? { alertOff: true as const } : {}),
+  };
+  const spent = sum((l) => l.spent);
+  const carryOver = sum((l) => l.carryOver);
+  const available = line.limit + carryOver;
+  return {
+    line,
+    spent,
+    carryOver,
+    available,
+    remaining: available - spent,
+    percent: available > 0 ? Math.floor((spent * 100) / available) : 100,
+    level: budgetLevel(spent, available, line.alertOff ? null : budgetAlertPercent(budget)),
+    missingRateCount: sum((l) => l.missingRateCount),
+  };
+}
+
 export function evaluateBudget(
   budget: Budget,
   transactions: readonly Transaction[],
   ctx: BudgetContext,
 ): BudgetStatus {
-  return {
-    budget,
-    lines: budgetLines(budget, ctx.categories).map((line) =>
-      evaluateBudgetLine(budget, line, transactions, ctx),
-    ),
-  };
+  const lines = budgetLines(budget, ctx.categories).map((line) =>
+    evaluateBudgetLine(budget, line, transactions, ctx),
+  );
+  const total = budgetTotalStatus(budget, lines, ctx.categories);
+  return { budget, lines: total ? [total, ...lines] : lines };
 }
 
 /** 方案列表順序：依名稱 */

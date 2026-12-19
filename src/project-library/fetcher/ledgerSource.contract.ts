@@ -482,8 +482,7 @@ export function runLedgerSourceContract(
       const budget = (o: Partial<Budget> = {}): Budget => ({
         id: "b1",
         name: "每月",
-        totalLimit: 30000,
-        categoryLimits: [],
+        categoryLimits: [{ categoryId: "food", limit: 30000 }],
         ...o,
       });
 
@@ -492,11 +491,9 @@ export function runLedgerSourceContract(
         const dining = budget({
           id: "c",
           name: "B 餐費",
-          totalLimit: undefined,
           categoryLimits: [{ categoryId: "food", limit: 8000, rolloverSince: "2026-12" }],
           alertPercent: 90,
         });
-        delete dining.totalLimit;
         await source.saveBudget(dining);
         await source.saveBudget(budget({ id: "t", name: "A 日常" }));
         const list = await source.listBudgets();
@@ -506,21 +503,21 @@ export function runLedgerSourceContract(
 
       it("同 id 再存是更新；改到回傳物件不影響已存資料；可刪除，不存在的 id 不報錯", async () => {
         await source.saveBudget(budget());
-        await source.saveBudget(budget({ totalLimit: 50000 }));
+        await source.saveBudget(budget({ alertPercent: 50 }));
         const [saved] = await source.listBudgets();
-        expect(saved.totalLimit).toBe(50000);
-        saved.totalLimit = 1;
-        expect((await source.listBudgets())[0].totalLimit).toBe(50000);
+        expect(saved.alertPercent).toBe(50);
+        saved.alertPercent = 1;
+        expect((await source.listBudgets())[0].alertPercent).toBe(50);
         await source.deleteBudget("b1");
         await source.deleteBudget("missing");
         expect(await source.listBudgets()).toEqual([]);
       });
 
       it("不合法的預算拒絕寫入", async () => {
-        await expect(source.saveBudget(budget({ totalLimit: 10.5 }))).rejects.toThrow(
-          LedgerIntegrityError,
-        );
-        await expect(source.saveBudget(budget({ totalLimit: undefined }))).rejects.toThrow(
+        await expect(
+          source.saveBudget(budget({ categoryLimits: [{ categoryId: "food", limit: 10.5 }] })),
+        ).rejects.toThrow(LedgerIntegrityError);
+        await expect(source.saveBudget(budget({ categoryLimits: [] }))).rejects.toThrow(
           LedgerIntegrityError,
         );
         await expect(source.saveBudget(budget({ name: "" }))).rejects.toThrow(LedgerIntegrityError);
@@ -1382,7 +1379,6 @@ function mergeBackup(): LedgerBackup {
       {
         id: "b-both",
         name: "外食與交通",
-        totalLimit: 9000,
         categoryLimits: [
           { categoryId: "dining", limit: 3000 },
           { categoryId: "traffic", limit: 3000 },

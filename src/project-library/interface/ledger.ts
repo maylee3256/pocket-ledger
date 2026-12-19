@@ -270,20 +270,20 @@ export interface BudgetCategoryLimit {
 }
 
 /**
- * X05 預算方案：每月計算，可填總金額上限，也可填各主分類、子分類的上限；沒填的分類不納入管理。
+ * X05 預算方案：每月計算，填各主分類、子分類的上限；沒填的分類不納入管理。
+ * 總額不另外存，是分類上限的加總（dataTransfer/budgets.ts 的 budgetTotalStatus）；
+ * 舊資料可能還留著 totalLimit 欄位，讀取時忽略，重新儲存方案時拿掉。
  * 多個方案同時生效。只計支出，換算成主幣別比較。規則見 dataTransfer/budgets.ts。
  * Dexie v4／備份格式 v4 起是這個結構；之前的單一範圍預算在升級時清掉（使用者重新設定）。
  */
 export interface Budget {
   id: ID;
   name: string;
-  /** 每月全部支出的上限；沒有＝不管總額。總額不結轉，每月重新計算 */
-  totalLimit?: number;
   /** 各分類的上限；沒列的分類不納入管理。同一個分類只出現一次 */
   categoryLimits: BudgetCategoryLimit[];
   /** 用到幾 % 開始提示（1–100 的整數）；沒有用 80 */
   alertPercent?: number;
-  /** 關閉總額的門檻提醒（不提示「接近上限」，超支仍會提示）；沒有＝照 alertPercent 提示 */
+  /** 關閉總額（分類加總）的門檻提醒（不提示「接近上限」，超支仍會提示）；沒有＝照 alertPercent 提示 */
   totalAlertOff?: true;
 }
 

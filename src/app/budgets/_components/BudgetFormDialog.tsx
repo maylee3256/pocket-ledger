@@ -21,9 +21,11 @@ import { useLedgerSource } from "@/project-library/contexts/LedgerSourceProvider
 import { amountFromInput, amountToInput } from "@/project-library/dataTransfer/amountInput";
 import {
   BUDGET_NAME_MAX_LENGTH,
+  budgetTotalLimit,
   DEFAULT_BUDGET_ALERT_PERCENT,
   DEFAULT_BUDGET_NAME,
   subcategoryOverflow,
+  topLevelBudgetCategoryIds,
   TOTAL_LINE_KEY,
   validateBudget,
 } from "@/project-library/dataTransfer/budgets";
@@ -42,7 +44,7 @@ function newId(): string {
 const cleanAmount = (input: string) => input.replace(/[,\s]/g, "");
 
 /**
- * 新增或編輯預算方案：名稱、總金額（選填）、各主分類／子分類金額（留空＝不納入管理）、
+ * 新增或編輯預算方案：名稱、各主分類／子分類金額（留空＝不納入管理；總額自動加總，不能自己填）、
  * 提示門檻（總額與每個分類可各自關閉）、結轉、刪除。子分類加總超過主分類時提醒，但仍可儲存。
  */
 export function BudgetFormDialog({
@@ -58,9 +60,6 @@ export function BudgetFormDialog({
   const { source, notifyChanged } = useLedgerSource();
   const currency = appConfig.defaultCurrency;
   const [name, setName] = useState(budget?.name ?? "");
-  const [totalInput, setTotalInput] = useState(
-    budget?.totalLimit ? amountToInput(budget.totalLimit, currency) : "",
-  );
   const [amounts, setAmounts] = useState<Record<ID, string>>(() =>
     Object.fromEntries(
       (budget?.categoryLimits ?? []).map((l) => [l.categoryId, amountToInput(l.limit, currency)]),
@@ -107,7 +106,6 @@ export function BudgetFormDialog({
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const alertId = useId();
-  const totalId = useId();
 
   const hasAmount = (id: ID) => !!amounts[id]?.trim();
   // 已封存的分類只在原本就有填金額時列出，編輯舊方案才看得到、清得掉
@@ -155,16 +153,11 @@ export function BudgetFormDialog({
     ]),
   );
 
-  // 分類加總：主分類有金額就以主分類為準（子分類包含在內），主分類沒填的子分類各自計入
-  const draft = draftLimits();
-  const draftLimitById = new Map(draft.map((l) => [l.categoryId, l.limit]));
-  const categoryTotal = categories.reduce((sum, c) => {
-    const limit = draftLimitById.get(c.id);
-    if (limit === undefined) return sum;
-    if (c.parentId && draftLimitById.has(c.parentId)) return sum;
-    return sum + limit;
-  }, 0);
-  const parsedTotal = totalInput.trim() ? amountFromInput(cleanAmount(totalInput), currency) : null;
+  // 總額＝分類加總：主分類有金額就以主分類為準（子分類包含在內），主分類沒填的子分類各自計入
+  const draft = { categoryLimits: draftLimits() };
+  const totalLimit = budgetTotalLimit(draft, categories);
+  /** 頂層分類兩個以上才有獨立的總額行（預算頁列出、首頁提示） */
+  const hasTotalLine = topLevelBudgetCategoryIds(draft, categories).size >= 2;
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -183,12 +176,6 @@ export function BudgetFormDialog({
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     void run(async () => {
-      let totalLimit: number | undefined;
-      if (totalInput.trim()) {
-        const parsed = amountFromInput(cleanAmount(totalInput), currency);
-        if (parsed === null) throw new Error("總金額要是大於 0 的金額");
-        totalLimit = parsed;
-      }
       const categoryById = new Map(categories.map((c) => [c.id, c]));
       const categoryLimits: BudgetCategoryLimit[] = [];
       for (const [categoryId, input] of Object.entries(amounts)) {
@@ -208,10 +195,7 @@ export function BudgetFormDialog({
         name: name.trim() || DEFAULT_BUDGET_NAME,
         categoryLimits,
       };
-      if (totalLimit !== undefined) {
-        draft.totalLimit = totalLimit;
-        if (alertOff.has(TOTAL_LINE_KEY)) draft.totalAlertOff = true;
-      }
+      if (alertOff.has(TOTAL_LINE_KEY)) draft.totalAlertOff = true;
       const alertPercent = Number(alertInput);
       // 預設值不存欄位
       if (alertPercent !== DEFAULT_BUDGET_ALERT_PERCENT) draft.alertPercent = alertPercent;
@@ -305,45 +289,20 @@ export function BudgetFormDialog({
           </label>
 
           <div className="space-y-1.5">
-            <label htmlFor={totalId} className="block text-sm font-medium">
-              每月總金額（{currency}，選填）
-            </label>
             <div className="flex items-center gap-3">
-              <Input
-                id={totalId}
-                value={totalInput}
-                onChange={(e) => setTotalInput(e.target.value)}
-                inputMode="numeric"
-                placeholder="不限制總額"
-                className="h-10 min-w-0 flex-1 text-base tabular-nums"
-                autoComplete="off"
-              />
-              {alertToggle(TOTAL_LINE_KEY, "總金額", !!totalInput.trim())}
+              <span className="min-w-0 flex-1 text-sm font-medium">
+                每月總額（{currency}）
+                <span className="block text-xs font-normal text-muted-foreground">
+                  自動加總下方的分類金額
+                </span>
+              </span>
+              <span className="shrink-0 text-base font-semibold tabular-nums">
+                <Money amount={totalLimit} currency={currency} />
+              </span>
+              {alertToggle(TOTAL_LINE_KEY, "總額", hasTotalLine)}
             </div>
-            {parsedTotal !== null && (
-              <p
-                className={cn(
-                  "text-xs tabular-nums",
-                  categoryTotal > parsedTotal
-                    ? "text-amber-600 dark:text-amber-400"
-                    : "text-muted-foreground",
-                )}
-              >
-                分類金額合計 <Money amount={categoryTotal} currency={currency} />，
-                {categoryTotal > parsedTotal ? (
-                  <>
-                    超過總金額 <Money amount={categoryTotal - parsedTotal} currency={currency} />
-                  </>
-                ) : (
-                  <>
-                    總金額還剩 <Money amount={parsedTotal - categoryTotal} currency={currency} />{" "}
-                    未分配
-                  </>
-                )}
-              </p>
-            )}
             <p className="text-xs text-muted-foreground">
-              算每個月的全部支出，包含沒填金額的分類；不結轉，每個月重新計算。
+              只算有填金額的分類；主分類有填時，它的子分類已包含在內不重複加。填兩個以上主分類才另外列出總額與提示。
             </p>
           </div>
 
