@@ -7,6 +7,7 @@ import { Check, ChevronLeft, ChevronRight, Pencil, ReceiptText } from "lucide-re
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
+import { usePageAccountForNewTransaction } from "@/components/Transaction/TransactionFormProvider";
 import { Button } from "@/libs/design-system/components/button";
 import { cn } from "@/libs/shared-library/utils";
 import { appConfig } from "@/project-library/config/appConfig";
@@ -60,12 +61,14 @@ interface LoadedDetail {
  * 有結帳日的信用卡改用帳單期別（A04、A05，CreditCardStatementSection）：期別切換、帳單摘要、繳款紀錄、
  * 本期明細與對帳模式都在裡面，不顯示按月明細；沒設結帳日的信用卡顯示提示與按月明細。
  * 修改帳戶與封存／取消封存在這頁右上角鉛筆圖示操作（帳戶頁只負責新增與排序）。
+ * 在這頁按底部「＋」記帳時，帳戶預設帶入這個帳戶（usePageAccountForNewTransaction）。
  */
 export function AccountDetail() {
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? "";
   /** 首頁自動扣繳提醒連過來時指定的帳單期別 */
   const statementMonth = searchParams.get("month") ?? undefined;
+  usePageAccountForNewTransaction(id || undefined);
   const { source, notifyChanged } = useLedgerSource();
   const revision = useLedgerRevision();
   const [loaded, setLoaded] = useState<LoadedDetail>();

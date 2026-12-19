@@ -72,6 +72,9 @@ const TransactionFormContext = createContext<
   ((options?: OpenTransactionFormOptions) => void) | null
 >(null);
 
+/** 頁面登記「目前在看的帳戶」（usePageAccountForNewTransaction） */
+const PageAccountContext = createContext<((accountId: ID | undefined) => void) | null>(null);
+
 interface FormState {
   key: number;
   options: OpenTransactionFormOptions;
@@ -129,6 +132,9 @@ async function loadRateDefaults(
  *
  * 開啟速度：帳戶與分類在 App 啟動時就先讀好，資料變更（revision）時重讀，
  * 按「＋」時不必等查詢，表單與鍵盤立即可用。
+ *
+ * 新增時的預設帳戶：所在頁面登記的帳戶（帳戶明細頁，usePageAccountForNewTransaction）優先，
+ * 其次是上一次用的帳戶，都不能用時是第一個可選帳戶。
  */
 export function TransactionFormProvider({ children }: { children: ReactNode }) {
   const { source, notifyChanged } = useLedgerSource();
@@ -142,6 +148,8 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   const formKey = useRef(0);
   // 下一筆預設沿用上一次的帳戶；只存在記憶體，重開 App 回到第一個帳戶
   const [lastAccountId, setLastAccountId] = useState<ID>();
+  // 帳戶明細頁登記的帳戶，在那頁按「＋」時優先於 lastAccountId；離開頁面就清掉
+  const [pageAccountId, setPageAccountId] = useState<ID>();
 
   useEffect(() => {
     let cancelled = false;
@@ -268,7 +276,7 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
 
   return (
     <TransactionFormContext.Provider value={openForm}>
-      {children}
+      <PageAccountContext.Provider value={setPageAccountId}>{children}</PageAccountContext.Provider>
       <BottomSheet
         open={open}
         onOpenChange={setOpen}
@@ -310,7 +318,7 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
             initialDebt={editing ? undefined : form.options.debt}
             initialType={form.options.type}
             prefill={prefill}
-            preferredAccountId={lastAccountId}
+            preferredAccountId={pageAccountId ?? lastAccountId}
             rateDefaults={lists.rateDefaults}
             onSubmit={handleSubmit}
           />
@@ -330,6 +338,22 @@ export function useTransactionForm(): (options?: OpenTransactionFormOptions) => 
   const open = useContext(TransactionFormContext);
   if (!open) throw new Error("useTransactionForm 必須在 TransactionFormProvider 內使用");
   return open;
+}
+
+/**
+ * 在這頁按「＋」新增時，預設帶入這個帳戶（轉帳是轉出帳戶）；離開頁面或 accountId 變成 undefined 就恢復
+ * 「上一次用的帳戶」。封存、往來對象等不能選的帳戶會自動退回預設帳戶。修改交易、範本與複製一筆
+ * 自帶帳戶時不受影響。
+ */
+export function usePageAccountForNewTransaction(accountId: ID | undefined): void {
+  const setPageAccountId = useContext(PageAccountContext);
+  if (!setPageAccountId) {
+    throw new Error("usePageAccountForNewTransaction 必須在 TransactionFormProvider 內使用");
+  }
+  useEffect(() => {
+    setPageAccountId(accountId);
+    return () => setPageAccountId(undefined);
+  }, [accountId, setPageAccountId]);
 }
 
 /**
