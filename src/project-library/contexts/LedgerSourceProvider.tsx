@@ -13,6 +13,7 @@ import { createDexieSource } from "../fetcher/dexieSource";
 import { todayISO } from "../dataTransfer/transactions";
 import { ensureDefaultLedgerData } from "../fetcher/ensureDefaultLedgerData";
 import type { LedgerSource } from "../fetcher/LedgerSource";
+import { runDueAutopay } from "../fetcher/runDueAutopay";
 import { runDueRecurring } from "../fetcher/runDueRecurring";
 
 /**
@@ -63,6 +64,7 @@ export function LedgerSourceProvider({
   //
   // X01：接著補產生到今天為止的週期交易。iOS 主畫面 App 常常整天停在背景、隔天直接回到前景
   // 而不重新載入，所以回到前景（visibilitychange）時也補一次；不重複由 runRecurringRules 保證。
+  // 週期交易補完再跑信用卡自動扣繳（週期產生的刷卡消費要先算進帳單），不重複由 runCardAutopay 保證。
   useEffect(() => {
     let active = true;
     const runRecurring = () =>
@@ -75,6 +77,13 @@ export function LedgerSourceProvider({
         })
         .catch((error: unknown) => {
           console.error("補產生週期交易失敗", error);
+        })
+        .then(() => runDueAutopay(value.source, { today: todayISO() }))
+        .then(({ created }) => {
+          if (created > 0 && active) value.notifyChanged();
+        })
+        .catch((error: unknown) => {
+          console.error("信用卡自動扣繳失敗", error);
         });
     ensureDefaultLedgerData(value.source, appConfig.defaultCurrency)
       .then((created) => {

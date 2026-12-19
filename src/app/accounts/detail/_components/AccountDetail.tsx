@@ -62,7 +62,10 @@ interface LoadedDetail {
  * 修改帳戶與封存／取消封存在這頁右上角鉛筆圖示操作（帳戶頁只負責新增與排序）。
  */
 export function AccountDetail() {
-  const id = useSearchParams().get("id") ?? "";
+  const searchParams = useSearchParams();
+  const id = searchParams.get("id") ?? "";
+  /** 首頁自動扣繳提醒連過來時指定的帳單期別 */
+  const statementMonth = searchParams.get("month") ?? undefined;
   const { source, notifyChanged } = useLedgerSource();
   const revision = useLedgerRevision();
   const [loaded, setLoaded] = useState<LoadedDetail>();
@@ -159,7 +162,7 @@ export function AccountDetail() {
       <AccountSummary account={account} balance={ledger.finalBalance} />
       {account.type === "credit" && account.statementDay ? (
         <CreditCardStatementSection
-          key={account.id}
+          key={`${account.id}:${statementMonth ?? ""}`}
           account={account}
           statementDay={account.statementDay}
           transactions={current.transactions}
@@ -168,6 +171,7 @@ export function AccountDetail() {
           projectsById={projectsById}
           ledgerById={ledger.byId}
           today={todayISO()}
+          initialMonth={statementMonth}
         />
       ) : (
         <>
@@ -229,6 +233,7 @@ export function AccountDetail() {
         account={account}
         newBase={{ id: account.id, sortOrder: account.sortOrder }}
         groupNames={accountGroupNames(regularAccounts)}
+        accounts={current.accounts}
         onSave={persist}
         onToggleArchive={(a) => persist({ ...a, archived: !a.archived })}
       />

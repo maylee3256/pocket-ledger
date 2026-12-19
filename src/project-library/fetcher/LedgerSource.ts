@@ -96,6 +96,11 @@ export interface LedgerSource {
    * 已存在的交易 id 略過不覆蓋，所以重跑、同時跑兩次都不會重複產生。
    */
   runRecurringRules(options: RunRecurringOptions): Promise<RecurringRunResult>;
+  /**
+   * 信用卡自動扣繳：替設了 Account.autopay 的卡產生最近一期到期的繳款轉帳，規則見 dataTransfer/cardAutopay.ts。
+   * 讀帳戶與交易、寫繳款、推進 autopay.lastMonth 都在同一個讀寫交易內；已存在的 id 略過不覆蓋，重跑不重複。
+   */
+  runCardAutopay(options: RunCardAutopayOptions): Promise<CardAutopayRunResult>;
 
   /** X05 預算方案；依 compareBudgets 排序（名稱） */
   listBudgets(): Promise<Budget[]>;
@@ -126,6 +131,20 @@ export interface RunRecurringOptions {
   primaryCurrency: CurrencyCode;
   /** 產生的交易的 createdAt；省略用 Date.now() */
   now?: number;
+}
+
+export interface RunCardAutopayOptions {
+  /** 當地日期；繳款日 ≤ today 的帳單才處理 */
+  today: ISODate;
+  /** 產生的繳款的 createdAt；省略用 Date.now() */
+  now?: number;
+}
+
+export interface CardAutopayRunResult {
+  /** 新增的繳款筆數 */
+  created: number;
+  /** 新增了繳款的信用卡 id */
+  accountIds: ID[];
 }
 
 export interface LedgerImportRecords {

@@ -18,6 +18,7 @@ import {
   type MonthlyLedger,
 } from "@/project-library/dataTransfer/dailyGroups";
 import type { Account, Category, ID, Project } from "@/project-library/interface/ledger";
+import { AutopayReminder } from "./AutopayReminder";
 import { BackupReminder } from "./BackupReminder";
 import { BudgetAlerts } from "./BudgetAlerts";
 import { MonthCalendar } from "./MonthCalendar";
@@ -79,6 +80,7 @@ export function TransactionsHome() {
     <div className="space-y-4 p-4">
       <BackupReminder />
       <BudgetAlerts />
+      <AutopayReminder />
       <div className="flex items-center justify-between">
         <Button variant="ghost" size="icon" aria-label="上個月" onClick={() => shiftMonth(-1)}>
           <ChevronLeft />

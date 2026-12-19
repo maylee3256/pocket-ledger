@@ -13,6 +13,7 @@ import {
   toggleReconciled,
   type AccountLedgerEntry,
 } from "@/project-library/dataTransfer/accountLedger";
+import { evaluateAutopay } from "@/project-library/dataTransfer/cardAutopay";
 import {
   buildCreditCardStatement,
   cancelDeferral,
@@ -38,6 +39,7 @@ import {
   type DailyGroup,
   type MonthKey,
 } from "@/project-library/dataTransfer/dailyGroups";
+import { runDueAutopay } from "@/project-library/fetcher/runDueAutopay";
 import type {
   Account,
   Category,
@@ -90,6 +92,7 @@ export function CreditCardStatementSection({
   projectsById,
   ledgerById,
   today,
+  initialMonth,
 }: {
   account: Account;
   statementDay: number;
@@ -101,10 +104,12 @@ export function CreditCardStatementSection({
   /** buildAccountLedger 的 byId：每列顯示對本卡的異動 */
   ledgerById: ReadonlyMap<ID, AccountLedgerEntry>;
   today: ISODate;
+  /** 一開始顯示的期別（例如首頁自動扣繳提醒連過來的 ?month=）；沒有或不在可選期別內就用預設 */
+  initialMonth?: MonthKey;
 }) {
   const { source, notifyChanged } = useLedgerSource();
   const openNew = useOpenNewTransaction();
-  const [picked, setPicked] = useState<MonthKey>();
+  const [picked, setPicked] = useState<MonthKey | undefined>(initialMonth);
   const [reconcileMode, setReconcileMode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
@@ -125,6 +130,13 @@ export function CreditCardStatementSection({
   const payments = statementPayments(billing, transactions, month);
   const stats = statementReconcileStats(account.id, details);
   const currency = account.currency;
+  const autopay = evaluateAutopay(account, accountsById, transactions, today, 0);
+  const autopayHint =
+    autopay.kind === "needs-reconcile" && autopay.month === month
+      ? `自動扣繳：還有 ${autopay.unreconciledCount} 筆未對帳，對完帳後自動繳款。`
+      : autopay.kind === "invalid-source" && autopay.month === month
+        ? "自動扣繳：扣款帳戶已封存、刪除或幣別不同，沒有自動繳款。請編輯帳戶改選扣款帳戶。"
+        : undefined;
 
   /** 一次 saveTransactions 寫入，成功後 notifyChanged 重新查詢 */
   const save = async (next: Transaction[]) => {
@@ -133,6 +145,12 @@ export function CreditCardStatementSection({
     setSaveError(undefined);
     try {
       await source.saveTransactions(next);
+      // 對完帳可能讓到期的帳單符合自動扣繳條件，立刻補繳，不必等下次開啟 App
+      if (account.autopay) {
+        await runDueAutopay(source, { today }).catch((e: unknown) =>
+          console.error("信用卡自動扣繳失敗", e),
+        );
+      }
       notifyChanged();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "儲存失敗");
@@ -181,9 +199,7 @@ export function CreditCardStatementSection({
         {(deferred || reconciled) && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             {deferred && <span>延後入帳</span>}
-            {reconciled && (
-              <Check className="size-3 text-primary" aria-label="已對帳" />
-            )}
+            {reconciled && <Check className="size-3 text-primary" aria-label="已對帳" />}
           </span>
         )}
       </span>
@@ -289,6 +305,11 @@ export function CreditCardStatementSection({
               )
             }
           />
+          {autopayHint && (
+            <p className="rounded-xl border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-sm">
+              {autopayHint}
+            </p>
+          )}
           {payments.length === 0 ? (
             <p className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground">
               還沒有繳款

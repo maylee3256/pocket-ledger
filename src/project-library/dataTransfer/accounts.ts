@@ -319,6 +319,8 @@ export interface AccountDraft {
   dueDay: string;
   /** 信用卡額度；空字串為未設定 */
   creditLimit?: string;
+  /** 信用卡自動扣繳的扣款帳戶 id；空字串或沒有值為不自動扣繳 */
+  autopayFromAccountId?: string;
   /** A02 群組名稱；空字串為未分組 */
   group: string;
   /**
@@ -337,6 +339,7 @@ export type AccountDraftErrors = Partial<
     | "statementDay"
     | "dueDay"
     | "creditLimit"
+    | "autopay"
     | "group"
     | "exchangeRate",
     string
@@ -366,6 +369,7 @@ export function draftFromAccount(account?: Account): AccountDraft {
     ...(account.creditLimit
       ? { creditLimit: initialBalanceInput(account.creditLimit, account.currency) }
       : {}),
+    ...(account.autopay ? { autopayFromAccountId: account.autopay.fromAccountId } : {}),
     group: account.group ?? "",
     ...(latestRate ? { exchangeRate: latestRate } : {}),
     ...(account.excludeFromNetWorth ? { excludeFromNetWorth: true } : {}),
@@ -375,7 +379,7 @@ export function draftFromAccount(account?: Account): AccountDraft {
 /**
  * 草稿 → 帳戶。新增時 base 給 id 與 sortOrder；修改時給原帳戶，保留封存狀態與排序。
  * 原帳戶的其他欄位（之後功能加的可選欄位）原樣保留，修改時才不會被洗掉。
- * 只有信用卡保留結帳日／繳款日，改成其他類型時清掉，避免留下用不到的欄位。
+ * 只有信用卡保留結帳日／繳款日、額度與自動扣繳，改成其他類型時清掉，避免留下用不到的欄位。
  * T13 估值匯率只有外幣帳戶（幣別 ≠ primaryCurrency）保留，改成主幣別時清掉。
  * R08：匯率是有日期的紀錄。填的值跟最新一筆不同就記一筆 today（同一天覆蓋），見 recordAccountRate；
  * 空白不新增也不刪除既有紀錄（表單不提供刪除，過去月份的走勢才不會變）。
@@ -412,6 +416,11 @@ export function accountFromDraft(
         : `請輸入金額，最多 ${minorDigits(draft.currency)} 位小數`;
   }
 
+  const autopayFrom = isCredit ? (draft.autopayFromAccountId ?? "") : "";
+  if (autopayFrom !== "" && (statementDay === undefined || dueDay === undefined)) {
+    errors.autopay = "自動扣繳要先填結帳日與繳款日";
+  }
+
   const group = normalizeGroupName(draft.group);
   if (group && group.length > ACCOUNT_GROUP_NAME_MAX_LENGTH) {
     errors.group = `群組名稱最多 ${ACCOUNT_GROUP_NAME_MAX_LENGTH} 個字`;
@@ -435,6 +444,7 @@ export function accountFromDraft(
   delete account.statementDay;
   delete account.dueDay;
   delete account.creditLimit;
+  delete account.autopay;
   delete account.group;
   delete account.exchangeRate;
   delete account.exchangeRates;
@@ -449,6 +459,12 @@ export function accountFromDraft(
   if (statementDay !== undefined && statementDay !== null) account.statementDay = statementDay;
   if (dueDay !== undefined && dueDay !== null) account.dueDay = dueDay;
   if (creditLimit) account.creditLimit = creditLimit;
+  if (autopayFrom !== "") {
+    // 原本就開著：只換扣款帳戶，保留開始日期與已處理的期別；新開啟從今天起算
+    account.autopay = base.autopay
+      ? { ...base.autopay, fromAccountId: autopayFrom }
+      : { fromAccountId: autopayFrom, since: today };
+  }
   return { account };
 }
 

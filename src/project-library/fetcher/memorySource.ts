@@ -6,6 +6,7 @@ import {
 } from "../dataTransfer/ledgerIntegrity";
 import { removeTagFromRecurring, removeTagId, sortTags } from "../dataTransfer/tags";
 import { migrateBackup } from "../dataTransfer/backupMigration";
+import { planAutopayRun } from "../dataTransfer/cardAutopay";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { refundSourcesToSync, syncRefunds } from "../dataTransfer/refunds";
 import {
@@ -241,6 +242,16 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
           .filter((p) => p.transactions.some((t) => freshIds.has(t.id)))
           .map((p) => p.rule.id),
       };
+    },
+
+    async runCardAutopay({ today, now = Date.now() }) {
+      // 跟 Dexie 版同一套：先算完、全部驗證過才寫入；已存在的 id 略過不覆蓋
+      const plan = planAutopayRun([...accounts.values()], [...transactions.values()], today, now);
+      plan.transactions.forEach(assertValidTransaction);
+      const fresh = plan.transactions.filter((t) => !transactions.has(t.id));
+      fresh.forEach((t) => transactions.set(t.id, structuredClone(t)));
+      plan.accounts.forEach((a) => accounts.set(a.id, structuredClone(a)));
+      return { created: fresh.length, accountIds: fresh.map((t) => t.toAccountId!) };
     },
 
     async listBudgets() {

@@ -23,6 +23,7 @@ import {
   type AccountDraftErrors,
 } from "@/project-library/dataTransfer/accounts";
 import { appConfig } from "@/project-library/config/appConfig";
+import { isValidAutopaySource } from "@/project-library/dataTransfer/cardAutopay";
 import { accountRateOn } from "@/project-library/dataTransfer/currency";
 import { minorDigits } from "@/project-library/dataTransfer/money";
 import type { Account } from "@/project-library/interface/ledger";
@@ -37,6 +38,7 @@ export function AccountFormSheet({
   account,
   newBase,
   groupNames,
+  accounts,
   onSave,
   onToggleArchive,
 }: {
@@ -48,6 +50,8 @@ export function AccountFormSheet({
   newBase: Pick<Account, "id" | "sortOrder">;
   /** 既有群組名稱（A02），表單上可直接點選 */
   groupNames: readonly string[];
+  /** 全部帳戶：信用卡自動扣繳選扣款帳戶用 */
+  accounts: readonly Account[];
   onSave: (account: Account) => Promise<void>;
   /** 修改時才需要（帳戶明細頁），新增不會顯示封存按鈕 */
   onToggleArchive?: (account: Account) => Promise<void>;
@@ -70,6 +74,7 @@ export function AccountFormSheet({
           account={account}
           newBase={newBase}
           groupNames={groupNames}
+          accounts={accounts}
           onSave={onSave}
           onToggleArchive={onToggleArchive}
         />
@@ -82,12 +87,14 @@ function AccountForm({
   account,
   newBase,
   groupNames,
+  accounts,
   onSave,
   onToggleArchive,
 }: {
   account?: Account;
   newBase: Pick<Account, "id" | "sortOrder">;
   groupNames: readonly string[];
+  accounts: readonly Account[];
   onSave: (account: Account) => Promise<void>;
   /** 修改時才需要（帳戶明細頁），新增不會顯示封存按鈕 */
   onToggleArchive?: (account: Account) => Promise<void>;
@@ -127,6 +134,16 @@ function AccountForm({
   const allowsDecimal = minorDigits(draft.currency) > 0;
   const isForeign = draft.currency !== appConfig.defaultCurrency;
   const latestRate = account ? accountRateOn(account) : undefined;
+  // 自動扣繳的扣款帳戶：同幣別、未封存的一般帳戶（不含信用卡與自己）
+  const selfId = account?.id ?? newBase.id;
+  const selfCard = { id: selfId, currency: draft.currency };
+  const autopaySources = accounts
+    .filter((a) => isValidAutopaySource(selfCard, a))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const autopayFrom = draft.autopayFromAccountId ?? "";
+  const autopayOn = autopayFrom !== "";
+  const autopaySourceValid = autopaySources.some((a) => a.id === autopayFrom);
+  const savedFrom = accounts.find((a) => a.id === autopayFrom);
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4 px-4">
@@ -340,6 +357,66 @@ function AccountForm({
             />
           )}
         </Field>
+      )}
+
+      {isCredit && (
+        // 信用卡自動扣繳：到繳款日、該期對帳完時自動記一筆繳款（dataTransfer/cardAutopay.ts）
+        <div className="space-y-3 rounded-lg border p-3">
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              checked={autopayOn}
+              disabled={!autopayOn && autopaySources.length === 0}
+              onChange={(e) =>
+                update(
+                  "autopayFromAccountId",
+                  e.target.checked ? (autopaySources[0]?.id ?? "") : "",
+                )
+              }
+              className="mt-0.5 size-5 shrink-0 accent-primary"
+            />
+            <span className="space-y-0.5">
+              <span className="block text-sm font-medium">自動扣繳</span>
+              <span className="block text-xs text-muted-foreground">
+                {autopaySources.length === 0 && !autopayOn
+                  ? `需要一個 ${draft.currency} 的銀行或現金等帳戶當扣款帳戶。`
+                  : "繳款日當天自動記一筆繳款，金額是該期未繳；該期還沒對帳完就先不繳，首頁會提醒。"}
+              </span>
+            </span>
+          </label>
+          {autopayOn && (
+            <Field label="扣款帳戶" error={errors.autopay}>
+              {(id, describedBy) => (
+                <div className="space-y-1">
+                  <select
+                    id={id}
+                    value={autopayFrom}
+                    onChange={(e) => update("autopayFromAccountId", e.target.value)}
+                    aria-invalid={!!errors.autopay || !autopaySourceValid}
+                    aria-describedby={describedBy}
+                    className="h-10 w-full rounded-lg border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+                  >
+                    {!autopaySourceValid && (
+                      <option value={autopayFrom}>
+                        {savedFrom?.name ?? "（已刪除的帳戶）"}（已失效）
+                      </option>
+                    )}
+                    {autopaySources.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                  {!autopaySourceValid && (
+                    <p className="text-xs text-destructive">
+                      扣款帳戶已封存、刪除或幣別不同，不會自動繳款，請改選其他帳戶。
+                    </p>
+                  )}
+                </div>
+              )}
+            </Field>
+          )}
+        </div>
       )}
 
       <label className="flex items-start gap-3 rounded-lg border p-3">

@@ -66,8 +66,27 @@ export interface Account {
    * 收支報表照舊。不查詢、不建索引，舊資料與舊備份沒有這欄仍合法，所以不升 Dexie 也不升備份格式。
    */
   excludeFromNetWorth?: boolean;
+  /**
+   * 信用卡自動扣繳：到繳款日自動記一筆「扣款帳戶 → 本卡」的繳款轉帳，金額是該期未繳
+   * （規則見 dataTransfer/cardAutopay.ts）。只有信用卡、且設了結帳日與繳款日時有效。
+   * 不查詢、不建索引，舊資料與舊備份沒有這欄仍合法，所以不升 Dexie 也不升備份格式。
+   */
+  autopay?: CardAutopay;
   archived: boolean;
   sortOrder: number;
+}
+
+/** 信用卡自動扣繳設定（見 Account.autopay） */
+export interface CardAutopay {
+  /** 扣款帳戶：同幣別、未封存的一般帳戶 */
+  fromAccountId: ID;
+  /** 開啟那天；繳款日早於這天的帳單不自動繳，避免一開啟就把舊帳單繳掉 */
+  since: ISODate;
+  /**
+   * 最後一期已處理（已產生繳款，或結帳後無需繳款）的帳單月份 YYYY-MM。
+   * 之後不再處理這一期以前的帳單，所以使用者刪掉自動產生的繳款也不會被補回來。
+   */
+  lastMonth?: string;
 }
 
 /** 帳戶估值匯率的一筆紀錄（見 Account.exchangeRates） */

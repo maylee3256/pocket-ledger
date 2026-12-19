@@ -63,6 +63,8 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   舊預算與舊備份沒有這欄就是「照門檻提醒」（跟以前一樣），不必補值，不升 Dexie 也不升備份格式。
  * - Account.creditLimit（信用額度）、Transaction.postDate（信用卡延後入帳）：都在記憶體裡計算，不建索引；
  *   舊資料與舊備份沒有這欄就是「沒設額度」「照交易日期入帳」，不升 Dexie 也不升備份格式。
+ * - Account.autopay（信用卡自動扣繳）：讀出全部帳戶篩選，不建索引；舊資料與舊備份沒有這欄就是「不自動扣繳」，
+ *   不升 Dexie 也不升備份格式。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */

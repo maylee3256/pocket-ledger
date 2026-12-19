@@ -528,6 +528,74 @@ export function runLedgerSourceContract(
       });
     });
 
+    describe("信用卡自動扣繳", () => {
+      const run = (today: string) => source.runCardAutopay({ today, now: 7 });
+      const card = (o: Partial<Account> = {}) =>
+        account({
+          id: "card",
+          type: "credit",
+          initialBalance: 0,
+          statementDay: 5,
+          dueDay: 20,
+          autopay: { fromAccountId: "bank", since: "2026-01-01" },
+          ...o,
+        });
+
+      beforeEach(async () => {
+        await source.saveAccount(account({ id: "bank", type: "bank" }));
+        await source.saveAccount(card());
+        await source.saveTransaction(
+          tx({ id: "s1", accountId: "card", amount: 1500, date: "2026-03-01", reconciled: true }),
+        );
+      });
+
+      it("繳款日產生繳款並推進 lastMonth；重跑、同時跑都不重複", async () => {
+        expect(await run("2026-03-20")).toEqual({ created: 1, accountIds: ["card"] });
+        await Promise.all([run("2026-03-21"), run("2026-03-21")]);
+        const payments = (await source.listTransactions()).filter((t) => t.type === "transfer");
+        expect(payments).toEqual([
+          {
+            id: "autopay-card-2026-03",
+            type: "transfer",
+            amount: 1500,
+            accountId: "bank",
+            toAccountId: "card",
+            date: "2026-03-20",
+            note: "自動扣繳",
+            createdAt: 7,
+            updatedAt: 7,
+          },
+        ]);
+        const saved = (await source.listAccounts()).find((a) => a.id === "card");
+        expect(saved?.autopay).toEqual({
+          fromAccountId: "bank",
+          since: "2026-01-01",
+          lastMonth: "2026-03",
+        });
+      });
+
+      it("刪掉自動產生的繳款後不會補回來", async () => {
+        await run("2026-03-20");
+        await source.deleteTransaction("autopay-card-2026-03");
+        expect(await run("2026-03-22")).toEqual({ created: 0, accountIds: [] });
+      });
+
+      it("還沒對帳完不繳，也不推進 lastMonth", async () => {
+        await source.saveTransaction(
+          tx({ id: "s2", accountId: "card", amount: 100, date: "2026-03-02" }),
+        );
+        expect(await run("2026-03-20")).toEqual({ created: 0, accountIds: [] });
+        const saved = (await source.listAccounts()).find((a) => a.id === "card");
+        expect(saved?.autopay?.lastMonth).toBeUndefined();
+      });
+
+      it("自動扣繳設定不合法時拒絕寫入帳戶", async () => {
+        await expect(
+          source.saveAccount(card({ autopay: { fromAccountId: "bank", since: "2026-13-01" } })),
+        ).rejects.toThrow(LedgerIntegrityError);
+      });
+    });
+
     describe("週期交易（X01）", () => {
       const rent = (o: Partial<RecurringRule> = {}): RecurringRule => ({
         id: "rent",

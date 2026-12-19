@@ -7,6 +7,7 @@ import {
 } from "../dataTransfer/ledgerIntegrity";
 import { removeTagFromRecurring, removeTagId, sortTags } from "../dataTransfer/tags";
 import { migrateBackup } from "../dataTransfer/backupMigration";
+import { hasActiveAutopay, planAutopayRun } from "../dataTransfer/cardAutopay";
 import { compareBudgets, validateBudget } from "../dataTransfer/budgets";
 import { refundSourcesToSync, syncRefunds } from "../dataTransfer/refunds";
 import {
@@ -323,6 +324,28 @@ export function createDexieSource(
             .filter((p) => p.transactions.some((t) => freshIds.has(t.id)))
             .map((p) => p.rule.id),
         };
+      });
+    },
+
+    async runCardAutopay({ today, now = Date.now() }) {
+      // 讀帳戶與交易、寫繳款、推進 lastMonth 全在同一個讀寫交易，作法同 runRecurringRules
+      return db.transaction("rw", [db.accounts, db.transactions], async () => {
+        const accounts = await db.accounts.toArray();
+        const cardIds = accounts.filter(hasActiveAutopay).map((a) => a.id);
+        if (cardIds.length === 0) return { created: 0, accountIds: [] };
+        const related = await db.transactions
+          .where("accountId")
+          .anyOf(cardIds)
+          .or("toAccountId")
+          .anyOf(cardIds)
+          .toArray();
+        const plan = planAutopayRun(accounts, related, today, now);
+        plan.transactions.forEach(assertValidTransaction);
+        const existing = await db.transactions.bulkGet(plan.transactions.map((t) => t.id));
+        const fresh = plan.transactions.filter((_, i) => existing[i] === undefined);
+        await db.transactions.bulkAdd(fresh);
+        await db.accounts.bulkPut(plan.accounts);
+        return { created: fresh.length, accountIds: fresh.map((t) => t.toAccountId!) };
       });
     },
 

@@ -337,6 +337,7 @@ export function AccountsManager() {
         onOpenChange={setSheetOpen}
         newBase={newBase}
         groupNames={groupNames}
+        accounts={allAccounts}
         onSave={save}
       />
     </>

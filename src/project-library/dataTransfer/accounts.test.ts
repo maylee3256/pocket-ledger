@@ -227,6 +227,58 @@ describe("parseMonthDay", () => {
 });
 
 describe("accountFromDraft", () => {
+  describe("自動扣繳", () => {
+    const creditDraft = {
+      ...draftFromAccount(),
+      name: "卡",
+      type: "credit" as const,
+      statementDay: "5",
+      dueDay: "20",
+      autopayFromAccountId: "bank",
+    };
+
+    it("新開啟：開始日期記今天", () => {
+      const result = accountFromDraft(creditDraft, { id: "c", sortOrder: 0 }, "TWD", "2026-12-19");
+      expect(result.account?.autopay).toEqual({ fromAccountId: "bank", since: "2026-12-19" });
+      expect(draftFromAccount(result.account).autopayFromAccountId).toBe("bank");
+    });
+
+    it("原本就開著：換扣款帳戶時保留開始日期與已處理期別；清空就關閉", () => {
+      const base = {
+        id: "c",
+        sortOrder: 0,
+        autopay: { fromAccountId: "bank", since: "2026-01-01", lastMonth: "2026-11" },
+      };
+      const changed = accountFromDraft(
+        { ...creditDraft, autopayFromAccountId: "bank2" },
+        base,
+        "TWD",
+        "2026-12-19",
+      );
+      expect(changed.account?.autopay).toEqual({
+        fromAccountId: "bank2",
+        since: "2026-01-01",
+        lastMonth: "2026-11",
+      });
+      const off = accountFromDraft({ ...creditDraft, autopayFromAccountId: "" }, base);
+      expect(off.account?.autopay).toBeUndefined();
+    });
+
+    it("沒填結帳日或繳款日不能開；改成其他類型時清掉", () => {
+      expect(
+        accountFromDraft({ ...creditDraft, dueDay: "" }, { id: "c", sortOrder: 0 }).errors?.autopay,
+      ).toBeDefined();
+      const base = {
+        id: "c",
+        sortOrder: 0,
+        autopay: { fromAccountId: "bank", since: "2026-01-01" },
+      };
+      expect(
+        accountFromDraft({ ...creditDraft, type: "bank" }, base).account?.autopay,
+      ).toBeUndefined();
+    });
+  });
+
   it("新增：名稱去空白、初始餘額轉整數、預設未封存", () => {
     const result = accountFromDraft(
       { ...draftFromAccount(), name: "  錢包 ", initialBalance: "1,000" },

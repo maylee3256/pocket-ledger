@@ -93,6 +93,7 @@ function isRealISODate(value: unknown): boolean {
 export function assertValidAccount(account: Account): void {
   assertSafeInteger(account.initialBalance, `帳戶 ${account.id} 的初始餘額`);
   assertValidRate(account.exchangeRate, `帳戶 ${account.id} 的估值匯率`);
+  assertValidAutopay(account);
   if (account.exchangeRates === undefined) return;
   if (!Array.isArray(account.exchangeRates)) {
     throw new LedgerIntegrityError(`帳戶 ${account.id} 的估值匯率紀錄必須是陣列`);
@@ -108,6 +109,28 @@ export function assertValidAccount(account: Account): void {
     }
     dates.add(record.date);
     assertValidRate(record.rate ?? "", `${label}（${record.date}）`);
+  }
+}
+
+function assertValidAutopay(account: Account): void {
+  const autopay = account.autopay;
+  if (autopay === undefined) return;
+  const label = `帳戶 ${account.id} 的自動扣繳`;
+  if (typeof autopay !== "object" || autopay === null) {
+    throw new LedgerIntegrityError(`${label}格式不正確`);
+  }
+  if (typeof autopay.fromAccountId !== "string" || autopay.fromAccountId === "") {
+    throw new LedgerIntegrityError(`${label}缺少扣款帳戶`);
+  }
+  if (!isRealISODate(autopay.since)) {
+    throw new LedgerIntegrityError(
+      `${label}開始日期必須是 YYYY-MM-DD，收到 ${String(autopay.since)}`,
+    );
+  }
+  if (autopay.lastMonth !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(autopay.lastMonth)) {
+    throw new LedgerIntegrityError(
+      `${label}的帳單月份必須是 YYYY-MM，收到 ${String(autopay.lastMonth)}`,
+    );
   }
 }
 
