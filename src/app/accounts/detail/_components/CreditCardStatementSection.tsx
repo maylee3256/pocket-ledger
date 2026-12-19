@@ -80,7 +80,7 @@ function shortDate(date: ISODate): string {
  * 信用卡帳單（A04）與對帳（A05），放在有結帳日的信用卡帳戶明細頁，取代按月分段的明細。
  * 由上到下：期別切換（‹ 11/16–12/15 ›）、帳單摘要、繳款紀錄、本期明細。
  * 明細標題列的「對帳」（或摘要的對帳筆數）切換整頁到對帳模式：摘要換成對帳統計、
- * 點一筆交易切換已對帳、列尾可延後一期入帳或取消延後。數字規則見 dataTransfer/creditCardStatement.ts。
+ * 點一筆交易切換已對帳、列尾可延後一期入帳或取消延後；明細標題列的「全部選取」／「全部取消」一次勾選或清掉本期對帳。數字規則見 dataTransfer/creditCardStatement.ts。
  * 換帳戶時呼叫端用 key={account.id} 重建，選的期別與對帳模式才不會沿用到別張卡。
  */
 export function CreditCardStatementSection({
@@ -166,6 +166,15 @@ export function CreditCardStatementSection({
     return save(
       group.transactions
         .filter((t) => (t.reconciled === true) === allOn)
+        .map((t) => toggleReconciled(t, now)),
+    );
+  };
+  /** 本期全部設成已對帳或全部取消（範圍同 statementReconcileStats：本期、排除繳款） */
+  const setAllReconciled = (on: boolean) => {
+    const now = nowMs(); // 經 props 傳進子元件，用 nowMs 避免 React Compiler 誤判
+    return save(
+      reconcilableTransactions(account.id, details)
+        .filter((t) => (t.reconciled === true) !== on)
         .map((t) => toggleReconciled(t, now)),
     );
   };
@@ -331,8 +340,31 @@ export function CreditCardStatementSection({
           title="明細"
           note={`${listed.length} 筆`}
           action={
-            // 對帳中由上方 sticky 的對帳統計「完成」離開，這裡不再放第二個按鈕
-            !reconcileMode && (
+            // 對帳中由上方 sticky 的對帳統計「完成」離開，這裡改放全部選取／全部取消
+            reconcileMode ? (
+              <div className="flex shrink-0 items-center gap-1">
+                {stats.reconciledCount < stats.totalCount && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => setAllReconciled(true)}
+                  >
+                    全部選取
+                  </Button>
+                )}
+                {stats.reconciledCount > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => setAllReconciled(false)}
+                  >
+                    全部取消
+                  </Button>
+                )}
+              </div>
+            ) : (
               <Button variant="outline" size="sm" onClick={() => setReconcileMode(true)}>
                 對帳
               </Button>
