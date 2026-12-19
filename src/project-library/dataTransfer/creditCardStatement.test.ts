@@ -365,22 +365,24 @@ describe("繳款紀錄與對帳統計", () => {
     expect(statementPayments(c, list, "2026-12").map((t) => t.id)).toEqual([late.id]);
   });
 
-  it("已對帳筆數與金額；已對帳 + 未對帳 = 期末 − 期初", () => {
+  it("已對帳筆數與金額不含繳款；已對帳 + 未對帳 = 新增花費", () => {
     const list = [
       spend(1000, "2026-12-01"),
       { ...spend(300, "2026-12-02"), reconciled: true },
       { ...refund(50, "2026-12-03"), reconciled: true },
       pay(200, "2026-12-04"),
+      // 就算繳款被勾過（舊資料），也不算進對帳
+      { ...pay(100, "2026-12-05"), reconciled: true },
     ];
     const period = statementPeriod(c, "2026-12");
     const stats = statementReconcileStats("card", statementTransactions("card", list, period));
     expect(stats).toEqual({
       reconciledCount: 2,
-      totalCount: 4,
+      totalCount: 3,
       reconciledAmount: 250,
-      unreconciledAmount: 800,
+      unreconciledAmount: 1000,
     });
     const s = buildCreditCardStatement(c, list, "2026-12", "2026-12-18");
-    expect(stats.reconciledAmount + stats.unreconciledAmount).toBe(s.closingDebt - s.openingDebt);
+    expect(stats.reconciledAmount + stats.unreconciledAmount).toBe(s.newCharges);
   });
 });

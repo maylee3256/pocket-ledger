@@ -24,6 +24,8 @@ import {
   statementMonthOf,
   statementPayments,
   statementPeriod,
+  isCardPayment,
+  reconcilableTransactions,
   statementReconcileStats,
   statementTransactions,
   type CreditCardStatement,
@@ -169,15 +171,17 @@ export function CreditCardStatementSection({
   const renderAmount = (tx: Transaction) => {
     const entry = ledgerById.get(tx.id);
     const deferred = statementDateOf(tx) !== tx.date;
+    // 繳款不對帳：舊資料就算勾過也不顯示已對帳
+    const reconciled = tx.reconciled === true && !isCardPayment(account.id, tx);
     return (
       <span className="flex shrink-0 flex-col items-end">
         {entry && (
           <Money amount={entry.delta} currency={currency} className="text-sm font-medium" />
         )}
-        {(deferred || tx.reconciled === true) && (
+        {(deferred || reconciled) && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             {deferred && <span>延後入帳</span>}
-            {tx.reconciled === true && (
+            {reconciled && (
               <Check className="size-3 text-primary" aria-label="已對帳" />
             )}
           </span>
@@ -235,9 +239,11 @@ export function CreditCardStatementSection({
   };
 
   const isMain = currency === appConfig.defaultCurrency;
-  const groups = groupTransactionsByDay(details, () => isMain);
+  // 對帳模式不列繳款：繳款不在對帳範圍（statementReconcileStats 也不算）
+  const listed = reconcileMode ? reconcilableTransactions(account.id, details) : details;
+  const groups = groupTransactionsByDay(listed, () => isMain);
   const reconciledIds = reconcileMode
-    ? new Set(details.filter((t) => t.reconciled === true).map((t) => t.id))
+    ? new Set(listed.filter((t) => t.reconciled === true).map((t) => t.id))
     : undefined;
 
   return (
@@ -302,7 +308,7 @@ export function CreditCardStatementSection({
       <section aria-label="本期明細" className="space-y-2">
         <SectionHeader
           title="明細"
-          note={`${details.length} 筆`}
+          note={`${listed.length} 筆`}
           action={
             // 對帳中由上方 sticky 的對帳統計「完成」離開，這裡不再放第二個按鈕
             !reconcileMode && (
@@ -312,9 +318,9 @@ export function CreditCardStatementSection({
             )
           }
         />
-        {details.length === 0 ? (
+        {listed.length === 0 ? (
           <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-            這期沒有交易
+            {reconcileMode ? "這期沒有要對帳的交易" : "這期沒有交易"}
           </p>
         ) : (
           <DailyTransactionList

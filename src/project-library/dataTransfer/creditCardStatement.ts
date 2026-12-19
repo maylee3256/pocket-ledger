@@ -255,27 +255,44 @@ export function statementPayments(
   );
 }
 
+/** 繳款：從其他帳戶轉入本卡的轉帳 */
+export function isCardPayment(accountId: ID, tx: Transaction): boolean {
+  return tx.type === "transfer" && tx.toAccountId === accountId && tx.accountId !== accountId;
+}
+
+/**
+ * 要對帳的交易：本期明細扣掉繳款。對帳是拿帳單上的消費、退款逐筆核對，
+ * 繳款是自己從銀行轉進來的錢，不在對帳範圍（已繳金額另外看繳款紀錄）。
+ */
+export function reconcilableTransactions(
+  accountId: ID,
+  transactions: readonly Transaction[],
+): Transaction[] {
+  return transactions.filter((tx) => !isCardPayment(accountId, tx));
+}
+
 export interface StatementReconcileStats {
-  /** 已對帳筆數／本期全部筆數 */
+  /** 已對帳筆數／本期要對帳的筆數（不含繳款） */
   reconciledCount: number;
   totalCount: number;
-  /** 已對帳、未對帳交易對欠款的影響（消費為正，退款與繳款為負）；兩者相加 = 期末欠款 − 期初欠款 */
+  /** 已對帳、未對帳交易對欠款的影響（消費為正，退款為負）；兩者相加 = 新增花費 */
   reconciledAmount: number;
   unreconciledAmount: number;
 }
 
-/** 本期對帳統計；transactions 傳 statementTransactions 的結果 */
+/** 本期對帳統計；transactions 傳 statementTransactions 的結果，繳款不計 */
 export function statementReconcileStats(
   accountId: ID,
   transactions: readonly Transaction[],
 ): StatementReconcileStats {
+  const list = reconcilableTransactions(accountId, transactions);
   const stats: StatementReconcileStats = {
     reconciledCount: 0,
-    totalCount: transactions.length,
+    totalCount: list.length,
     reconciledAmount: 0,
     unreconciledAmount: 0,
   };
-  for (const tx of transactions) {
+  for (const tx of list) {
     const debt = -transactionDelta(tx, accountId);
     if (tx.reconciled === true) {
       stats.reconciledCount += 1;
