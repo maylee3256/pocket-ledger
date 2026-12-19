@@ -112,7 +112,15 @@ export function assertValidAccount(account: Account): void {
 }
 
 function assertValidBudget(budget: Budget): void {
-  assertSafeInteger(budget.limit, `預算 ${budget.id} 的上限`);
+  if (budget.totalLimit !== undefined) {
+    assertSafeInteger(budget.totalLimit, `預算方案 ${budget.id} 的總金額`);
+  }
+  if (!Array.isArray(budget.categoryLimits)) {
+    throw new LedgerIntegrityError(`預算方案 ${budget.id} 缺少分類金額`);
+  }
+  for (const l of budget.categoryLimits) {
+    assertSafeInteger(l.limit, `預算方案 ${budget.id} 的分類 ${l.categoryId} 金額`);
+  }
 }
 
 function assertValidRecurring(rule: RecurringRule): void {

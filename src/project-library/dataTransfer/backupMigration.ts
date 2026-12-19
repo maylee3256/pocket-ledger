@@ -49,10 +49,19 @@ export function migrateBackupV2ToV3(backup: RawBackup): RawBackup {
   return next;
 }
 
+/**
+ * v3 → v4：預算改成「預算方案」（Budget 結構改變），舊的單一範圍預算依需求丟掉，使用者重新設定。
+ * 跟 Dexie v4 的 upgrade 做同一件事。
+ */
+export function migrateBackupV3ToV4(backup: RawBackup): RawBackup {
+  return { ...backup, budgets: [] };
+}
+
 /** 正式的升級鏈；只能在尾端加 */
 export const LEDGER_BACKUP_MIGRATIONS: readonly BackupMigration[] = [
   { from: 1, migrate: migrateBackupV1ToV2 },
   { from: 2, migrate: migrateBackupV2ToV3 },
+  { from: 3, migrate: migrateBackupV3ToV4 },
 ];
 
 /** 備份檔格式不對（版本太新、缺版本號、缺 table）時丟出；是 LedgerIntegrityError 的一種，呼叫端可一起處理 */

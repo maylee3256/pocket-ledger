@@ -7,6 +7,7 @@ import { BarChart, LineChart, PieChart } from "echarts/charts";
 import {
   GridComponent,
   LegendComponent,
+  MarkLineComponent,
   TitleComponent,
   TooltipComponent,
 } from "echarts/components";
@@ -21,6 +22,8 @@ echarts.use([
   LegendComponent,
   // R08 淨資產走勢（折線）
   LineChart,
+  // 比較報表趨勢圖的平均線
+  MarkLineComponent,
   TitleComponent,
   TooltipComponent,
   CanvasRenderer,

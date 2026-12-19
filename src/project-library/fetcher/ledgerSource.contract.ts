@@ -211,12 +211,16 @@ export function runLedgerSourceContract(
           expect(await byId("food")).toMatchObject({ archived: true });
         });
 
-        it("週期規則與預算引用 A 的改成 B，其他不動", async () => {
+        it("週期規則與預算方案引用 A 的改成 B（同時有 B 時金額相加），其他不動", async () => {
           await source.mergeCategory("traffic", "dining");
           const { budgets, recurring } = await source.exportAll();
-          expect(budgets.find((b) => b.id === "b-traffic")?.categoryIds).toEqual(["dining"]);
-          expect(budgets.find((b) => b.id === "b-both")?.categoryIds).toEqual(["dining", "food"]);
-          expect(budgets.find((b) => b.id === "b-food")?.categoryIds).toEqual(["food"]);
+          const limits = (id: string) => budgets.find((b) => b.id === id)?.categoryLimits;
+          expect(limits("b-traffic")).toEqual([{ categoryId: "dining", limit: 2000 }]);
+          expect(limits("b-both")).toEqual([
+            { categoryId: "dining", limit: 6000 },
+            { categoryId: "food", limit: 1000 },
+          ]);
+          expect(limits("b-food")).toEqual([{ categoryId: "food", limit: 8000 }]);
           expect(recurring.find((r) => r.id === "r-bus")?.template.categoryId).toBe("dining");
           expect(recurring.find((r) => r.id === "r-salary")?.template.categoryId).toBe("salary");
         });
@@ -363,21 +367,23 @@ export function runLedgerSourceContract(
         expect(await source.listCategories()).toEqual([]);
       });
 
-      it("被預算包含的分類不能刪，預算不變", async () => {
+      it("預算方案有填金額的分類不能刪，方案不變", async () => {
         await source.importAll({
           ...emptyBackup(),
           categories: [category({ id: "food" })],
           budgets: [
-            { id: "b1", name: "餐費", period: "monthly", limit: 5000, categoryIds: ["food"] },
+            { id: "b1", name: "餐費", categoryLimits: [{ categoryId: "food", limit: 5000 }] },
           ],
         });
         await expect(source.deleteCategory("food")).rejects.toMatchObject({
           reason: "has-budgets",
         });
-        expect((await source.exportAll()).budgets[0].categoryIds).toEqual(["food"]);
+        expect((await source.exportAll()).budgets[0].categoryLimits).toEqual([
+          { categoryId: "food", limit: 5000 },
+        ]);
       });
 
-      it("被週期規則或預算使用的專案不能刪", async () => {
+      it("被週期規則使用的專案不能刪", async () => {
         await source.saveProject(project({ id: "trip" }));
         await source.saveRecurringRule(
           rule({ template: { type: "expense", amount: 1, accountId: "cash", projectId: "trip" } }),
@@ -387,12 +393,8 @@ export function runLedgerSourceContract(
           reason: "has-recurring",
         });
         await source.deleteRecurringRule("r1");
-        await source.importAll({
-          ...(await source.exportAll()),
-          budgets: [{ id: "b1", name: "旅費", period: "custom", limit: 1, projectId: "trip" }],
-        });
-        await expect(source.deleteProject("trip")).rejects.toMatchObject({ reason: "has-budgets" });
-        expect(await source.listProjects()).toHaveLength(1);
+        await source.deleteProject("trip");
+        expect(await source.listProjects()).toHaveLength(0);
       });
     });
 
@@ -400,41 +402,45 @@ export function runLedgerSourceContract(
       const budget = (o: Partial<Budget> = {}): Budget => ({
         id: "b1",
         name: "每月",
-        period: "monthly",
-        limit: 30000,
+        totalLimit: 30000,
+        categoryLimits: [],
         ...o,
       });
 
-      it("新資料來源沒有預算；存入後可讀回，依總預算、分類、專案排序", async () => {
+      it("新資料來源沒有預算方案；存入後可讀回，依名稱排序", async () => {
         expect(await source.listBudgets()).toEqual([]);
-        await source.saveBudget(
-          budget({ id: "p", name: "旅費", projectId: "trip", period: "custom" }),
-        );
-        await source.saveBudget(
-          budget({ id: "c", name: "餐費", categoryIds: ["food"], alertPercent: 90 }),
-        );
-        await source.saveBudget(budget({ id: "t" }));
+        const dining = budget({
+          id: "c",
+          name: "B 餐費",
+          totalLimit: undefined,
+          categoryLimits: [{ categoryId: "food", limit: 8000, rolloverSince: "2026-12" }],
+          alertPercent: 90,
+        });
+        delete dining.totalLimit;
+        await source.saveBudget(dining);
+        await source.saveBudget(budget({ id: "t", name: "A 日常" }));
         const list = await source.listBudgets();
-        expect(list.map((b) => b.id)).toEqual(["t", "c", "p"]);
-        expect(list[1]).toEqual(
-          budget({ id: "c", name: "餐費", categoryIds: ["food"], alertPercent: 90 }),
-        );
+        expect(list.map((b) => b.id)).toEqual(["t", "c"]);
+        expect(list[1]).toEqual(dining);
       });
 
       it("同 id 再存是更新；改到回傳物件不影響已存資料；可刪除，不存在的 id 不報錯", async () => {
         await source.saveBudget(budget());
-        await source.saveBudget(budget({ limit: 50000 }));
+        await source.saveBudget(budget({ totalLimit: 50000 }));
         const [saved] = await source.listBudgets();
-        expect(saved.limit).toBe(50000);
-        saved.limit = 1;
-        expect((await source.listBudgets())[0].limit).toBe(50000);
+        expect(saved.totalLimit).toBe(50000);
+        saved.totalLimit = 1;
+        expect((await source.listBudgets())[0].totalLimit).toBe(50000);
         await source.deleteBudget("b1");
         await source.deleteBudget("missing");
         expect(await source.listBudgets()).toEqual([]);
       });
 
       it("不合法的預算拒絕寫入", async () => {
-        await expect(source.saveBudget(budget({ limit: 10.5 }))).rejects.toThrow(
+        await expect(source.saveBudget(budget({ totalLimit: 10.5 }))).rejects.toThrow(
+          LedgerIntegrityError,
+        );
+        await expect(source.saveBudget(budget({ totalLimit: undefined }))).rejects.toThrow(
           LedgerIntegrityError,
         );
         await expect(source.saveBudget(budget({ name: "" }))).rejects.toThrow(LedgerIntegrityError);
@@ -1061,7 +1067,8 @@ export function runLedgerSourceContract(
         expect(exported.accounts).toHaveLength(3);
         expect(exported.categories).toHaveLength(3);
         expect(exported.projects).toHaveLength(1);
-        expect(exported.budgets).toHaveLength(1);
+        // v4 預算改成方案，舊的單一範圍預算升級時清掉
+        expect(exported.budgets).toEqual([]);
         expect(exported.recurring).toHaveLength(1);
       });
 
@@ -1216,15 +1223,22 @@ function mergeBackup(): LedgerBackup {
       }),
     ],
     budgets: [
-      { id: "b-traffic", name: "交通", period: "monthly", limit: 2000, categoryIds: ["traffic"] },
+      {
+        id: "b-traffic",
+        name: "交通",
+        categoryLimits: [{ categoryId: "traffic", limit: 2000 }],
+      },
       {
         id: "b-both",
         name: "外食與交通",
-        period: "monthly",
-        limit: 9000,
-        categoryIds: ["dining", "traffic", "food"],
+        totalLimit: 9000,
+        categoryLimits: [
+          { categoryId: "dining", limit: 3000 },
+          { categoryId: "traffic", limit: 3000 },
+          { categoryId: "food", limit: 1000 },
+        ],
       },
-      { id: "b-food", name: "餐費", period: "monthly", limit: 8000, categoryIds: ["food"] },
+      { id: "b-food", name: "餐費", categoryLimits: [{ categoryId: "food", limit: 8000 }] },
     ],
     recurring: [
       {
@@ -1327,7 +1341,7 @@ function sampleBackup(): LedgerBackup {
         archived: false,
       },
     ],
-    budgets: [{ id: "b1", name: "餐費", period: "monthly", limit: 8000, categoryIds: ["food"] }],
+    budgets: [{ id: "b1", name: "餐費", categoryLimits: [{ categoryId: "food", limit: 8000 }] }],
     recurring: [
       {
         id: "r1",

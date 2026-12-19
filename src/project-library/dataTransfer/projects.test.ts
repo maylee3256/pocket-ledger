@@ -234,11 +234,8 @@ describe("assertCanDeleteProject", () => {
     expect(() => assertCanDeleteProject("trip", 0)).not.toThrow();
   });
 
-  it("被週期規則或預算引用時拒絕", () => {
+  it("被週期規則引用時拒絕", () => {
     expect(() => assertCanDeleteProject("trip", 0, { recurringCount: 1 })).toThrow(/1 個週期規則/);
-    expect(() => assertCanDeleteProject("trip", 0, { budgetCount: 1 })).toThrow(/1 個預算/);
-    expect(() =>
-      assertCanDeleteProject("trip", 0, { recurringCount: 0, budgetCount: 0 }),
-    ).not.toThrow();
+    expect(() => assertCanDeleteProject("trip", 0, { recurringCount: 0 })).not.toThrow();
   });
 });

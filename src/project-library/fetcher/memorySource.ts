@@ -137,10 +137,7 @@ export function createMemorySource(initial?: LedgerBackup): LedgerSource {
       assertCanDeleteProject(
         id,
         await source.countProjectTransactions(id),
-        countProjectReferences(id, {
-          recurring: [...recurring.values()],
-          budgets: [...budgets.values()],
-        }),
+        countProjectReferences(id, { recurring: [...recurring.values()] }),
       );
       projects.delete(id);
     },

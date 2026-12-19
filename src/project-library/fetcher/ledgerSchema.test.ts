@@ -97,8 +97,28 @@ describe("正式 v2 → v3（移除記帳範本）", () => {
 
     const db = new LedgerDB(name, dexieOptions);
     await db.open();
-    expect(db.verno).toBe(3);
+    expect(db.verno).toBe(LEDGER_DB_VERSION);
     expect(db.backendDB().objectStoreNames.contains("templates")).toBe(false);
+    expect((await db.transactions.toArray()).map((t) => t.id)).toEqual(["t1"]);
+    db.close();
+  });
+});
+
+describe("正式 v3 → v4（預算改成預算方案）", () => {
+  it("清掉舊的單一範圍預算，其他資料保留", async () => {
+    const name = newDbName();
+    const oldDb = new LedgerDB(name, dexieOptions, LEDGER_DB_SCHEMAS.slice(0, 3));
+    await oldDb.open();
+    await oldDb
+      .table("budgets")
+      .put({ id: "b1", name: "餐費", period: "monthly", limit: 8000, categoryIds: ["food"] });
+    await oldDb.transactions.put(expense("t1"));
+    oldDb.close();
+
+    const db = new LedgerDB(name, dexieOptions);
+    await db.open();
+    expect(db.verno).toBe(4);
+    expect(await db.budgets.count()).toBe(0);
     expect((await db.transactions.toArray()).map((t) => t.id)).toEqual(["t1"]);
     db.close();
   });

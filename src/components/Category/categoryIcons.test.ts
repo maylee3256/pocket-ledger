@@ -7,6 +7,7 @@ import {
   getCategoryIcon,
   isCategoryIconName,
 } from "./categoryIcons";
+import { SUGGESTED_ICON_NAMES } from "@/project-library/dataTransfer/categoryIconSuggestion";
 
 /** F04 預設分類（defaultLedgerData.ts）用到的圖示；合併後預設分類不能顯示成預設圖示 */
 const DEFAULT_DATA_ICONS = [
@@ -68,6 +69,10 @@ describe("分類圖示", () => {
 
   it("涵蓋預設分類用到的所有圖示", () => {
     for (const name of DEFAULT_DATA_ICONS) expect(isCategoryIconName(name), name).toBe(true);
+  });
+
+  it("涵蓋依名稱自動配圖示會用到的所有圖示", () => {
+    for (const name of SUGGESTED_ICON_NAMES) expect(isCategoryIconName(name), name).toBe(true);
   });
 
   it("依名稱取元件，未知或空白時用預設圖示", () => {

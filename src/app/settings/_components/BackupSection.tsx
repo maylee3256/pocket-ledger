@@ -103,10 +103,6 @@ export function BackupSection() {
           {exporter.error ? `匯出失敗：${exporter.error}` : readError}
         </p>
       )}
-      <p className="text-xs text-muted-foreground">
-        匯出後在分享選單選「儲存到檔案」，存到 iCloud 雲碟或「我的
-        iPhone」。資料被清除或換手機時用這個檔案還原。
-      </p>
 
       {selected && <RestoreBackupDialog selected={selected} onClose={() => setSelected(null)} />}
     </section>

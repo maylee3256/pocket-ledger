@@ -5,27 +5,37 @@ import {
   budgetAlerts,
   budgetCarryOver,
   budgetLevel,
-  budgetPeriodRange,
-  budgetProjectIdsWithoutPeriod,
+  budgetLines,
   budgetQueryRange,
   BudgetRuleError,
-  budgetScope,
   compareBudgets,
   evaluateBudget,
   evaluateBudgets,
-  expandBudgetCategories,
+  subcategoryOverflow,
   undismissedBudgetAlerts,
   validateBudget,
   type BudgetContext,
+  type BudgetLineStatus,
 } from "./budgets";
 
+/** 預設：每月總額 10,000、沒有分類金額 */
 const budget = (o: Partial<Budget> = {}): Budget => ({
-  id: "total",
+  id: "plan",
   name: "每月",
-  period: "monthly",
-  limit: 10000,
+  totalLimit: 10000,
+  categoryLimits: [],
   ...o,
 });
+
+/** 只管分類的方案（沒有總額） */
+const categoryPlan = (limits: Record<string, number>, o: Partial<Budget> = {}): Budget => {
+  const b = budget({
+    categoryLimits: Object.entries(limits).map(([categoryId, limit]) => ({ categoryId, limit })),
+    ...o,
+  });
+  if (!("totalLimit" in o)) delete b.totalLimit;
+  return b;
+};
 
 const tx = (o: Partial<Transaction> & Pick<Transaction, "id">): Transaction => ({
   type: "expense",
@@ -56,6 +66,18 @@ const ctx = (month = "2026-12"): BudgetContext => ({
   primaryCurrency: "TWD",
 });
 
+/** 方案某一行的狀態 */
+function line(
+  b: Budget,
+  txs: readonly Transaction[],
+  c: BudgetContext,
+  key = "total",
+): BudgetLineStatus {
+  const found = evaluateBudget(b, txs, c).lines.find((l) => l.line.key === key);
+  if (!found) throw new Error(`沒有 ${key} 這一行`);
+  return found;
+}
+
 describe("evaluateBudget：已用金額", () => {
   const txs = [
     tx({ id: "a", amount: 3000, categoryId: "lunch" }),
@@ -74,8 +96,8 @@ describe("evaluateBudget：已用金額", () => {
     tx({ id: "nextMonth", amount: 7000, date: "2027-01-01" }),
   ];
 
-  it("總預算：當月全部支出；收入、退款、轉帳與其他月份不計入", () => {
-    expect(evaluateBudget(budget(), txs, ctx())).toMatchObject({
+  it("總額：當月全部支出（含沒填金額的分類）；收入、退款、轉帳與其他月份不計入", () => {
+    expect(line(budget(), txs, ctx())).toMatchObject({
       spent: 6500,
       remaining: 3500,
       percent: 65,
@@ -83,28 +105,30 @@ describe("evaluateBudget：已用金額", () => {
     });
   });
 
-  it("分類預算：選主分類含子分類", () => {
-    const status = evaluateBudget(budget({ categoryIds: ["food"] }), txs, ctx());
-    expect(status.spent).toBe(5000);
+  it("主分類含子分類；主分類與子分類都填時各自檢查", () => {
+    const plan = categoryPlan({ food: 8000, lunch: 2500 });
+    expect(line(plan, txs, ctx(), "food")).toMatchObject({ spent: 5000, level: "ok" });
+    expect(line(plan, txs, ctx(), "lunch")).toMatchObject({ spent: 3000, level: "over" });
   });
 
-  it("只選子分類時只算那個子分類", () => {
-    expect(evaluateBudget(budget({ categoryIds: ["dinner"] }), txs, ctx()).spent).toBe(2000);
+  it("只填子分類時只算那個子分類；沒填的分類沒有行", () => {
+    const status = evaluateBudget(categoryPlan({ dinner: 3000 }), txs, ctx());
+    expect(status.lines.map((l) => [l.line.key, l.spent])).toEqual([["dinner", 2000]]);
   });
 
   it("跨月重新計算：換到下個月就從 0 開始，上個月照自己的交易算", () => {
-    expect(evaluateBudget(budget(), txs, ctx("2027-01")).spent).toBe(7000);
-    expect(evaluateBudget(budget(), txs, ctx("2026-11")).spent).toBe(7000);
-    expect(evaluateBudget(budget(), txs, ctx("2027-02")).spent).toBe(0);
+    expect(line(budget(), txs, ctx("2027-01")).spent).toBe(7000);
+    expect(line(budget(), txs, ctx("2026-11")).spent).toBe(7000);
+    expect(line(budget(), txs, ctx("2027-02")).spent).toBe(0);
   });
 
   it("月初、月底當天都算在當月", () => {
     const edge = [tx({ id: "first", date: "2026-02-01" }), tx({ id: "last", date: "2026-02-28" })];
-    expect(evaluateBudget(budget(), edge, ctx("2026-02")).spent).toBe(200);
+    expect(line(budget(), edge, ctx("2026-02")).spent).toBe(200);
   });
 
   it("外幣支出用 baseAmount 換算；缺匯率不計入並回報筆數", () => {
-    const status = evaluateBudget(
+    const status = line(
       budget(),
       [
         tx({ id: "usd", accountId: "usd", amount: 1099, rate: "31.5", baseAmount: 346 }),
@@ -115,27 +139,41 @@ describe("evaluateBudget：已用金額", () => {
     );
     expect(status).toMatchObject({ spent: 446, missingRateCount: 1 });
   });
+});
 
-  it("專案預算：每月只算該專案當月；整個專案不分月份", () => {
-    const projectTxs = [
-      tx({ id: "p1", amount: 4000, projectId: "trip", date: "2026-11-20" }),
-      tx({ id: "p2", amount: 3000, projectId: "trip" }),
-      tx({ id: "other", amount: 999 }),
-    ];
-    expect(evaluateBudget(budget({ projectId: "trip" }), projectTxs, ctx()).spent).toBe(3000);
-    expect(
-      evaluateBudget(budget({ projectId: "trip", period: "custom" }), projectTxs, ctx()).spent,
-    ).toBe(7000);
+describe("budgetLines", () => {
+  it("總額在前，分類依 categories 的順序；主分類展開子分類", () => {
+    const lines = budgetLines(
+      budget({
+        categoryLimits: [
+          { categoryId: "traffic", limit: 1 },
+          { categoryId: "lunch", limit: 2 },
+          { categoryId: "food", limit: 3 },
+        ],
+      }),
+      categories,
+    );
+    expect(lines.map((l) => l.key)).toEqual(["total", "food", "lunch", "traffic"]);
+    expect(lines[0].categoryIds).toBeUndefined();
+    expect([...lines[1].categoryIds!]).toEqual(["food", "lunch", "dinner"]);
+    expect([...lines[2].categoryIds!]).toEqual(["lunch"]);
   });
 
-  it("每年預算算日曆年", () => {
-    const yearly = budget({ period: "yearly" });
-    const list = [
-      tx({ id: "jan", date: "2026-01-01" }),
-      tx({ id: "dec", date: "2026-12-31" }),
-      tx({ id: "prev", date: "2025-12-31" }),
-    ];
-    expect(evaluateBudget(yearly, list, ctx("2026-06")).spent).toBe(200);
+  it("已刪除的分類排在最後，只算那個 id", () => {
+    const lines = budgetLines(categoryPlan({ gone: 1, traffic: 1 }), categories);
+    expect(lines.map((l) => l.key)).toEqual(["traffic", "gone"]);
+  });
+});
+
+describe("subcategoryOverflow", () => {
+  it("子分類加總超過主分類時列出；沒超過或沒填主分類時不列", () => {
+    expect(
+      subcategoryOverflow(categoryPlan({ food: 5000, lunch: 3000, dinner: 2500 }), categories),
+    ).toEqual([{ categoryId: "food", limit: 5000, childrenTotal: 5500 }]);
+    expect(
+      subcategoryOverflow(categoryPlan({ food: 5000, lunch: 3000, dinner: 2000 }), categories),
+    ).toEqual([]);
+    expect(subcategoryOverflow(categoryPlan({ lunch: 3000 }), categories)).toEqual([]);
   });
 });
 
@@ -149,127 +187,122 @@ describe("提示等級", () => {
     expect(budgetLevel(spent, 10000, 80)).toBe(level);
   });
 
-  it("自訂門檻 50%；百分比無條件捨去且可超過 100", () => {
-    const status = evaluateBudget(
-      budget({ alertPercent: 50, limit: 300 }),
-      [tx({ id: "a", amount: 150 })],
-      ctx(),
-    );
-    expect(status).toMatchObject({ level: "warning", percent: 50 });
-    const over = evaluateBudget(budget({ limit: 300 }), [tx({ id: "a", amount: 1000 })], ctx());
+  it("自訂門檻 50%（方案內每一行都用）；百分比無條件捨去且可超過 100", () => {
+    const plan = budget({
+      alertPercent: 50,
+      totalLimit: 300,
+      categoryLimits: [{ categoryId: "lunch", limit: 280 }],
+    });
+    const txs = [tx({ id: "a", amount: 150 })];
+    expect(line(plan, txs, ctx())).toMatchObject({ level: "warning", percent: 50 });
+    expect(line(plan, txs, ctx(), "lunch")).toMatchObject({ level: "warning", percent: 53 });
+    const over = line(budget({ totalLimit: 300 }), [tx({ id: "a", amount: 1000 })], ctx());
     expect(over).toMatchObject({ level: "over", percent: 333, remaining: -700 });
   });
 
-  it("budgetAlerts：只留接近與超支，超支在前、同等級依百分比", () => {
+  it("budgetAlerts：攤平所有方案的行，只留接近與超支，超支在前、同等級依百分比", () => {
     const statuses = evaluateBudgets(
       [
-        budget({ id: "ok", name: "a", limit: 100000 }),
-        budget({ id: "warn85", name: "b", limit: 1000, categoryIds: ["lunch"] }),
-        budget({ id: "warn95", name: "c", limit: 900, categoryIds: ["lunch"] }),
-        budget({ id: "over", name: "d", limit: 100, categoryIds: ["traffic"] }),
+        budget({ id: "big", name: "a", totalLimit: 100000 }),
+        categoryPlan({ lunch: 1000, traffic: 100 }, { id: "p1", name: "b" }),
+        categoryPlan({ lunch: 900 }, { id: "p2", name: "c" }),
       ],
       [tx({ id: "l", amount: 850 }), tx({ id: "t", amount: 200, categoryId: "traffic" })],
       ctx(),
     );
-    expect(budgetAlerts(statuses).map((s) => s.budget.id)).toEqual(["over", "warn95", "warn85"]);
+    expect(budgetAlerts(statuses).map((a) => `${a.budget.id}:${a.line.key}`)).toEqual([
+      "p1:traffic",
+      "p2:lunch",
+      "p1:lunch",
+    ]);
   });
 });
 
 describe("validateBudget", () => {
-  it("合法預算通過", () => {
+  it("合法方案通過：只有總額、只有分類、兩者都有", () => {
     expect(() => validateBudget(budget())).not.toThrow();
-    expect(() => validateBudget(budget({ projectId: "trip", period: "custom" }))).not.toThrow();
+    expect(() => validateBudget(categoryPlan({ food: 1 }))).not.toThrow();
+    expect(() =>
+      validateBudget(budget({ categoryLimits: [{ categoryId: "food", limit: 1 }] })),
+    ).not.toThrow();
   });
 
   it.each([
     ["沒有名稱", budget({ name: "  " })],
     ["名稱太長", budget({ name: "很".repeat(21) })],
-    ["上限 0", budget({ limit: 0 })],
-    ["上限小數", budget({ limit: 1.5 })],
-    ["整個專案但不是專案預算", budget({ period: "custom" })],
-    ["空的分類", budget({ categoryIds: [] })],
+    ["總額與分類都沒填", categoryPlan({})],
+    ["總額 0", budget({ totalLimit: 0 })],
+    ["總額小數", budget({ totalLimit: 1.5 })],
+    ["分類金額 0", categoryPlan({ food: 0 })],
+    [
+      "同一個分類填兩次",
+      budget({
+        categoryLimits: [
+          { categoryId: "food", limit: 1 },
+          { categoryId: "food", limit: 2 },
+        ],
+      }),
+    ],
     ["門檻 0", budget({ alertPercent: 0 })],
     ["門檻 101", budget({ alertPercent: 101 })],
+    [
+      "分類結轉月份格式錯",
+      categoryPlan(
+        {},
+        { categoryLimits: [{ categoryId: "food", limit: 1, rolloverSince: "2026-13" }] },
+      ),
+    ],
   ])("%s 被拒絕", (_, b) => {
     expect(() => validateBudget(b)).toThrow(BudgetRuleError);
   });
 });
 
-describe("範圍與期間", () => {
-  it("budgetScope", () => {
-    expect(budgetScope(budget())).toBe("total");
-    expect(budgetScope(budget({ categoryIds: ["food"] }))).toBe("category");
-    expect(budgetScope(budget({ projectId: "trip" }))).toBe("project");
-  });
-
-  it("budgetPeriodRange：2 月月底、閏年、跨年", () => {
-    expect(budgetPeriodRange(budget(), "2026-02")).toEqual({
+describe("期間與排序", () => {
+  it("budgetQueryRange：本月；沒有方案回傳 null", () => {
+    expect(budgetQueryRange([budget()], "2026-02")).toEqual({
       from: "2026-02-01",
       to: "2026-02-28",
     });
-    expect(budgetPeriodRange(budget(), "2028-02")).toEqual({
+    expect(budgetQueryRange([budget()], "2028-02")).toEqual({
       from: "2028-02-01",
       to: "2028-02-29",
     });
-    expect(budgetPeriodRange(budget({ period: "yearly" }), "2026-12")).toEqual({
-      from: "2026-01-01",
-      to: "2026-12-31",
-    });
-    expect(budgetPeriodRange(budget({ period: "custom" }), "2026-12")).toEqual({});
+    expect(budgetQueryRange([], "2026-12")).toBeNull();
   });
 
-  it("budgetQueryRange 取聯集；只有整個專案預算時回傳 null", () => {
-    expect(budgetQueryRange([budget()], "2026-12")).toEqual({
-      from: "2026-12-01",
-      to: "2026-12-31",
-    });
-    expect(budgetQueryRange([budget(), budget({ period: "yearly" })], "2026-12")).toEqual({
-      from: "2026-01-01",
-      to: "2026-12-31",
-    });
-    expect(budgetQueryRange([budget({ period: "custom", projectId: "p" })], "2026-12")).toBeNull();
-    expect(
-      budgetProjectIdsWithoutPeriod([
-        budget({ period: "custom", projectId: "p" }),
-        budget({ id: "2", period: "custom", projectId: "p" }),
-        budget({ projectId: "q" }),
-      ]),
-    ).toEqual(["p"]);
-  });
-
-  it("expandBudgetCategories：主分類展開子分類；總預算不限分類", () => {
-    expect([...expandBudgetCategories(budget({ categoryIds: ["food"] }), categories)!]).toEqual([
-      "food",
-      "lunch",
-      "dinner",
-    ]);
-    expect(expandBudgetCategories(budget(), categories)).toBeUndefined();
-  });
-
-  it("compareBudgets：總預算、分類、專案", () => {
-    const list = [
-      budget({ id: "p", name: "a", projectId: "trip" }),
-      budget({ id: "c", name: "b", categoryIds: ["food"] }),
-      budget({ id: "t", name: "c" }),
-    ];
-    expect(list.sort(compareBudgets).map((b) => b.id)).toEqual(["t", "c", "p"]);
+  it("compareBudgets：依名稱", () => {
+    const list = [budget({ id: "2", name: "旅行" }), budget({ id: "1", name: "日常" })];
+    expect(list.sort(compareBudgets).map((b) => b.name)).toEqual(
+      ["旅行", "日常"].sort((a, b) => a.localeCompare(b, "zh-Hant")),
+    );
   });
 });
 
 describe("首頁提示的「知道了」", () => {
-  it("同一個預算、同月份、同等級才算已讀；升級成超支或換月會再提示", () => {
-    const warn = evaluateBudget(budget({ limit: 1000 }), [tx({ id: "a", amount: 900 })], ctx());
-    const dismissed = new Set([budgetAlertKey(warn, "2026-12")]);
-    expect(undismissedBudgetAlerts([warn], "2026-12", dismissed)).toEqual([]);
-    expect(undismissedBudgetAlerts([warn], "2027-01", dismissed)).toEqual([warn]);
-    const over = evaluateBudget(budget({ limit: 1000 }), [tx({ id: "a", amount: 1100 })], ctx());
+  it("同一個方案、同一行、同月份、同等級才算已讀；升級成超支、換月或別的行會再提示", () => {
+    const plan = budget({
+      totalLimit: 1000,
+      categoryLimits: [{ categoryId: "lunch", limit: 1000 }],
+    });
+    const [warnTotal, warnLunch] = budgetAlerts([
+      evaluateBudget(plan, [tx({ id: "a", amount: 900 })], ctx()),
+    ]);
+    const dismissed = new Set([budgetAlertKey(warnTotal, "2026-12")]);
+    expect(undismissedBudgetAlerts([warnTotal, warnLunch], "2026-12", dismissed)).toEqual([
+      warnLunch,
+    ]);
+    expect(undismissedBudgetAlerts([warnTotal], "2027-01", dismissed)).toEqual([warnTotal]);
+    const [over] = budgetAlerts([evaluateBudget(plan, [tx({ id: "a", amount: 1100 })], ctx())]);
     expect(undismissedBudgetAlerts([over], "2026-12", dismissed)).toEqual([over]);
   });
 });
 
 describe("X06 結轉：連續三個月", () => {
-  // 每月 10,000，從 1 月開始結轉
-  const rolling = budget({ rolloverSince: "2026-01" });
+  // 餐飲每月 10,000，從 1 月開始結轉（交易預設是午餐，屬於餐飲）
+  const rollingFood = (rolloverSince = "2026-01") =>
+    categoryPlan({}, { categoryLimits: [{ categoryId: "food", limit: 10000, rolloverSince }] });
+  const rolling = rollingFood();
+  const foodLine = budgetLines(rolling, categories)[0];
   const txs = [
     tx({ id: "jan", amount: 7000, date: "2026-01-20" }), // 1 月剩 3,000
     tx({ id: "feb1", amount: 9000, date: "2026-02-03" }),
@@ -280,14 +313,13 @@ describe("X06 結轉：連續三個月", () => {
   ];
 
   it("1 月是起始月：沒有結轉，可用額度就是上限", () => {
-    const s = evaluateBudget(rolling, txs, ctx("2026-01"));
+    const s = line(rolling, txs, ctx("2026-01"), "food");
     expect(s).toMatchObject({ spent: 7000, carryOver: 0, available: 10000, remaining: 3000 });
     expect(s.level).toBe("ok");
   });
 
   it("2 月：上月剩餘帶入（+3,000），用 15,000 超支 2,000", () => {
-    const s = evaluateBudget(rolling, txs, ctx("2026-02"));
-    expect(s).toMatchObject({
+    expect(line(rolling, txs, ctx("2026-02"), "food")).toMatchObject({
       spent: 15000,
       carryOver: 3000,
       available: 13000,
@@ -298,8 +330,7 @@ describe("X06 結轉：連續三個月", () => {
   });
 
   it("3 月：上月超支扣減（−2,000），可用 8,000，用 9,000 超支 1,000", () => {
-    const s = evaluateBudget(rolling, txs, ctx("2026-03"));
-    expect(s).toMatchObject({
+    expect(line(rolling, txs, ctx("2026-03"), "food")).toMatchObject({
       spent: 9000,
       carryOver: -2000,
       available: 8000,
@@ -307,64 +338,103 @@ describe("X06 結轉：連續三個月", () => {
       level: "over",
     });
     // 4 月沒有支出：帶入 −1,000
-    expect(budgetCarryOver(rolling, txs, ctx("2026-04"))).toBe(-1000);
+    expect(budgetCarryOver(foodLine, txs, ctx("2026-04"))).toBe(-1000);
   });
 
   it("跨月重新計算：改了 1 月的交易，2、3 月的結轉一起變", () => {
     const edited = txs.map((t) => (t.id === "jan" ? { ...t, amount: 4000 } : t));
-    expect(evaluateBudget(rolling, edited, ctx("2026-02"))).toMatchObject({
+    expect(line(rolling, edited, ctx("2026-02"), "food")).toMatchObject({
       carryOver: 6000,
       available: 16000,
       remaining: 1000,
       level: "warning",
     });
-    expect(evaluateBudget(rolling, edited, ctx("2026-03"))).toMatchObject({
+    expect(line(rolling, edited, ctx("2026-03"), "food")).toMatchObject({
       carryOver: 1000,
       available: 11000,
       remaining: 2000,
     });
     // 刪掉 2 月的一筆，3 月的結轉也跟著回升
     const deleted = txs.filter((t) => t.id !== "feb2");
-    expect(budgetCarryOver(rolling, deleted, ctx("2026-03"))).toBe(4000);
+    expect(budgetCarryOver(foodLine, deleted, ctx("2026-03"))).toBe(4000);
   });
 
-  it("沒開結轉（含舊預算）每月各自計算；起始月之前的月份也不結轉", () => {
-    const plain = budget();
-    expect(evaluateBudget(plain, txs, ctx("2026-03"))).toMatchObject({
+  it("總額與沒開結轉的分類每月各自計算；起始月之前的月份也不結轉", () => {
+    expect(line(budget(), txs, ctx("2026-03"))).toMatchObject({
       carryOver: 0,
       available: 10000,
       remaining: 1000,
     });
-    expect(budgetCarryOver(rolling, txs, ctx("2025-12"))).toBe(0);
+    expect(budgetCarryOver(foodLine, txs, ctx("2025-12"))).toBe(0);
   });
 
   it("超支扣到額度 ≤ 0：任何支出都算超支，百分比 100", () => {
-    const b = budget({ rolloverSince: "2026-01" });
-    const s = evaluateBudget(
-      b,
+    const s = line(
+      rollingFood(),
       [tx({ id: "big", amount: 25000, date: "2026-01-02" })],
       ctx("2026-02"),
+      "food",
     );
     expect(s).toMatchObject({
       carryOver: -15000,
       available: -5000,
       remaining: -5000,
       percent: 100,
+      level: "over",
     });
-    expect(s.level).toBe("over");
   });
 
-  it("分類預算的結轉只算範圍內的支出", () => {
-    const food = budget({ id: "food", categoryIds: ["food"], rolloverSince: "2026-01" });
+  it("每個分類各自開關結轉，只算範圍內的支出；沒勾的分類與總額不結轉", () => {
+    const plan = budget({
+      categoryLimits: [
+        { categoryId: "food", limit: 10000, rolloverSince: "2026-01" },
+        { categoryId: "lunch", limit: 5000 },
+        { categoryId: "traffic", limit: 3000, rolloverSince: "2026-01" },
+      ],
+    });
     const list = [
       tx({ id: "l", amount: 2000, categoryId: "lunch", date: "2026-01-02" }),
       tx({ id: "t", amount: 5000, categoryId: "traffic", date: "2026-01-03" }),
     ];
-    expect(budgetCarryOver(food, list, ctx("2026-02"))).toBe(8000);
+    const status = evaluateBudget(plan, list, ctx("2026-02"));
+    expect(status.lines.map((l) => [l.line.key, l.carryOver])).toEqual([
+      ["total", 0],
+      ["food", 8000],
+      ["lunch", 0],
+      ["traffic", -2000],
+    ]);
   });
 
-  it("讀交易的期間從結轉起始月開始", () => {
-    expect(budgetQueryRange([rolling], "2026-03")).toEqual({
+  it("分類的結轉起始月可以不同：各自從自己的起始月累計", () => {
+    const plan = categoryPlan(
+      {},
+      {
+        categoryLimits: [
+          { categoryId: "food", limit: 1000, rolloverSince: "2026-01" },
+          { categoryId: "traffic", limit: 1000, rolloverSince: "2026-02" },
+        ],
+      },
+    );
+    const status = evaluateBudget(plan, [], ctx("2026-03"));
+    expect(status.lines.map((l) => [l.line.key, l.carryOver])).toEqual([
+      ["food", 2000],
+      ["traffic", 1000],
+    ]);
+  });
+
+  it("讀交易的期間從最早的分類結轉起始月開始", () => {
+    expect(
+      budgetQueryRange(
+        [
+          categoryPlan(
+            {},
+            { categoryLimits: [{ categoryId: "food", limit: 1, rolloverSince: "2025-11" }] },
+          ),
+        ],
+        "2026-03",
+      ),
+    ).toEqual({ from: "2025-11-01", to: "2026-03-31" });
+    expect(budgetQueryRange([budget(), rolling], "2026-03")).toEqual({
       from: "2026-01-01",
       to: "2026-03-31",
     });
@@ -372,13 +442,5 @@ describe("X06 結轉：連續三個月", () => {
       from: "2026-01-01",
       to: "2026-01-31",
     });
-  });
-
-  it("驗證：只能用在每月預算、月份格式要正確", () => {
-    expect(() => validateBudget(budget({ rolloverSince: "2026-01" }))).not.toThrow();
-    expect(() => validateBudget(budget({ period: "yearly", rolloverSince: "2026-01" }))).toThrow(
-      BudgetRuleError,
-    );
-    expect(() => validateBudget(budget({ rolloverSince: "2026-13" }))).toThrow(/結轉/);
   });
 });

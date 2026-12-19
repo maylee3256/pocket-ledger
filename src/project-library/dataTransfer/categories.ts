@@ -29,7 +29,7 @@ export type CategoryDeleteBlocker =
   | "has-children"
   /** X01：週期規則的範本用這個分類 */
   | "has-recurring"
-  /** X05：預算的分類範圍含這個分類 */
+  /** X05：預算方案有填這個分類的金額 */
   | "has-budgets";
 
 const DELETE_BLOCKER_MESSAGE: Record<CategoryDeleteBlocker, (id: ID, count: number) => string> = {
@@ -39,7 +39,7 @@ const DELETE_BLOCKER_MESSAGE: Record<CategoryDeleteBlocker, (id: ID, count: numb
   "has-recurring": (_, n) =>
     `有 ${n} 個週期規則使用這個分類，請先修改或刪除規則，或用「合併」改到其他分類`,
   "has-budgets": (_, n) =>
-    `有 ${n} 個預算包含這個分類，請先修改或刪除預算，或用「合併」改到其他分類`,
+    `有 ${n} 個預算方案有填這個分類的金額，請先修改或刪除方案，或用「合併」改到其他分類`,
 };
 
 /**
@@ -199,6 +199,8 @@ export function countCategoryReferences(
 ): Pick<CategoryUsage, "recurringCount" | "budgetCount"> {
   return {
     recurringCount: data.recurring.filter((r) => r.template.categoryId === categoryId).length,
-    budgetCount: data.budgets.filter((b) => b.categoryIds?.includes(categoryId)).length,
+    budgetCount: data.budgets.filter((b) =>
+      b.categoryLimits.some((l) => l.categoryId === categoryId),
+    ).length,
   };
 }

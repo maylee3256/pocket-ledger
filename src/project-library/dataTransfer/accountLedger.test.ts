@@ -268,11 +268,41 @@ describe("summarizeAccountMonth", () => {
     const txs = [
       tx({ type: "income", amount: 1000, accountId: "bank", date: "2026-01-01" }),
       tx({ type: "expense", amount: 300, accountId: "bank", date: "2026-01-02" }),
-      tx({ type: "transfer", amount: 200, accountId: "cash", toAccountId: "bank", date: "2026-01-03" }),
-      tx({ type: "transfer", amount: 50, accountId: "bank", toAccountId: "cash", date: "2026-01-04" }),
-      tx({ type: "transfer", amount: 500, accountId: "bank", toAccountId: "bank", date: "2026-01-05" }),
-      tx({ type: "transfer", amount: 400, accountId: "bank", toAccountId: "friend", date: "2026-01-06" }),
-      tx({ type: "transfer", amount: 100, accountId: "friend", toAccountId: "bank", date: "2026-01-07" }),
+      tx({
+        type: "transfer",
+        amount: 200,
+        accountId: "cash",
+        toAccountId: "bank",
+        date: "2026-01-03",
+      }),
+      tx({
+        type: "transfer",
+        amount: 50,
+        accountId: "bank",
+        toAccountId: "cash",
+        date: "2026-01-04",
+      }),
+      tx({
+        type: "transfer",
+        amount: 500,
+        accountId: "bank",
+        toAccountId: "bank",
+        date: "2026-01-05",
+      }),
+      tx({
+        type: "transfer",
+        amount: 400,
+        accountId: "bank",
+        toAccountId: "friend",
+        date: "2026-01-06",
+      }),
+      tx({
+        type: "transfer",
+        amount: 100,
+        accountId: "friend",
+        toAccountId: "bank",
+        date: "2026-01-07",
+      }),
     ];
     const { entries } = buildAccountLedger(bank, txs);
     expect(summarizeAccountMonth(entries, "bank", accountsById)).toEqual({

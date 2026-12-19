@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import dayjs from "dayjs";
 import Link from "next/link";
 import { TriangleAlert } from "lucide-react";
@@ -13,41 +13,43 @@ import {
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
 import {
-  budgetAlertKey,
   budgetAlerts,
-  undismissedBudgetAlerts,
-  type BudgetStatus,
+  TOTAL_LINE_KEY,
+  type BudgetAlert,
 } from "@/project-library/dataTransfer/budgets";
-import {
-  dismissBudgetAlerts,
-  parseDismissedBudgetAlerts,
-  readDismissedBudgetAlertsRaw,
-  subscribeDismissedBudgetAlerts,
-} from "@/project-library/fetcher/budgetAlertDismissal";
 import { loadBudgetStatuses } from "@/project-library/fetcher/budgetStatus";
+import type { Category, ID } from "@/project-library/interface/ledger";
 
 /**
- * X05 首頁預算提示：本月（今天所在的月份，不跟著首頁切換的月份）接近或超過上限的預算。
- * 開啟結轉（X06）的預算用「上限 + 結轉」的額度判斷。「知道了」只隱藏目前這幾個提示；同一個預算從接近變成超支、或下個月又接近時會再出現。
+ * X05 首頁預算提示：本月（今天所在的月份，不跟著首頁切換的月份）所有預算方案裡接近或超過上限的總額與分類。
+ * 開啟結轉（X06）的方案用「上限 + 結轉」的額度判斷。「知道了」只隱藏目前這幾個提示；同一項從接近變成超支、或下個月又接近時會再出現。
  * 規則見 dataTransfer/budgets.ts。
  */
 export function BudgetAlerts() {
   const { source } = useLedgerSource();
   const revision = useLedgerRevision();
   const month = useCurrentMonth();
-  const dismissedRaw = useSyncExternalStore(
-    subscribeDismissedBudgetAlerts,
-    readDismissedBudgetAlertsRaw,
-    () => null,
-  );
-  const [loaded, setLoaded] = useState<{ month: string; alerts: BudgetStatus[] }>();
+  const [loaded, setLoaded] = useState<{
+    month: string;
+    alerts: BudgetAlert[];
+    categoriesById: ReadonlyMap<ID, Category>;
+  }>();
 
   useEffect(() => {
     if (!month) return;
     let cancelled = false;
-    loadBudgetStatuses(source, month, appConfig.defaultCurrency)
-      .then((statuses) => {
-        if (!cancelled) setLoaded({ month, alerts: budgetAlerts(statuses) });
+    Promise.all([
+      loadBudgetStatuses(source, month, appConfig.defaultCurrency),
+      source.listCategories(),
+    ])
+      .then(([statuses, categories]) => {
+        if (!cancelled) {
+          setLoaded({
+            month,
+            alerts: budgetAlerts(statuses),
+            categoriesById: new Map(categories.map((c) => [c.id, c])),
+          });
+        }
       })
       .catch((e: unknown) => console.error("讀取預算失敗", e));
     return () => {
@@ -56,8 +58,7 @@ export function BudgetAlerts() {
   }, [source, revision, month]);
 
   if (!loaded || loaded.month !== month) return null;
-  const dismissed = new Set(parseDismissedBudgetAlerts(dismissedRaw));
-  const alerts = undismissedBudgetAlerts(loaded.alerts, loaded.month, dismissed);
+  const alerts = loaded.alerts;
   if (alerts.length === 0) return null;
   const anyOver = alerts.some((a) => a.level === "over");
   const currency = appConfig.defaultCurrency;
@@ -80,8 +81,13 @@ export function BudgetAlerts() {
         />
         <ul className="min-w-0 flex-1 space-y-1 text-sm">
           {alerts.map((a) => (
-            <li key={a.budget.id}>
-              <span className="font-medium">{a.budget.name}</span>
+            <li key={`${a.budget.id}:${a.line.key}`}>
+              <span className="font-medium">
+                {a.budget.name}・
+                {a.line.key === TOTAL_LINE_KEY
+                  ? "總額"
+                  : (loaded.categoriesById.get(a.line.key)?.name ?? "（已刪除的分類）")}
+              </span>
               {a.level === "over" ? (
                 <>
                   {" "}
@@ -104,13 +110,6 @@ export function BudgetAlerts() {
         </ul>
       </div>
       <div className="flex justify-end gap-2">
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => dismissBudgetAlerts(alerts.map((a) => budgetAlertKey(a, loaded.month)))}
-        >
-          知道了
-        </Button>
         <Button size="sm" variant="outline" asChild>
           <Link href="/budgets">查看預算</Link>
         </Button>

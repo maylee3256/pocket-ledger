@@ -214,8 +214,15 @@ describe("countCategoryReferences", () => {
           },
         ],
         budgets: [
-          { id: "b1", name: "a", period: "monthly", limit: 1, categoryIds: ["other", "food"] },
-          { id: "b2", name: "b", period: "monthly", limit: 1 },
+          {
+            id: "b1",
+            name: "a",
+            categoryLimits: [
+              { categoryId: "other", limit: 1 },
+              { categoryId: "food", limit: 1 },
+            ],
+          },
+          { id: "b2", name: "b", totalLimit: 1, categoryLimits: [] },
         ],
       }),
     ).toEqual({ recurringCount: 1, budgetCount: 1 });

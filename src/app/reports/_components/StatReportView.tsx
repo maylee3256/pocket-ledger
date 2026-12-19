@@ -24,6 +24,7 @@ import { useReportData, type ReportData } from "./useReportData";
 const UNIT_OPTIONS = [
   { value: "month", label: "月" },
   { value: "year", label: "年" },
+  { value: "all", label: "全部" },
   { value: "custom", label: "自訂" },
 ] as const;
 
@@ -69,6 +70,8 @@ export function StatReportView({
               />
             ))}
           </div>
+        ) : report.unit === "all" ? (
+          <p className="text-center text-sm font-medium">全部期間</p>
         ) : (
           <div className="flex items-center justify-between">
             <Button

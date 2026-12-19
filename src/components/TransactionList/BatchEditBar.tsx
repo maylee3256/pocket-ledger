@@ -1,6 +1,5 @@
 "use client";
 
-import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { Tag, Trash2, WalletCards } from "lucide-react";
 import {
@@ -8,8 +7,7 @@ import {
   BottomSheetBody,
   BottomSheetFooter,
 } from "@/components/BottomSheet/BottomSheet";
-import { CategoryBadge } from "@/components/Category/CategoryBadge";
-import { CategoryIcon } from "@/components/Category/CategoryIcon";
+import { CategoryPicker } from "@/components/Category/CategoryPicker";
 import {
   useDeleteTransactions,
   useOfferUndo,
@@ -197,10 +195,21 @@ function BatchCategorySheet({
   const defaultKind: CategoryKind =
     countType("income") > countType("expense") ? "income" : "expense";
   const [chosenKind, setChosenKind] = useState<CategoryKind>();
+  const [picked, setPicked] = useState<ID>("");
   const kind = chosenKind ?? defaultKind;
   const otherKind: CategoryKind = kind === "expense" ? "income" : "expense";
   const { busy, run } = useRunBatchEdit("分類", onDone);
   const tree = selectableCategories(categories, kind);
+  // 切換支出／收入後，原本選的分類不在新的清單裡就不能套用
+  const pickedInTree = tree.some(
+    (n) => n.category.id === picked || n.children.some((c) => c.id === picked),
+  );
+  // 關上（含套用成功）後清掉這次的選擇，下次打開從頭選
+  if (!open && (picked || chosenKind)) {
+    setPicked("");
+    setChosenKind(undefined);
+  }
+  const close = () => onOpenChange(false);
   const skipped = [
     countType(otherKind) > 0 ? `${KIND_LABEL[otherKind]} ${countType(otherKind)} 筆` : "",
     countType("transfer") > 0 ? `轉帳 ${countType("transfer")} 筆（沒有分類）` : "",
@@ -209,15 +218,7 @@ function BatchCategorySheet({
   const apply = (categoryId: ID) => run(() => batchChangeCategory(source, ids, categoryId));
 
   return (
-    <BottomSheet
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setChosenKind(undefined);
-        onOpenChange(next);
-      }}
-      title="改分類"
-      size="full"
-    >
+    <BottomSheet open={open} onOpenChange={onOpenChange} title="改分類" size="full">
       <BottomSheetBody className="space-y-3">
         <div role="radiogroup" aria-label="分類類型" className="grid grid-cols-2 gap-2">
           {(["expense", "income"] as const).map((k) => (
@@ -240,39 +241,28 @@ function BatchCategorySheet({
         {tree.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">沒有可選的分類</p>
         ) : (
-          <ul aria-label={`${KIND_LABEL[kind]}分類`} className="divide-y rounded-xl border">
-            {tree.map(({ category, children }) => (
-              <li key={category.id}>
-                <OptionButton
-                  disabled={busy || countType(kind) === 0}
-                  onClick={() => apply(category.id)}
-                >
-                  <CategoryBadge color={categoryColor(category)} className="size-6">
-                    <CategoryIcon name={category.icon} className="size-3.5" />
-                  </CategoryBadge>
-                  <span className="font-medium">{category.name}</span>
-                </OptionButton>
-                {children.length > 0 && (
-                  <ul className="divide-y border-t">
-                    {children.map((child) => (
-                      <li key={child.id}>
-                        <OptionButton
-                          className="pl-10"
-                          disabled={busy || countType(kind) === 0}
-                          onClick={() => apply(child.id)}
-                          aria-label={`${category.name} › ${child.name}`}
-                        >
-                          <span>{child.name}</span>
-                        </OptionButton>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ul>
+          <CategoryPicker
+            tree={tree}
+            value={picked}
+            onChange={setPicked}
+            label={`${KIND_LABEL[kind]}分類`}
+            disabled={busy || countType(kind) === 0}
+          />
         )}
       </BottomSheetBody>
+      <BottomSheetFooter className="flex gap-2">
+        <Button variant="outline" size="lg" className="flex-1" onClick={() => close()}>
+          取消
+        </Button>
+        <Button
+          size="lg"
+          className="flex-1"
+          disabled={!pickedInTree || busy || countType(kind) === 0}
+          onClick={() => pickedInTree && apply(picked)}
+        >
+          套用
+        </Button>
+      </BottomSheetFooter>
     </BottomSheet>
   );
 }

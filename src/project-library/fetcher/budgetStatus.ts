@@ -1,17 +1,23 @@
-import {
-  evaluateBudgets,
-  budgetProjectIdsWithoutPeriod,
-  budgetQueryRange,
-} from "../dataTransfer/budgets";
+import { budgetQueryRange, evaluateBudgets } from "../dataTransfer/budgets";
 import type { BudgetStatus } from "../dataTransfer/budgets";
+import { buildCategoryTree } from "../dataTransfer/categories";
 import type { MonthKey } from "../dataTransfer/dailyGroups";
-import type { CurrencyCode, Transaction } from "../interface/ledger";
+import type { Category, CurrencyCode } from "../interface/ledger";
 import type { LedgerSource } from "./LedgerSource";
 
+/** 分類依支出分類樹排序（主分類後接它的子分類），預算方案的分類行照這個順序；其他分類接在後面 */
+export function categoriesInTreeOrder(categories: readonly Category[]): Category[] {
+  const ordered = buildCategoryTree(categories, "expense").flatMap((n) => [
+    n.category,
+    ...n.children,
+  ]);
+  const seen = new Set(ordered.map((c) => c.id));
+  return [...ordered, ...categories.filter((c) => !seen.has(c.id))];
+}
+
 /**
- * X05：讀出某個月份全部預算的狀態（預算頁、首頁超支提示共用）。
- * 只讀需要的交易：每月／每年預算用 date 索引讀該期間，「整個專案」預算用 projectId 索引讀該專案；
- * 沒有預算時不讀交易。
+ * X05：讀出某個月份全部預算方案的狀態（預算頁、首頁超支提示共用）。
+ * 只用 date 索引讀本月（有結轉時從最早的結轉起始月）的交易；沒有方案時不讀交易。
  */
 export async function loadBudgetStatuses(
   source: LedgerSource,
@@ -19,23 +25,17 @@ export async function loadBudgetStatuses(
   primaryCurrency: CurrencyCode,
 ): Promise<BudgetStatus[]> {
   const budgets = await source.listBudgets();
-  if (budgets.length === 0) return [];
   const range = budgetQueryRange(budgets, month);
-  const [accounts, categories, ...lists] = await Promise.all([
+  if (!range) return [];
+  const [accounts, categories, transactions] = await Promise.all([
     source.listAccounts(),
     source.listCategories(),
-    range ? source.listTransactions(range) : Promise.resolve([]),
-    ...budgetProjectIdsWithoutPeriod(budgets).map((projectId) =>
-      source.listTransactions({ projectId }),
-    ),
+    source.listTransactions(range),
   ]);
-  // 兩種查詢可能讀到同一筆（當月且屬於專案），依 id 去重，否則會算兩次
-  const byId = new Map<string, Transaction>();
-  for (const list of lists) for (const tx of list) byId.set(tx.id, tx);
-  return evaluateBudgets(budgets, [...byId.values()], {
+  return evaluateBudgets(budgets, transactions, {
     month,
     accountsById: new Map(accounts.map((a) => [a.id, a])),
-    categories,
+    categories: categoriesInTreeOrder(categories),
     primaryCurrency,
   });
 }

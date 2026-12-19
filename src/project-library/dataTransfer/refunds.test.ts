@@ -4,7 +4,6 @@ import { evaluateBudget } from "./budgets";
 import { buildCategoryBreakdown } from "./categoryReport";
 import { sumIncomeExpenseInBase } from "./currency";
 import { buildMonthlyOverview } from "./monthlyReport";
-import { buildPeriodComparison } from "./periodCompare";
 import { projectCategoryBreakdown } from "./projectReport";
 import { summarizeProject } from "./projects";
 import {
@@ -19,6 +18,7 @@ import {
   type RefundDraft,
 } from "./refunds";
 import { buildMonthlyTrend } from "./trendReport";
+import { buildPeriodStats } from "./customReport";
 import { sumIncomeExpense } from "./transactions";
 
 function account(id: string, currency = "TWD", o: Partial<Account> = {}): Account {
@@ -250,12 +250,20 @@ describe("報表以扣除退款後的淨額計算", () => {
     expect(sumIncomeExpense([r1])).toEqual({ income: 0, expense: -1000, net: 1000 });
   });
 
-  it("趨勢與期間比較用同一套淨額", () => {
+  it("趨勢與多期比較用同一套淨額", () => {
     const trend = buildMonthlyTrend("2026-12", 6, [...nov, ...dec], accounts, "TWD");
     expect(trend.points.slice(-2).map((p) => p.expense)).toEqual([3000, 700]);
-    const cmp = buildPeriodComparison(nov, dec, categories, accounts, "expense", "TWD");
-    const shop = cmp.rows.find((r) => r.key === "shop")!;
-    expect([shop.a, shop.b, shop.diff]).toEqual([3000, 500, -2500]);
+    const stats = buildPeriodStats(
+      [...nov, ...dec],
+      categories,
+      accounts,
+      "expense",
+      "TWD",
+      ["2026-11", "2026-12"],
+      "2026-12-31",
+    );
+    const shop = stats.rows.find((r) => r.key === "shop")!;
+    expect(shop.values).toEqual([3000, 500]);
   });
 
   it("專案總覽、分類都扣掉退款", () => {
@@ -265,20 +273,22 @@ describe("報表以扣除退款後的淨額計算", () => {
     expect(projectCategoryBreakdown("trip", all, categories, accounts, "TWD").total).toBe(2000);
   });
 
-  it("預算：退款從退款當月、原分類與專案的已用扣掉", () => {
+  it("預算：退款從退款當月、原分類的已用扣掉", () => {
     const ctx = {
       month: "2026-12",
       accountsById,
       categories,
       primaryCurrency: "TWD",
     };
-    const total = { id: "b", name: "每月", period: "monthly" as const, limit: 10000 };
-    expect(evaluateBudget(total, dec, ctx).spent).toBe(700);
-    expect(evaluateBudget({ ...total, categoryIds: ["shop"] }, dec, ctx).spent).toBe(500);
-    expect(
-      evaluateBudget({ ...total, period: "custom", projectId: "trip" }, [...nov, ...dec], ctx)
-        .spent,
-    ).toBe(2000);
+    const plan = {
+      id: "b",
+      name: "每月",
+      totalLimit: 10000,
+      categoryLimits: [{ categoryId: "shop", limit: 10000 }],
+    };
+    const [total, shop] = evaluateBudget(plan, dec, ctx).lines;
+    expect(total.spent).toBe(700);
+    expect(shop.spent).toBe(500);
   });
 
   it("轉帳不受影響：不計入收支，退款也不會被當成轉帳", () => {

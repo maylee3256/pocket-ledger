@@ -1,32 +1,39 @@
 "use client";
 
-import { Check } from "lucide-react";
 import { useState } from "react";
-import {
-  BottomSheet,
-  BottomSheetBody,
-  BottomSheetFooter,
-} from "@/components/BottomSheet/BottomSheet";
 import {
   AccountFilterSheet,
   CategoryFilterSheet,
+  ProjectFilterSheet,
   TagFilterSheet,
 } from "@/components/Filter/SearchFilterSheets";
-import { Button } from "@/libs/design-system/components/button";
 import { cn } from "@/libs/shared-library/utils";
-import { EMPTY_FILTER, type ReportFilter } from "@/project-library/dataTransfer/customReport";
-import { toggleId } from "@/project-library/dataTransfer/transactionSearch";
+import {
+  EMPTY_FILTER,
+  hasReportFilter,
+  type FilterField,
+  type ReportFilter,
+} from "@/project-library/dataTransfer/customReport";
 import type { ID } from "@/project-library/interface/ledger";
+import { SegmentedToggle } from "./SegmentedToggle";
 import type { ReportData } from "./useReportData";
 
-const FIELDS = [
+const FIELDS: readonly { key: FilterField; label: string }[] = [
   { key: "accountIds", label: "帳戶" },
   { key: "categoryIds", label: "分類" },
   { key: "tagIds", label: "標籤" },
   { key: "projectIds", label: "專案" },
+];
+
+const MODE_OPTIONS = [
+  { value: "include", label: "只看選到的" },
+  { value: "exclude", label: "排除選到的" },
 ] as const;
 
-/** 帳戶、分類、標籤、專案篩選；同一欄多選是「任一」，不同欄之間要同時符合 */
+/**
+ * 帳戶、分類、標籤、專案篩選。每一欄可選「納入」（只看選到的）或「排除」（選到的不算）；
+ * 同一欄多選是「任一」，不同欄之間要同時符合。
+ */
 export function ReportFilterBar({
   filter,
   data,
@@ -36,34 +43,57 @@ export function ReportFilterBar({
   data: ReportData | undefined;
   onChange: (filter: ReportFilter) => void;
 }) {
-  const [open, setOpen] = useState<keyof ReportFilter>();
-  const sheet = (key: keyof ReportFilter) => ({
+  const [open, setOpen] = useState<FilterField>();
+  const isExcluded = (key: FilterField) => filter.excluded.includes(key);
+
+  const sheet = (key: FilterField) => ({
     open: open === key,
     onOpenChange: (next: boolean) => setOpen(next ? key : undefined),
     selected: filter[key],
     onChange: (change: (current: readonly ID[]) => ID[]) =>
       onChange({ ...filter, [key]: change(filter[key]) }),
+    header: (
+      <div className="flex justify-center">
+        <SegmentedToggle
+          label="篩選方式"
+          options={MODE_OPTIONS}
+          value={isExcluded(key) ? "exclude" : "include"}
+          onChange={(mode) =>
+            onChange({
+              ...filter,
+              excluded:
+                mode === "exclude"
+                  ? [...filter.excluded.filter((k) => k !== key), key]
+                  : filter.excluded.filter((k) => k !== key),
+            })
+          }
+        />
+      </div>
+    ),
   });
-  const active = FIELDS.some(({ key }) => filter[key].length > 0);
-  const project = sheet("projectIds");
 
   return (
     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="篩選">
-      {FIELDS.map(({ key, label }) => (
-        <button
-          key={key}
-          type="button"
-          onClick={() => setOpen(key)}
-          className={cn(
-            "h-8 rounded-full border px-3 text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-            filter[key].length > 0 && "border-primary bg-primary/10 text-primary",
-          )}
-        >
-          {label}
-          {filter[key].length > 0 && ` ${filter[key].length}`}
-        </button>
-      ))}
-      {active && (
+      {FIELDS.map(({ key, label }) => {
+        const count = filter[key].length;
+        const exclude = count > 0 && isExcluded(key);
+        return (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setOpen(key)}
+            className={cn(
+              "h-8 rounded-full border px-3 text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              count > 0 && "border-primary bg-primary/10 text-primary",
+              exclude && "border-destructive bg-destructive/10 text-destructive",
+            )}
+          >
+            {exclude ? `排除${label}` : label}
+            {count > 0 && ` ${count}`}
+          </button>
+        );
+      })}
+      {hasReportFilter(filter) && (
         <button
           type="button"
           onClick={() => onChange(EMPTY_FILTER)}
@@ -76,40 +106,7 @@ export function ReportFilterBar({
       <AccountFilterSheet {...sheet("accountIds")} accounts={data?.accounts ?? []} />
       <CategoryFilterSheet {...sheet("categoryIds")} categories={data?.categories ?? []} />
       <TagFilterSheet {...sheet("tagIds")} tags={data?.tags ?? []} />
-      <BottomSheet open={project.open} onOpenChange={project.onOpenChange} title="專案">
-        <BottomSheetBody>
-          {data?.projects.length ? (
-            <ul className="divide-y overflow-hidden rounded-xl border">
-              {data.projects.map((p) => (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    aria-pressed={filter.projectIds.includes(p.id)}
-                    onClick={() => project.onChange((ids) => toggleId(ids, p.id))}
-                    className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left text-sm"
-                  >
-                    <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                    <Check
-                      aria-hidden
-                      className={cn(
-                        "size-4 shrink-0 text-primary",
-                        !filter.projectIds.includes(p.id) && "opacity-0",
-                      )}
-                    />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">還沒有專案</p>
-          )}
-        </BottomSheetBody>
-        <BottomSheetFooter>
-          <Button size="lg" className="w-full" onClick={() => setOpen(undefined)}>
-            完成
-          </Button>
-        </BottomSheetFooter>
-      </BottomSheet>
+      <ProjectFilterSheet {...sheet("projectIds")} projects={data?.projects ?? []} />
     </div>
   );
 }

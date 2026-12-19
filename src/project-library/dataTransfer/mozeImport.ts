@@ -58,6 +58,7 @@ import type { LedgerImportRecords } from "../fetcher/LedgerSource";
 import { isDebtAccount, isRegularAccount, nextSortOrder as nextAccountSortOrder } from "./accounts";
 import { accountBalances } from "./balance";
 import { nextSortOrder as nextCategorySortOrder } from "./categories";
+import { suggestCategoryIcon } from "./categoryIconSuggestion";
 import { convertAmount, normalizeRateInput } from "./currency";
 import { parseCsv } from "./csv";
 import { newCounterparty, normalizeCounterpartyName } from "./debts";
@@ -666,6 +667,9 @@ export function planMozeImport(
       sortOrder: nextCategorySortOrder(allCategories, kind, parentId),
     };
     if (parentId) category.parentId = parentId;
+    // 依名稱配圖示；子分類猜不到就沿用主分類的
+    const icon = suggestCategoryIcon(name) ?? allCategories.find((c) => c.id === parentId)?.icon;
+    if (icon) category.icon = icon;
     allCategories.push(category);
     newCategories.push(category);
     return category;

@@ -300,7 +300,7 @@ describe("describeTransaction", () => {
       tx({ type: "expense", amount: 1, date: "2026-12-01", categoryId: "breakfast" }),
       accounts,
       categories,
-      new Map()
+      new Map(),
     );
     expect(d).toMatchObject({
       title: "早餐",
@@ -316,7 +316,7 @@ describe("describeTransaction", () => {
       tx({ type: "expense", amount: 1, date: "2026-12-01", categoryId: "coffee" }),
       accounts,
       categories,
-      new Map()
+      new Map(),
     );
     expect(d.icon).toBe("coffee");
   });
@@ -326,7 +326,7 @@ describe("describeTransaction", () => {
       tx({ type: "transfer", amount: 1, date: "2026-12-01", toAccountId: "bank" }),
       accounts,
       categories,
-      new Map()
+      new Map(),
     );
     expect(d).toMatchObject({ title: "轉帳", accountLabel: "現金 → 銀行" });
   });
@@ -336,7 +336,7 @@ describe("describeTransaction", () => {
       tx({ type: "expense", amount: 1, date: "2026-12-01", accountId: "x", categoryId: "y" }),
       accounts,
       categories,
-      new Map()
+      new Map(),
     );
     expect(d).toMatchObject({ title: "未分類", accountLabel: "（帳戶已刪除）" });
     expect(d.currency).toBeUndefined();

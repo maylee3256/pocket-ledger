@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import dayjs from "dayjs";
-import { ChevronLeft, ChevronRight, PiggyBank, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pencil, PiggyBank, Plus } from "lucide-react";
 import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
 import { cn } from "@/libs/shared-library/utils";
@@ -13,26 +13,26 @@ import {
 } from "@/project-library/contexts/LedgerSourceProvider";
 import {
   budgetAlertPercent,
-  budgetScope,
+  TOTAL_LINE_KEY,
+  type BudgetLineStatus,
   type BudgetStatus,
 } from "@/project-library/dataTransfer/budgets";
 import { addMonths, formatMonthHeading } from "@/project-library/dataTransfer/dailyGroups";
 import { loadBudgetStatuses } from "@/project-library/fetcher/budgetStatus";
-import type { Budget, Category, ID, Project } from "@/project-library/interface/ledger";
+import type { Budget, Category, ID } from "@/project-library/interface/ledger";
 import { BudgetFormDialog } from "./BudgetFormDialog";
 
 interface Loaded {
   month: string;
   statuses: BudgetStatus[];
   categories: Category[];
-  projects: Project[];
 }
 
 type Editing = Budget | "new" | null;
 
 /**
- * 預算（X05）列表：選一個月份看每個預算的已用、剩餘與進度。已用金額每次依月份即時從交易算出，
- * 所以換月就重新計算；「整個專案」的預算不分月份。點一列編輯。
+ * 預算方案（X05）列表：選一個月份，每個方案一張卡片，列出總額與各分類的已用、剩餘與進度。
+ * 已用金額每次依月份即時從交易算出，所以換月就重新計算。點方案標題編輯。
  */
 export function BudgetManager() {
   const { source } = useLedgerSource();
@@ -48,10 +48,9 @@ export function BudgetManager() {
     Promise.all([
       loadBudgetStatuses(source, month, appConfig.defaultCurrency),
       source.listCategories(),
-      source.listProjects(),
     ])
-      .then(([statuses, categories, projects]) => {
-        if (!cancelled) setLoaded({ month, statuses, categories, projects });
+      .then(([statuses, categories]) => {
+        if (!cancelled) setLoaded({ month, statuses, categories });
       })
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {
@@ -61,7 +60,6 @@ export function BudgetManager() {
 
   const current = loaded?.month === month ? loaded : undefined;
   const categoriesById = new Map(loaded?.categories.map((c) => [c.id, c]));
-  const projectsById = new Map(loaded?.projects.map((p) => [p.id, p]));
 
   return (
     <div className="space-y-4 p-4">
@@ -110,16 +108,16 @@ export function BudgetManager() {
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-4 py-10 text-center">
           <PiggyBank className="size-8 text-muted-foreground" aria-hidden />
           <p className="text-sm text-muted-foreground">
-            還沒有預算。設定每月上限，接近或超過時首頁會提示。
+            還沒有預算方案。設定每月總額或各分類的上限，接近或超過時首頁會提示。
           </p>
         </div>
       ) : (
-        <ul className="space-y-2" aria-label="預算">
+        <ul className="space-y-3" aria-label="預算方案">
           {current?.statuses.map((status) => (
             <li key={status.budget.id}>
-              <BudgetRow
+              <BudgetCard
                 status={status}
-                scopeLabel={describeScope(status.budget, categoriesById, projectsById)}
+                categoriesById={categoriesById}
                 onEdit={() => setEditing(status.budget)}
               />
             </li>
@@ -129,7 +127,7 @@ export function BudgetManager() {
 
       <p className="text-xs text-muted-foreground">
         只計支出，收入（含退款）與轉帳不計入；外幣支出以記帳時的匯率換算成{" "}
-        {appConfig.defaultCurrency}。開啟結轉的預算，上個月的剩餘或超支會加減到本月的額度。
+        {appConfig.defaultCurrency}。標「結轉」的分類，上個月的剩餘或超支會加減到本月的額度。
       </p>
 
       <Button
@@ -139,7 +137,7 @@ export function BudgetManager() {
         disabled={!loaded}
         onClick={() => setEditing("new")}
       >
-        <Plus /> 新增預算
+        <Plus /> 新增預算方案
       </Button>
 
       {editing && loaded && (
@@ -147,7 +145,6 @@ export function BudgetManager() {
           key={editing === "new" ? "new" : editing.id}
           budget={editing === "new" ? undefined : editing}
           categories={loaded.categories}
-          projects={loaded.projects}
           onClose={() => setEditing(null)}
         />
       )}
@@ -155,46 +152,78 @@ export function BudgetManager() {
   );
 }
 
-function describeScope(
-  budget: Budget,
-  categoriesById: ReadonlyMap<ID, Category>,
-  projectsById: ReadonlyMap<ID, Project>,
-): string {
-  const period =
-    (budget.period === "monthly" ? "每月" : budget.period === "yearly" ? "每年" : "整個專案") +
-    (budget.rolloverSince ? "結轉" : "");
-  switch (budgetScope(budget)) {
-    case "total":
-      return `${period}・全部支出`;
-    case "category":
-      return `${period}・${(budget.categoryIds ?? []).map((id) => categoriesById.get(id)?.name ?? "（已刪除的分類）").join("、")}`;
-    case "project":
-      return `${period}・專案「${projectsById.get(budget.projectId!)?.name ?? "（已刪除）"}」`;
-  }
-}
-
-function BudgetRow({
+function BudgetCard({
   status,
-  scopeLabel,
+  categoriesById,
   onEdit,
 }: {
   status: BudgetStatus;
-  scopeLabel: string;
+  categoriesById: ReadonlyMap<ID, Category>;
   onEdit: () => void;
 }) {
-  const { budget, spent, carryOver, available, remaining, percent, level, missingRateCount } =
-    status;
-  const currency = appConfig.defaultCurrency;
-  const alertAt = budgetAlertPercent(budget);
+  const { budget, lines } = status;
+  const lineLabel = (line: BudgetLineStatus["line"]) =>
+    line.key === TOTAL_LINE_KEY
+      ? "總額"
+      : (categoriesById.get(line.key)?.name ?? "（已刪除的分類）");
+  const isSub = (line: BudgetLineStatus["line"]) =>
+    line.key !== TOTAL_LINE_KEY && !!categoriesById.get(line.key)?.parentId;
   return (
-    <button
-      type="button"
-      onClick={onEdit}
-      aria-label={`編輯預算「${budget.name}」，已用 ${percent}%`}
-      className="w-full space-y-2 rounded-xl border p-3 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-    >
+    <section className="space-y-3 rounded-xl border p-3" aria-label={budget.name}>
+      <button
+        type="button"
+        onClick={onEdit}
+        aria-label={`編輯預算方案「${budget.name}」`}
+        className="flex w-full items-center justify-between gap-2 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <span className="min-w-0">
+          <span className="block truncate font-medium">{budget.name}</span>
+          <span className="block text-xs text-muted-foreground">
+            每月・提示門檻 {budgetAlertPercent(budget)}%
+          </span>
+        </span>
+        <Pencil className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      </button>
+      <ul className="space-y-3">
+        {lines.map((l) => (
+          <li key={l.line.key} className={cn(isSub(l.line) && "ml-4 border-l-2 pl-3")}>
+            <BudgetLineRow
+              status={l}
+              label={lineLabel(l.line)}
+              alertAt={budgetAlertPercent(budget)}
+              emphasize={l.line.key === TOTAL_LINE_KEY}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function BudgetLineRow({
+  status,
+  label,
+  alertAt,
+  emphasize,
+}: {
+  status: BudgetLineStatus;
+  label: string;
+  alertAt: number;
+  emphasize?: boolean;
+}) {
+  const { line, spent, carryOver, available, remaining, percent, level, missingRateCount } = status;
+  const currency = appConfig.defaultCurrency;
+  return (
+    <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="min-w-0 truncate font-medium">{budget.name}</span>
+        <span className={cn("min-w-0 truncate text-sm", emphasize && "font-medium")}>
+          {label}
+          {line.rolloverSince && (
+            <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal text-muted-foreground">
+              結轉
+            </span>
+          )}
+        </span>
         <span
           className={cn(
             "shrink-0 text-sm font-medium tabular-nums",
@@ -205,14 +234,13 @@ function BudgetRow({
           {percent}%
         </span>
       </div>
-      <p className="truncate text-xs text-muted-foreground">{scopeLabel}</p>
       <div
         className="relative h-2 overflow-hidden rounded-full bg-muted"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.min(percent, 100)}
-        aria-label={`${budget.name}已用比例`}
+        aria-label={`${label}已用比例`}
       >
         <div
           className={cn(
@@ -232,7 +260,7 @@ function BudgetRow({
           aria-hidden
         />
       </div>
-      <div className="flex items-baseline justify-between gap-2 text-sm">
+      <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="text-muted-foreground">
           已用 <Money amount={spent} currency={currency} flow="out" /> /{" "}
           <Money amount={available} currency={currency} />
@@ -244,7 +272,7 @@ function BudgetRow({
       </div>
       {carryOver !== 0 && (
         <p className="text-xs text-muted-foreground">
-          上限 <Money amount={budget.limit} currency={currency} />
+          上限 <Money amount={line.limit} currency={currency} />
           {carryOver > 0 ? "，加上之前剩餘 " : "，扣掉之前超支 "}
           <Money amount={carryOver} currency={currency} />
         </p>
@@ -254,6 +282,6 @@ function BudgetRow({
           {missingRateCount} 筆外幣支出缺匯率未計入（點該筆交易補填匯率）
         </p>
       )}
-    </button>
+    </div>
   );
 }

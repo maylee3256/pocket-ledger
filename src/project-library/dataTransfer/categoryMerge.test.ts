@@ -98,17 +98,42 @@ describe("categoryMergeTargets", () => {
 });
 
 describe("remapBudgetCategory / remapRecurringCategory", () => {
-  const budget: Budget = { id: "b", name: "餐費", period: "monthly", limit: 100, categoryIds: [] };
+  const budget = (...limits: [string, number][]): Budget => ({
+    id: "b",
+    name: "日常",
+    categoryLimits: limits.map(([categoryId, limit]) => ({ categoryId, limit })),
+  });
 
-  it("預算引用 A 改成 B，重複時去重；沒引用回傳 null", () => {
+  it("方案裡 A 的金額改記到 B；同時有 B 時金額相加；沒有 A 回傳 null", () => {
+    expect(remapBudgetCategory(budget(["a", 100], ["x", 5]), "a", "b")?.categoryLimits).toEqual([
+      { categoryId: "x", limit: 5 },
+      { categoryId: "b", limit: 100 },
+    ]);
+    expect(remapBudgetCategory(budget(["a", 100], ["b", 30]), "a", "b")?.categoryLimits).toEqual([
+      { categoryId: "b", limit: 130 },
+    ]);
+    expect(remapBudgetCategory(budget(["x", 1]), "a", "b")).toBeNull();
+    expect(remapBudgetCategory(budget(), "a", "b")).toBeNull();
+  });
+
+  it("結轉設定：B 沒有金額時沿用 A 的；兩者都有時保留 B 的", () => {
+    const withRollover = (rollA?: string, rollB?: string, hasB = true): Budget => ({
+      id: "b",
+      name: "日常",
+      categoryLimits: [
+        { categoryId: "a", limit: 100, ...(rollA && { rolloverSince: rollA }) },
+        ...(hasB ? [{ categoryId: "b", limit: 30, ...(rollB && { rolloverSince: rollB }) }] : []),
+      ],
+    });
     expect(
-      remapBudgetCategory({ ...budget, categoryIds: ["a", "x"] }, "a", "b")?.categoryIds,
-    ).toEqual(["b", "x"]);
+      remapBudgetCategory(withRollover("2026-01", undefined, false), "a", "b")?.categoryLimits,
+    ).toEqual([{ categoryId: "b", limit: 100, rolloverSince: "2026-01" }]);
+    expect(remapBudgetCategory(withRollover("2026-01"), "a", "b")?.categoryLimits).toEqual([
+      { categoryId: "b", limit: 130 },
+    ]);
     expect(
-      remapBudgetCategory({ ...budget, categoryIds: ["a", "b"] }, "a", "b")?.categoryIds,
-    ).toEqual(["b"]);
-    expect(remapBudgetCategory({ ...budget, categoryIds: ["x"] }, "a", "b")).toBeNull();
-    expect(remapBudgetCategory({ ...budget, categoryIds: undefined }, "a", "b")).toBeNull();
+      remapBudgetCategory(withRollover(undefined, "2026-05"), "a", "b")?.categoryLimits,
+    ).toEqual([{ categoryId: "b", limit: 130, rolloverSince: "2026-05" }]);
   });
 
   it("週期規則範本引用 A 改成 B；沒引用回傳 null", () => {

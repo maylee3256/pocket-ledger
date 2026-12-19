@@ -14,23 +14,30 @@ export interface ReportEntry {
   type: ReportType;
 }
 
-/** 「選擇報表」：統計／比較兩個分頁的格狀清單，右上角＋新增目前分頁的自訂報表 */
+/** 「選擇報表」：統計／比較兩個分頁的格狀清單，右上角＋新增目前分頁的報表；有刪掉的預設報表時可以恢復 */
 export function ReportPickerSheet({
   open,
   onOpenChange,
   entries,
-  selected,
+  selectedId,
   onSelect,
   onCreate,
+  missingDefaults,
+  onRestoreDefaults,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entries: readonly ReportEntry[];
-  selected: ReportEntry;
+  selectedId: string | undefined;
   onSelect: (id: string) => void;
   onCreate: (type: ReportType) => void;
+  /** 被刪掉的預設報表數 */
+  missingDefaults: number;
+  onRestoreDefaults: () => void;
 }) {
-  const [tab, setTab] = useState<ReportType>(selected.type);
+  const [tab, setTab] = useState<ReportType>(
+    entries.find((e) => e.id === selectedId)?.type ?? "stat",
+  );
   const count = (type: ReportType) => entries.filter((e) => e.type === type).length;
   const Icon = tab === "stat" ? ChartColumn : ChartNoAxesCombined;
 
@@ -65,14 +72,14 @@ export function ReportPickerSheet({
               <li key={entry.id}>
                 <button
                   type="button"
-                  aria-pressed={entry.id === selected.id}
+                  aria-pressed={entry.id === selectedId}
                   onClick={() => {
                     onSelect(entry.id);
                     onOpenChange(false);
                   }}
                   className={cn(
                     "flex aspect-square w-full flex-col items-center justify-center gap-2 rounded-xl border bg-card p-2 text-center text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                    entry.id === selected.id && "border-2 border-primary",
+                    entry.id === selectedId && "border-2 border-primary",
                   )}
                 >
                   <span className="flex size-11 items-center justify-center rounded-full bg-muted">
@@ -83,6 +90,19 @@ export function ReportPickerSheet({
               </li>
             ))}
         </ul>
+        {missingDefaults > 0 && (
+          <div className="flex justify-center">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                onRestoreDefaults();
+                onOpenChange(false);
+              }}
+            >
+              恢復預設報表（{missingDefaults}）
+            </Button>
+          </div>
+        )}
       </BottomSheetBody>
     </BottomSheet>
   );

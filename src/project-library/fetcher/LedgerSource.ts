@@ -91,7 +91,7 @@ export interface LedgerSource {
    */
   runRecurringRules(options: RunRecurringOptions): Promise<RecurringRunResult>;
 
-  /** X05 預算；依 compareBudgets 排序（總預算、分類、專案） */
+  /** X05 預算方案；依 compareBudgets 排序（名稱） */
   listBudgets(): Promise<Budget[]>;
   /** 新增或更新（同 id 覆蓋）；不合法丟 BudgetRuleError（dataTransfer/budgets.ts 的 validateBudget） */
   saveBudget(budget: Budget): Promise<void>;

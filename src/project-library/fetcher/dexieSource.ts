@@ -166,21 +166,14 @@ export function createDexieSource(
     },
     async deleteProject(id) {
       // 檢查與刪除放同一個讀寫交易，避免檢查完、刪除前剛好有交易標上這個專案
-      await db.transaction(
-        "rw",
-        [db.projects, db.transactions, db.recurring, db.budgets],
-        async () => {
-          assertCanDeleteProject(
-            id,
-            await db.transactions.where("projectId").equals(id).count(),
-            countProjectReferences(id, {
-              recurring: await db.recurring.toArray(),
-              budgets: await db.budgets.toArray(),
-            }),
-          );
-          await db.projects.delete(id);
-        },
-      );
+      await db.transaction("rw", [db.projects, db.transactions, db.recurring], async () => {
+        assertCanDeleteProject(
+          id,
+          await db.transactions.where("projectId").equals(id).count(),
+          countProjectReferences(id, { recurring: await db.recurring.toArray() }),
+        );
+        await db.projects.delete(id);
+      });
     },
 
     async listTags() {

@@ -40,7 +40,7 @@ export default function Page() {
         href="/budgets"
         icon={PiggyBank}
         label="預算"
-        description="每月總預算或分類、專案預算，接近上限時提示"
+        description="預算方案：每月總額與各分類金額，接近上限時提示"
       />
       <DebtsLink />
       <CsvImportLink />

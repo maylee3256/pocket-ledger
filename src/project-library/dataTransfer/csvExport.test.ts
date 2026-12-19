@@ -10,7 +10,7 @@ import {
 import v1Fixture from "./fixtures/ledgerBackup.v1.json";
 import { parseAmount } from "./money";
 
-const fixture = v1Fixture as LedgerBackup;
+const fixture = v1Fixture as unknown as LedgerBackup;
 
 function tx(overrides: Partial<Transaction> & Pick<Transaction, "id">): Transaction {
   return {
@@ -258,9 +258,7 @@ describe("buildTransactionsCsv", () => {
 describe("檔名", () => {
   it("檔名含匯出時間", () => {
     const at = new Date(2026, 11, 12, 9, 5);
-    expect(transactionsCsvFileName(at)).toBe(
-      "pocket-ledger-transactions-all-20261212-0905.csv",
-    );
+    expect(transactionsCsvFileName(at)).toBe("pocket-ledger-transactions-all-20261212-0905.csv");
   });
 });
 

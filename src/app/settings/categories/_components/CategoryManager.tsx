@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Wand2 } from "lucide-react";
+import { FALLBACK_CATEGORY_ICON, isCategoryIconName } from "@/components/Category/categoryIcons";
+import { useToast } from "@/components/Toast/ToastProvider";
 import { Button } from "@/libs/design-system/components/button";
 import {
   useLedgerRevision,
   useLedgerSource,
 } from "@/project-library/contexts/LedgerSourceProvider";
 import { buildCategoryTree, moveCategory } from "@/project-library/dataTransfer/categories";
+import { assignMissingCategoryIcons } from "@/project-library/dataTransfer/categoryIconSuggestion";
 import type { Category, CategoryKind, ID } from "@/project-library/interface/ledger";
 import { CategoryFormDialog, type CategoryFormTarget } from "./CategoryFormDialog";
 import { CategoryRow } from "./CategoryRow";
@@ -38,6 +41,27 @@ export function CategoryManager() {
   }, [source, revision]);
 
   const tree = categories ? buildCategoryTree(categories, kind) : [];
+  // 沒有圖示、圖示已不在清單內，或只是預設的「一般」（tag）都算還沒配
+  const needsIcon = (c: Category) =>
+    !isCategoryIconName(c.icon) || c.icon === FALLBACK_CATEGORY_ICON;
+  const missingIconCount = categories?.filter(needsIcon).length ?? 0;
+  const { show } = useToast();
+  const [assigning, setAssigning] = useState(false);
+
+  async function assignIcons() {
+    if (!categories || assigning) return;
+    setAssigning(true);
+    try {
+      const changed = assignMissingCategoryIcons(categories, needsIcon, "circle-ellipsis");
+      await Promise.all(changed.map((c) => source.saveCategory(c)));
+      show({ message: `已幫 ${changed.length} 個分類配好圖示，可再點分類個別修改` });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAssigning(false);
+      notifyChanged();
+    }
+  }
 
   async function move(id: ID, direction: -1 | 1) {
     if (!categories) return;
@@ -72,6 +96,17 @@ export function CategoryManager() {
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
+      )}
+
+      {missingIconCount > 0 && (
+        <div className="flex items-center gap-3 rounded-lg border border-dashed p-3">
+          <p className="flex-1 text-sm text-muted-foreground">
+            有 {missingIconCount} 個分類還沒有圖示
+          </p>
+          <Button size="sm" variant="outline" disabled={assigning} onClick={assignIcons}>
+            <Wand2 /> 依名稱自動配
+          </Button>
+        </div>
       )}
 
       {categories === null ? (

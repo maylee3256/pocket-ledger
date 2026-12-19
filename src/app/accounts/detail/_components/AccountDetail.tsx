@@ -439,11 +439,7 @@ function EntryAmount({
   const reconciled = showReconciled && entry.tx.reconciled === true;
   return (
     <span className="flex shrink-0 flex-col items-end">
-      <Money
-        amount={delta}
-        currency={currency}
-        className="text-sm font-medium"
-      />
+      <Money amount={delta} currency={currency} className="text-sm font-medium" />
       <span className="text-xs text-muted-foreground">
         {reconciled && <Check className="mr-0.5 inline size-3 text-primary" aria-label="已核對" />}
         餘額 <Money amount={balanceAfter} currency={currency} />

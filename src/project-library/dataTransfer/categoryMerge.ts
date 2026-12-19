@@ -14,7 +14,7 @@ import { compareBySortOrder } from "./transactionQuery";
  *   （這條已被「B 必須是主分類」涵蓋）。
  * - A 本身已封存仍可合併（常見情境：先封存、之後才想整理舊交易）。
  *
- * 週期規則（recurring.template.categoryId）與預算（budgets.categoryIds）引用 A 的，也改成 B，
+ * 週期規則（recurring.template.categoryId）與預算方案（budgets.categoryLimits）引用 A 的，也改成 B（方案同時有 A、B 時金額相加），
  * 避免 A 封存後這兩處指向一個選不到的分類。
  */
 
@@ -76,11 +76,20 @@ export function categoryMergeTargets(fromId: ID, categories: readonly Category[]
   });
 }
 
-/** 預算引用 from 的改成 to；已經同時包含兩者時去重。沒變動回傳 null（不必寫回） */
+/**
+ * 預算方案裡 from 的金額改記到 to；方案同時有兩者時金額相加（合併後的支出都算在 to）。
+ * 沒變動回傳 null（不必寫回）
+ */
 export function remapBudgetCategory(budget: Budget, fromId: ID, toId: ID): Budget | null {
-  if (!budget.categoryIds?.includes(fromId)) return null;
-  const categoryIds = [...new Set(budget.categoryIds.map((id) => (id === fromId ? toId : id)))];
-  return { ...budget, categoryIds };
+  const from = budget.categoryLimits.find((l) => l.categoryId === fromId);
+  if (!from) return null;
+  const to = budget.categoryLimits.find((l) => l.categoryId === toId);
+  const categoryLimits = budget.categoryLimits
+    .filter((l) => l.categoryId !== fromId)
+    .map((l) => (l === to ? { ...l, limit: l.limit + from.limit } : l));
+  // B 原本沒有金額時沿用 A 的設定（含結轉）；兩者都有時保留 B 的結轉設定
+  if (!to) categoryLimits.push({ ...from, categoryId: toId });
+  return { ...budget, categoryLimits };
 }
 
 /** 週期規則範本引用 from 的改成 to。沒變動回傳 null */

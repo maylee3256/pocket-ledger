@@ -1,9 +1,9 @@
 "use client";
 
 import { LayoutGrid } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/libs/design-system/components/button";
-import { useLedgerUIStore } from "@/project-library/contexts/zustand/LedgerUIStoreContext";
+import { useLedgerSource } from "@/project-library/contexts/LedgerSourceProvider";
 import {
   EMPTY_FILTER,
   type CustomReport,
@@ -11,36 +11,29 @@ import {
 } from "@/project-library/dataTransfer/customReport";
 import { newId } from "@/libs/shared-library/newId";
 import { CompareReportView } from "./CompareReportView";
-import { IncomeTrendSection } from "./IncomeTrendSection";
-import { NetWorthTrendSection } from "./NetWorthTrendSection";
-import { PeriodCompareSection } from "./PeriodCompareSection";
-import { ReportMonthSwitcher } from "./ReportMonthSwitcher";
 import { ReportNameSheet } from "./ReportNameSheet";
-import { ReportPickerSheet, type ReportEntry } from "./ReportPickerSheet";
+import { ReportPickerSheet } from "./ReportPickerSheet";
 import { StatReportView } from "./StatReportView";
-import { useStoredReports } from "./useStoredReports";
-
-/** 版面固定、沒有篩選與自訂的比較報表 */
-const FIXED_REPORTS: readonly ReportEntry[] = [
-  { id: "fixed:two-periods", name: "兩期間比較", type: "compare" },
-  { id: "fixed:trend", name: "收支趨勢", type: "compare" },
-  { id: "fixed:net-worth", name: "淨資產走勢", type: "compare" },
-];
+import { useStoredReports, type ReportSeedData } from "./useStoredReports";
 
 type Naming = { title: string; name: string; report: CustomReport };
 
 /**
  * 報表頁：上方是目前的報表，點右邊的格狀鈕從「統計／比較」清單換報表。
- * 期間與篩選直接在頁面上調整；調整過的內容可以存回自訂報表，或另存成新的。
+ * 期間與篩選直接在頁面上調整；調整過的內容可以存回報表，或另存成新的。
+ * 預設報表也是一般報表，可以改、刪；刪掉的可以在選擇報表裡恢復。
  */
 export function ReportsView() {
-  const { reports, selectedId, select, save, remove } = useStoredReports();
+  const seed = useSeedData();
+  const { reports, selectedId, select, save, remove, missingDefaults, restoreDefaults } =
+    useStoredReports(seed);
   const [picking, setPicking] = useState(false);
   const [naming, setNaming] = useState<Naming>();
 
-  const entries: ReportEntry[] = [...reports, ...FIXED_REPORTS];
-  const selected = entries.find((e) => e.id === selectedId) ?? entries[0];
-  const report = reports.find((r) => r.id === selected.id);
+  if (!reports) {
+    return <p className="p-4 py-8 text-center text-sm text-muted-foreground">載入中…</p>;
+  }
+  const report = reports.find((r) => r.id === selectedId);
 
   function create(type: ReportType) {
     const base = { id: newId(), name: "", filter: EMPTY_FILTER };
@@ -51,14 +44,14 @@ export function ReportsView() {
       report:
         type === "stat"
           ? { ...base, type, unit: "month" }
-          : { ...base, type, unit: "month", kind: "expense", count: 6 },
+          : { ...base, type, unit: "month", kind: "expense", count: 6, display: "table" },
     });
   }
 
   return (
     <div className="space-y-4 p-4">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="min-w-0 truncate font-semibold">{selected.name}</h2>
+        <h2 className="min-w-0 truncate font-semibold">{report?.name ?? "報表"}</h2>
         <Button variant="outline" onClick={() => setPicking(true)}>
           <LayoutGrid />
           選擇報表
@@ -75,17 +68,29 @@ export function ReportsView() {
           onName={setNaming}
         />
       ) : (
-        <FixedReport id={selected.id} />
+        <div className="space-y-3 rounded-xl border bg-card p-6 text-center">
+          <p className="text-sm text-muted-foreground">還沒有報表</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button onClick={() => create("stat")}>新增報表</Button>
+            {missingDefaults.length > 0 && (
+              <Button variant="outline" onClick={restoreDefaults}>
+                恢復預設報表
+              </Button>
+            )}
+          </div>
+        </div>
       )}
 
       {picking && (
         <ReportPickerSheet
           open
           onOpenChange={setPicking}
-          entries={entries}
-          selected={selected}
+          entries={reports}
+          selectedId={report?.id}
           onSelect={select}
           onCreate={create}
+          missingDefaults={missingDefaults.length}
+          onRestoreDefaults={restoreDefaults}
         />
       )}
       {naming && (
@@ -103,6 +108,24 @@ export function ReportsView() {
   );
 }
 
+/** 預設報表的投資帳戶、投資分類篩選要用的資料 */
+function useSeedData(): ReportSeedData | undefined {
+  const { source } = useLedgerSource();
+  const [seed, setSeed] = useState<ReportSeedData>();
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([source.listAccounts(), source.listCategories()])
+      .then(([accounts, categories]) => {
+        if (!cancelled) setSeed({ accounts, categories });
+      })
+      .catch((e: unknown) => console.error("讀取報表資料失敗", e));
+    return () => {
+      cancelled = true;
+    };
+  }, [source]);
+  return seed;
+}
+
 function ReportBody({
   report,
   onSave,
@@ -116,7 +139,6 @@ function ReportBody({
 }) {
   const [draft, setDraft] = useState(report);
   const [confirming, setConfirming] = useState(false);
-  const builtin = report.id.startsWith("builtin:");
   const dirty = JSON.stringify({ ...draft, name: "" }) !== JSON.stringify({ ...report, name: "" });
   // 名稱以儲存的為準：重新命名後草稿裡的舊名稱不能蓋回去
   const current = { ...draft, name: report.name };
@@ -130,7 +152,7 @@ function ReportBody({
       )}
 
       <div className="flex flex-wrap justify-center gap-2">
-        {!builtin && dirty && <Button onClick={() => onSave(current)}>儲存變更</Button>}
+        {dirty && <Button onClick={() => onSave(current)}>儲存變更</Button>}
         <Button
           variant="outline"
           onClick={() =>
@@ -139,39 +161,20 @@ function ReportBody({
         >
           另存新報表
         </Button>
-        {!builtin && (
-          <>
-            <Button
-              variant="outline"
-              onClick={() => onName({ title: "重新命名", name: report.name, report: current })}
-            >
-              重新命名
-            </Button>
-            <Button
-              variant="outline"
-              className="text-destructive"
-              onClick={() => (confirming ? onRemove() : setConfirming(true))}
-            >
-              {confirming ? "再按一次刪除" : "刪除報表"}
-            </Button>
-          </>
-        )}
+        <Button
+          variant="outline"
+          onClick={() => onName({ title: "重新命名", name: report.name, report: current })}
+        >
+          重新命名
+        </Button>
+        <Button
+          variant="outline"
+          className="text-destructive"
+          onClick={() => (confirming ? onRemove() : setConfirming(true))}
+        >
+          {confirming ? "再按一次刪除" : "刪除報表"}
+        </Button>
       </div>
-    </>
-  );
-}
-
-function FixedReport({ id }: { id: string }) {
-  const month = useLedgerUIStore((s) => s.month);
-  if (id === "fixed:net-worth") return <NetWorthTrendSection />;
-  return (
-    <>
-      <ReportMonthSwitcher />
-      {id === "fixed:trend" ? (
-        <IncomeTrendSection month={month} />
-      ) : (
-        <PeriodCompareSection month={month} />
-      )}
     </>
   );
 }

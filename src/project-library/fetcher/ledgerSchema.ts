@@ -45,6 +45,7 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   所以加上專案的讀寫方法不必升 Dexie 版本或備份格式；舊交易沒有 projectId 就是「不屬於專案」。
  * - RecurringRule.anchorDate／endDate（X01）：recurring 表與 nextDate 索引 v1 就有，新欄位不查詢、不建索引。
  *   備份格式也不升：沒有 anchorDate 的規則以 nextDate 起算、第一次補產生時寫入；沒有 endDate 就是不結束。
+ * （以下兩筆 Budget 的紀錄是 v4 預算方案之前的單一範圍預算；v4 起 Budget 改成方案結構，見 v4 的說明。）
  * - Budget.alertPercent（X05）與預算的讀寫方法：budgets 表 v1 就有、備份也一直包含 budgets；
  *   預算在記憶體裡計算，不建索引。舊資料沒有 alertPercent 就用 80%。
  * - AccountType 加 "debt"（X03 往來對象）：只是帳戶類型多一個值，借還款存成一般轉帳，不查詢、不建索引；
@@ -56,14 +57,14 @@ export const LEDGER_DB_NAME = "pocket-ledger";
  *   沒有這欄仍合法，不升 Dexie 也不升備份格式。
  * - Transaction.installment（X02 分期）：分期頁把交易整批讀出來依 groupId 分組，不建索引；每期都是完整的
  *   一般收支，舊交易與舊備份沒有這欄就是「不是分期」，不升 Dexie 也不升備份格式。
- * - Budget.rolloverSince（X06 結轉）：預算在記憶體裡計算，不建索引；結轉額度每次從交易重算、不存累計值。
+ * - Budget.rolloverSince（X06 結轉，v4 起改成各分類的 BudgetCategoryLimit.rolloverSince，總額不結轉）：預算在記憶體裡計算，不建索引；結轉額度每次從交易重算、不存累計值。
  *   舊預算與舊備份沒有這欄就是「不結轉」（需求就是舊預算預設不結轉），不必補值，不升 Dexie 也不升備份格式。
  * - Account.creditLimit（信用額度）、Transaction.postDate（信用卡延後入帳）：都在記憶體裡計算，不建索引；
  *   舊資料與舊備份沒有這欄就是「沒設額度」「照交易日期入帳」，不升 Dexie 也不升備份格式。
  */
 
 /** 備份檔 LedgerBackup.formatVersion 的目前版本；跟 DB 版本分開，因為備份檔格式不一定隨索引變動 */
-export const LEDGER_BACKUP_FORMAT_VERSION = 3;
+export const LEDGER_BACKUP_FORMAT_VERSION = 4;
 
 export const LEDGER_TABLES = [
   "accounts",
@@ -122,6 +123,14 @@ export const LEDGER_DB_SCHEMAS: readonly LedgerDbSchema[] = [
     // 移除記帳範本功能：刪掉 templates 表與裡面的資料。備份格式同時升到 v3。
     version: 3,
     stores: { templates: null },
+  },
+  {
+    // 預算改成「預算方案」（總額 + 各分類金額，見 interface/ledger.ts 的 Budget），舊的單一範圍預算
+    // （總預算／分類／專案、每年、整個專案）沒辦法一對一轉成方案，依需求直接清掉讓使用者重新設定。
+    // budgets 表與索引不變。備份格式同時升到 v4（backupMigration.ts 的 v3 → v4 也清空 budgets）。
+    version: 4,
+    stores: {},
+    upgrade: (tx) => tx.table("budgets").clear(),
   },
 ];
 

@@ -2,12 +2,9 @@
 
 import Link from "next/link";
 import { useId, type ReactNode } from "react";
-import { CategoryBadge } from "@/components/Category/CategoryBadge";
-import { CategoryIcon } from "@/components/Category/CategoryIcon";
+import { CategoryPicker } from "@/components/Category/CategoryPicker";
 import { Money } from "@/components/Money/Money";
-import { cn } from "@/libs/shared-library/utils";
 import { useAmountFormatter } from "@/project-library/contexts/HideAmountsProvider";
-import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import {
   DEBT_ACTION_OPTIONS,
   DEBT_STATUS_LABELS,
@@ -254,46 +251,15 @@ export function SettlementCategoryChips({
   value: ID | "";
   onChange: (id: ID) => void;
 }) {
-  const choices = transactionCategoryOptions(categories, kind, keepId).flatMap((node) => [
-    { category: node.category, parent: undefined, label: node.category.name },
-    ...node.children.map((c) => ({
-      category: c,
-      parent: node.category,
-      label: `${node.category.name}・${c.name}`,
-    })),
-  ]);
-  if (choices.length === 0) {
+  const tree = transactionCategoryOptions(categories, kind, keepId);
+  if (tree.length === 0) {
     return (
       <p className="text-xs text-muted-foreground">
         沒有可用的{kind === "income" ? "收入" : "支出"}分類，請先到「設定 → 分類」新增。
       </p>
     );
   }
-  return (
-    <div
-      role="group"
-      aria-label="差額的分類"
-      className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
-    >
-      {choices.map(({ category, parent, label }) => (
-        <button
-          key={category.id}
-          type="button"
-          aria-pressed={value === category.id}
-          onClick={() => onChange(category.id)}
-          className={cn(
-            "flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-            "aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-medium",
-          )}
-        >
-          <CategoryBadge color={categoryColor(category, parent)} className="size-5">
-            <CategoryIcon name={category.icon ?? parent?.icon} className="size-3" />
-          </CategoryBadge>
-          {label}
-        </button>
-      ))}
-    </div>
-  );
+  return <CategoryPicker tree={tree} value={value} onChange={onChange} label="差額的分類" />;
 }
 
 function FieldError({ message }: { message?: string }) {

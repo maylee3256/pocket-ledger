@@ -1,25 +1,27 @@
 /**
- * X05 預算的規則：範圍、期間、已用金額與提示等級。預算頁與首頁超支提示共用，
- * 「超支有提示；跨月重新計算」的數字驗證都在 budgets.test.ts。
+ * X05 預算方案的規則：已用金額、提示等級與結轉。預算頁與首頁超支提示共用，數字驗證在 budgets.test.ts。
  *
+ * 一個方案（Budget）展開成多「行」（BudgetLine）：有填總額就有一行「總額」，每個有填金額的分類各一行。
+ * 每一行各自算已用、剩餘與提示等級。
+ * - 分類行：主分類含它底下的子分類；主分類與子分類都填了金額時各自檢查（子分類的支出同時算進主分類那一行）。
+ *   沒填金額的分類不納入管理，但它的支出照樣算進「總額」。
  * - 只計支出（type === "expense"）：收入（含「退款」分類）與轉帳都不計入；轉帳手續費是一般支出，照算。
- *   T12 退款（refundOfId）當負的支出，從退款當天所屬期間、原支出的分類與專案扣掉（已用可能因此變少）。
+ *   T12 退款（refundOfId）當負的支出，從退款當天所屬月份、原支出的分類扣掉（已用可能因此變少）。
  * - 金額換算成主幣別：主幣別帳戶用 amount，外幣用交易上存的 baseAmount（currency.ts 的 baseAmountOf）；
  *   缺匯率的舊外幣交易不計入，回報筆數讓畫面標示。
- * - 跨月重新計算：已用金額不存在任何地方，每次都依「選的月份」從交易即時算出，換月自然歸零。
+ * - 每月重新計算：已用金額不存在任何地方，每次都依「選的月份」從交易即時算出，換月自然歸零。
  * - 提示：已用 ≥ 上限 × alertPercent%（預設 80%）是「接近上限」；超過上限是「已超支」；剛好用完算接近上限。
  *
  * ## X06 結轉
- * 開啟結轉的每月預算（rolloverSince 有值），本月可用額度 = 上限 + 結轉；
+ * 結轉只用在分類，每個分類各自開關（BudgetCategoryLimit.rolloverSince）；總額不結轉，每月重新計算。
+ * 開啟結轉的那一行，本月可用額度 = 上限 + 結轉；
  * 結轉 = 從 rolloverSince 到上個月，每個月「上限 − 已用」的加總（剩餘帶入為正、超支扣減為負）。
- * 等同「上月可用 − 上月已用」一路往下帶，但每次都從交易重算，不存任何累計值：
- * 改了前幾個月的交易，之後每個月的結轉自動跟著變（跨月重新計算）。
+ * 每次都從交易重算，不存任何累計值：改了前幾個月的交易，之後每個月的結轉自動跟著變。
  * - 用目前的上限回推每一個月（沒有存歷史上限）：改上限會連過去月份的剩餘一起重算。
- * - rolloverSince 當月本身沒有結轉（從它的剩餘開始往下帶）；看 rolloverSince 之前的月份也沒有結轉。
+ * - rolloverSince 當月本身沒有結轉；看 rolloverSince 之前的月份也沒有結轉。
  * - 超支多到額度變成 0 或負數時，該月任何支出都算超支；已用百分比顯示 100%。
- * - 前幾個月缺匯率的外幣支出照樣不計入（同已用金額的規則），缺匯率筆數只回報本月的。
+ * - 前幾個月缺匯率的外幣支出照樣不計入，缺匯率筆數只回報本月的。
  */
-import dayjs from "dayjs";
 import type {
   Account,
   Budget,
@@ -35,6 +37,8 @@ import { LedgerIntegrityError } from "./ledgerIntegrity";
 
 export const DEFAULT_BUDGET_ALERT_PERCENT = 80;
 export const BUDGET_NAME_MAX_LENGTH = 20;
+/** 名稱留空時用的名稱 */
+export const DEFAULT_BUDGET_NAME = "每月預算";
 
 export class BudgetRuleError extends LedgerIntegrityError {
   constructor(message: string) {
@@ -43,40 +47,41 @@ export class BudgetRuleError extends LedgerIntegrityError {
   }
 }
 
-export type BudgetScope = "total" | "category" | "project";
-
-export function budgetScope(budget: Pick<Budget, "categoryIds" | "projectId">): BudgetScope {
-  if (budget.projectId) return "project";
-  if (budget.categoryIds && budget.categoryIds.length > 0) return "category";
-  return "total";
-}
-
 export function budgetAlertPercent(budget: Pick<Budget, "alertPercent">): number {
   return budget.alertPercent ?? DEFAULT_BUDGET_ALERT_PERCENT;
+}
+
+function isPositiveAmount(n: unknown): n is number {
+  return typeof n === "number" && Number.isSafeInteger(n) && n > 0;
 }
 
 /** 寫入前檢查，訊息直接給使用者看 */
 export function validateBudget(budget: Budget): void {
   const name = budget.name.trim();
-  if (!name) throw new BudgetRuleError("請輸入預算名稱");
+  if (!name) throw new BudgetRuleError("請輸入方案名稱");
   if (name.length > BUDGET_NAME_MAX_LENGTH) {
-    throw new BudgetRuleError(`預算名稱最多 ${BUDGET_NAME_MAX_LENGTH} 個字`);
+    throw new BudgetRuleError(`方案名稱最多 ${BUDGET_NAME_MAX_LENGTH} 個字`);
   }
-  if (!Number.isSafeInteger(budget.limit) || budget.limit <= 0) {
-    throw new BudgetRuleError("上限要是大於 0 的金額");
+  if (!Array.isArray(budget.categoryLimits)) throw new BudgetRuleError("分類金額格式不正確");
+  if (budget.totalLimit === undefined && budget.categoryLimits.length === 0) {
+    throw new BudgetRuleError("請填總金額，或至少一個分類的金額");
   }
-  if (!["monthly", "yearly", "custom"].includes(budget.period)) {
-    throw new BudgetRuleError("預算期間不正確");
+  if (budget.totalLimit !== undefined && !isPositiveAmount(budget.totalLimit)) {
+    throw new BudgetRuleError("總金額要是大於 0 的金額");
   }
-  if (budget.period === "custom" && !budget.projectId) {
-    throw new BudgetRuleError("「整個專案」只能用在專案預算");
+  const seen = new Set<ID>();
+  for (const { categoryId, limit } of budget.categoryLimits) {
+    if (!categoryId) throw new BudgetRuleError("分類金額缺少分類");
+    if (seen.has(categoryId)) throw new BudgetRuleError("同一個分類只能填一次金額");
+    seen.add(categoryId);
+    if (!isPositiveAmount(limit)) throw new BudgetRuleError("分類金額要是大於 0 的金額");
   }
-  if (budget.categoryIds && budget.categoryIds.length === 0) {
-    throw new BudgetRuleError("請至少選一個分類");
-  }
-  if (budget.rolloverSince !== undefined) {
-    if (budget.period !== "monthly") throw new BudgetRuleError("結轉只能用在每月預算");
-    if (!isValidMonthKey(budget.rolloverSince)) throw new BudgetRuleError("結轉起始月份不正確");
+  if (
+    budget.categoryLimits.some(
+      (l) => l.rolloverSince !== undefined && !isValidMonthKey(l.rolloverSince),
+    )
+  ) {
+    throw new BudgetRuleError("結轉起始月份不正確");
   }
   const { alertPercent } = budget;
   if (
@@ -87,39 +92,76 @@ export function validateBudget(budget: Budget): void {
   }
 }
 
-/** 預算在某個月份要看的期間（含頭含尾）；custom（整個專案）不限日期 */
-export function budgetPeriodRange(
-  budget: Pick<Budget, "period">,
-  month: MonthKey,
-): { from?: ISODate; to?: ISODate } {
-  if (budget.period === "monthly") return monthRange(month);
-  if (budget.period === "yearly") {
-    const year = dayjs(`${month}-01`).year();
-    return { from: `${year}-01-01`, to: `${year}-12-31` };
-  }
-  return {};
+/** 方案裡的一行：總額或一個分類 */
+export interface BudgetLine {
+  /** "total" 或分類 id */
+  key: "total" | ID;
+  limit: number;
+  /** 分類行要算的分類（含子分類）；總額行為 undefined（不限分類） */
+  categoryIds?: ReadonlySet<ID>;
+  /** X06 這一行的結轉起始月；沒有＝不結轉 */
+  rolloverSince?: MonthKey;
 }
 
-/** 分類預算的分類（含所選主分類的子分類）；不是分類預算回傳 undefined（不限分類） */
-export function expandBudgetCategories(
-  budget: Pick<Budget, "categoryIds">,
+export const TOTAL_LINE_KEY = "total";
+
+/**
+ * 把方案展開成多行：總額在最前，分類依 categories 的順序（呼叫端傳分類樹順序時，主分類後接它的子分類）。
+ * 已刪除的分類（不在 categories 裡）仍會列出，只算得到那個 id 本身。
+ */
+export function budgetLines(
+  budget: Pick<Budget, "totalLimit" | "categoryLimits">,
   categories: readonly Pick<Category, "id" | "parentId">[],
-): Set<ID> | undefined {
-  if (!budget.categoryIds || budget.categoryIds.length === 0) return undefined;
-  const ids = new Set(budget.categoryIds);
-  for (const c of categories) if (c.parentId && ids.has(c.parentId)) ids.add(c.id);
-  return ids;
+): BudgetLine[] {
+  const lines: BudgetLine[] = [];
+  // 總額不結轉
+  if (budget.totalLimit !== undefined)
+    lines.push({ key: TOTAL_LINE_KEY, limit: budget.totalLimit });
+  const order = new Map(categories.map((c, i) => [c.id, i]));
+  const sorted = [...budget.categoryLimits].sort(
+    (a, b) =>
+      (order.get(a.categoryId) ?? Number.MAX_SAFE_INTEGER) -
+      (order.get(b.categoryId) ?? Number.MAX_SAFE_INTEGER),
+  );
+  for (const { categoryId, limit, rolloverSince } of sorted) {
+    const ids = new Set<ID>([categoryId]);
+    for (const c of categories) if (c.parentId === categoryId) ids.add(c.id);
+    lines.push(withRollover({ key: categoryId, limit, categoryIds: ids }, rolloverSince));
+  }
+  return lines;
+}
+
+/** 有結轉才加上 rolloverSince 欄位，沒有就不出現（比對、序列化較乾淨） */
+function withRollover(line: BudgetLine, rolloverSince: MonthKey | undefined): BudgetLine {
+  return rolloverSince ? { ...line, rolloverSince } : line;
+}
+
+/** 子分類加總超過主分類上限的主分類（表單提醒用；允許儲存） */
+export function subcategoryOverflow(
+  budget: Pick<Budget, "categoryLimits">,
+  categories: readonly Pick<Category, "id" | "parentId">[],
+): { categoryId: ID; limit: number; childrenTotal: number }[] {
+  const limits = new Map(budget.categoryLimits.map((l) => [l.categoryId, l.limit]));
+  const result: { categoryId: ID; limit: number; childrenTotal: number }[] = [];
+  for (const [categoryId, limit] of limits) {
+    let childrenTotal = 0;
+    for (const c of categories) {
+      if (c.parentId === categoryId) childrenTotal += limits.get(c.id) ?? 0;
+    }
+    if (childrenTotal > limit) result.push({ categoryId, limit, childrenTotal });
+  }
+  return result;
 }
 
 export type BudgetLevel = "ok" | "warning" | "over";
 
-export interface BudgetStatus {
-  budget: Budget;
+export interface BudgetLineStatus {
+  line: BudgetLine;
   /** 已用（主幣別整數最小單位） */
   spent: number;
   /** X06 從之前月份帶來的結轉；正數是剩餘帶入、負數是超支扣減，沒開結轉為 0 */
   carryOver: number;
-  /** 本期可用額度 = 上限 + 結轉 */
+  /** 本月可用額度 = 上限 + 結轉 */
   available: number;
   /** 可用額度 − 已用；超支時為負 */
   remaining: number;
@@ -130,10 +172,17 @@ export interface BudgetStatus {
   missingRateCount: number;
 }
 
+export interface BudgetStatus {
+  budget: Budget;
+  /** 總額在前，分類依分類順序 */
+  lines: BudgetLineStatus[];
+}
+
 export interface BudgetContext {
-  /** 要看哪個月（YYYY-MM）；custom 預算忽略 */
+  /** 要看哪個月（YYYY-MM） */
   month: MonthKey;
   accountsById: ReadonlyMap<ID, Pick<Account, "currency">>;
+  /** 依分類樹順序（決定分類行的排列） */
   categories: readonly Pick<Category, "id" | "parentId">[];
   primaryCurrency: CurrencyCode;
 }
@@ -145,53 +194,81 @@ export function budgetLevel(spent: number, limit: number, alertPercent: number):
   return "ok";
 }
 
-/** 預算範圍內（不看日期）的支出換算成主幣別；缺匯率回 null。不在範圍內回 undefined */
-function budgetExpense(
-  budget: Budget,
+/** 這一行範圍內（不看日期）的支出換算成主幣別；缺匯率回 null。不在範圍內回 undefined */
+function lineExpense(
+  line: BudgetLine,
   tx: Transaction,
-  categoryIds: Set<ID> | undefined,
   ctx: BudgetContext,
 ): number | null | undefined {
-  // T12 退款是負的支出：記在退款當天、原支出的分類與專案，從已用扣掉
+  // T12 退款是負的支出：記在退款當天、原支出的分類，從已用扣掉
   if (tx.type !== "expense" && !isRefund(tx)) return undefined;
-  if (budget.projectId && tx.projectId !== budget.projectId) return undefined;
-  if (categoryIds && !(tx.categoryId && categoryIds.has(tx.categoryId))) return undefined;
+  if (line.categoryIds && !(tx.categoryId && line.categoryIds.has(tx.categoryId))) return undefined;
   return (
     incomeExpenseEffect(tx, ctx.accountsById.get(tx.accountId), ctx.primaryCurrency)?.amount ?? null
   );
 }
 
-/** 這個預算在 month 是否有結轉（開啟結轉的每月預算，且 month 在起始月之後） */
+/** 這一行在 month 是否有結轉（開啟結轉，且 month 在起始月之後） */
 export function budgetRollsOver(
-  budget: Pick<Budget, "period" | "rolloverSince">,
+  line: { rolloverSince?: MonthKey },
   month: MonthKey,
-): budget is Pick<Budget, "period"> & { rolloverSince: MonthKey } {
-  return budget.period === "monthly" && !!budget.rolloverSince && budget.rolloverSince < month;
+): line is { rolloverSince: MonthKey } {
+  return !!line.rolloverSince && line.rolloverSince < month;
 }
 
 /**
- * X06：帶進 ctx.month 的結轉 = Σ（rolloverSince … 上個月）每月的「上限 − 已用」。
+ * X06：分類行帶進 ctx.month 的結轉 = Σ（rolloverSince … 上個月）每月的「上限 − 已用」。
  * 沒開結轉、或 ctx.month 不在起始月之後回傳 0。transactions 要包含那些月份的支出（見 budgetQueryRange）。
  */
 export function budgetCarryOver(
-  budget: Budget,
+  line: BudgetLine,
   transactions: readonly Transaction[],
   ctx: BudgetContext,
 ): number {
-  if (!budgetRollsOver(budget, ctx.month)) return 0;
-  const from = monthRange(budget.rolloverSince).from;
+  if (!budgetRollsOver(line, ctx.month)) return 0;
+  const from = monthRange(line.rolloverSince).from;
   const before = monthRange(ctx.month).from;
-  const categoryIds = expandBudgetCategories(budget, ctx.categories);
   let months = 0;
-  for (let m = budget.rolloverSince; m < ctx.month; m = addMonths(m, 1)) months++;
+  for (let m = line.rolloverSince; m < ctx.month; m = addMonths(m, 1)) months++;
   let spent = 0;
   for (const tx of transactions) {
     if (tx.date < from || tx.date >= before) continue;
-    const base = budgetExpense(budget, tx, categoryIds, ctx);
+    const base = lineExpense(line, tx, ctx);
     if (base) spent += base;
   }
   // 每個月的上限 − 已用加總起來，就是上限 × 月數 − 這段期間的總支出
-  return budget.limit * months - spent;
+  return line.limit * months - spent;
+}
+
+export function evaluateBudgetLine(
+  budget: Budget,
+  line: BudgetLine,
+  transactions: readonly Transaction[],
+  ctx: BudgetContext,
+): BudgetLineStatus {
+  const { from, to } = monthRange(ctx.month);
+  let spent = 0;
+  let missingRateCount = 0;
+  for (const tx of transactions) {
+    if (tx.date < from || tx.date > to) continue;
+    const base = lineExpense(line, tx, ctx);
+    if (base === undefined) continue;
+    if (base === null) missingRateCount++;
+    else spent += base;
+  }
+  const carryOver = budgetCarryOver(line, transactions, ctx);
+  const available = line.limit + carryOver;
+  return {
+    line,
+    spent,
+    carryOver,
+    available,
+    remaining: available - spent,
+    // 額度 ≤ 0（結轉扣光了）時不除以 0，視為已用完
+    percent: available > 0 ? Math.floor((spent * 100) / available) : 100,
+    level: budgetLevel(spent, available, budgetAlertPercent(budget)),
+    missingRateCount,
+  };
 }
 
 export function evaluateBudget(
@@ -199,37 +276,16 @@ export function evaluateBudget(
   transactions: readonly Transaction[],
   ctx: BudgetContext,
 ): BudgetStatus {
-  const { from, to } = budgetPeriodRange(budget, ctx.month);
-  const categoryIds = expandBudgetCategories(budget, ctx.categories);
-  let spent = 0;
-  let missingRateCount = 0;
-  for (const tx of transactions) {
-    if ((from && tx.date < from) || (to && tx.date > to)) continue;
-    const base = budgetExpense(budget, tx, categoryIds, ctx);
-    if (base === undefined) continue;
-    if (base === null) missingRateCount++;
-    else spent += base;
-  }
-  const carryOver = budgetCarryOver(budget, transactions, ctx);
-  const available = budget.limit + carryOver;
   return {
     budget,
-    spent,
-    carryOver,
-    available,
-    remaining: available - spent,
-    // 額度 ≤ 0（上限不合法，或結轉扣光了）時不除以 0，視為已用完
-    percent: available > 0 ? Math.floor((spent * 100) / available) : 100,
-    level: budgetLevel(spent, available, budgetAlertPercent(budget)),
-    missingRateCount,
+    lines: budgetLines(budget, ctx.categories).map((line) =>
+      evaluateBudgetLine(budget, line, transactions, ctx),
+    ),
   };
 }
 
-/** 預算列表順序：總預算、分類、專案，同類依名稱 */
+/** 方案列表順序：依名稱 */
 export function compareBudgets(a: Budget, b: Budget): number {
-  const order: Record<BudgetScope, number> = { total: 0, category: 1, project: 2 };
-  const byScope = order[budgetScope(a)] - order[budgetScope(b)];
-  if (byScope !== 0) return byScope;
   const byName = a.name.localeCompare(b.name, "zh-Hant");
   if (byName !== 0) return byName;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -243,59 +299,54 @@ export function evaluateBudgets(
   return [...budgets].sort(compareBudgets).map((b) => evaluateBudget(b, transactions, ctx));
 }
 
-/** 首頁要提示的預算：超支的在前，再依百分比由高到低 */
-export function budgetAlerts(statuses: readonly BudgetStatus[]): BudgetStatus[] {
+/** 首頁提示的一項：某個方案的某一行 */
+export interface BudgetAlert extends BudgetLineStatus {
+  budget: Budget;
+}
+
+/** 首頁要提示的行（攤平所有方案）：超支的在前，再依百分比由高到低 */
+export function budgetAlerts(statuses: readonly BudgetStatus[]): BudgetAlert[] {
   return statuses
-    .filter((s) => s.level !== "ok")
+    .flatMap((s) => s.lines.map((l) => ({ ...l, budget: s.budget })))
+    .filter((a) => a.level !== "ok")
     .sort((a, b) => (a.level !== b.level ? (a.level === "over" ? -1 : 1) : b.percent - a.percent));
 }
 
-/**
- * 算預算要讀的交易期間：每月、每年預算取聯集（該月或該年；開啟結轉的每月預算從結轉起始月開始）；有「整個專案」預算時回傳 null，
- * 代表要另外讀那些專案的全部交易（見 budgetProjectIdsWithoutPeriod）。
- */
+/** 要讀交易的期間：本月；有任何一行開啟結轉時從最早的結轉起始月開始。沒有方案回傳 null */
 export function budgetQueryRange(
-  budgets: readonly Pick<Budget, "period" | "rolloverSince">[],
+  budgets: readonly Pick<Budget, "categoryLimits">[],
   month: MonthKey,
 ): { from: ISODate; to: ISODate } | null {
-  const ranges = budgets
-    .filter((b) => b.period !== "custom")
-    .map((b) => {
-      const range = budgetPeriodRange(b, month) as { from: ISODate; to: ISODate };
-      // X06：結轉要讀從起始月到本月的支出
-      return budgetRollsOver(b, month)
-        ? { from: monthRange(b.rolloverSince).from, to: range.to }
-        : range;
-    });
-  if (ranges.length === 0) return null;
-  return {
-    from: ranges.reduce((m, r) => (r.from < m ? r.from : m), ranges[0].from),
-    to: ranges.reduce((m, r) => (r.to > m ? r.to : m), ranges[0].to),
-  };
-}
-
-/** 「整個專案」預算的專案 id，這些要依 projectId 讀全部交易 */
-export function budgetProjectIdsWithoutPeriod(budgets: readonly Budget[]): ID[] {
-  return [
-    ...new Set(
-      budgets.filter((b) => b.period === "custom" && b.projectId).map((b) => b.projectId!),
-    ),
-  ];
+  if (budgets.length === 0) return null;
+  const range = monthRange(month);
+  let from = range.from;
+  for (const b of budgets) {
+    for (const l of b.categoryLimits) {
+      if (budgetRollsOver(l, month)) {
+        const start = monthRange(l.rolloverSince).from;
+        if (start < from) from = start;
+      }
+    }
+  }
+  return { from, to: range.to };
 }
 
 /**
- * 首頁提示的「知道了」：記住按下當時的「預算 + 月份 + 等級」。之後同一個預算升級（接近 → 超支）
+ * 首頁提示的「知道了」：記住按下當時的「方案 + 行 + 月份 + 等級」。之後同一行升級（接近 → 超支）
  * 或到了下個月又接近上限，key 不同，就會再提示一次。
  */
-export function budgetAlertKey(status: Pick<BudgetStatus, "budget" | "level">, month: MonthKey) {
-  return `${status.budget.id}:${month}:${status.level}`;
+export function budgetAlertKey(
+  alert: { budget: Pick<Budget, "id">; line: Pick<BudgetLine, "key">; level: BudgetLevel },
+  month: MonthKey,
+) {
+  return `${alert.budget.id}:${alert.line.key}:${month}:${alert.level}`;
 }
 
 /** 還沒按過「知道了」的提示 */
 export function undismissedBudgetAlerts(
-  alerts: readonly BudgetStatus[],
+  alerts: readonly BudgetAlert[],
   month: MonthKey,
   dismissed: ReadonlySet<string>,
-): BudgetStatus[] {
-  return alerts.filter((s) => !dismissed.has(budgetAlertKey(s, month)));
+): BudgetAlert[] {
+  return alerts.filter((a) => !dismissed.has(budgetAlertKey(a, month)));
 }

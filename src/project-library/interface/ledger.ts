@@ -236,27 +236,32 @@ export interface Project {
   archived: boolean;
 }
 
+/** 預算方案裡一個分類的每月上限（主幣別整數最小單位）；主分類含其子分類 */
+export interface BudgetCategoryLimit {
+  categoryId: ID;
+  limit: number;
+  /**
+   * X06 結轉：從這個月份（YYYY-MM）開始，這個分類每月的剩餘或超支帶到下個月
+   * （dataTransfer/budgets.ts 的 budgetCarryOver）。有值＝開啟結轉；沒有值＝不結轉。
+   * 開啟時記下當月，避免把開啟之前好幾個月的剩餘一次帶進來。
+   */
+  rolloverSince?: string;
+}
+
 /**
- * X05 預算。範圍由欄位組合決定（dataTransfer/budgets.ts 的 budgetScope）：
- * 沒有 categoryIds 也沒有 projectId 是「總預算」；有 categoryIds 是分類預算（選主分類含其子分類）；
- * 有 projectId 是專案預算。只計支出，換算成主幣別比較（limit 是主幣別整數最小單位）。
- * 期間：monthly 每個日曆月重新計算；yearly 日曆年；custom 只給專案預算用，代表「整個專案」不分月份。
+ * X05 預算方案：每月計算，可填總金額上限，也可填各主分類、子分類的上限；沒填的分類不納入管理。
+ * 多個方案同時生效。只計支出，換算成主幣別比較。規則見 dataTransfer/budgets.ts。
+ * Dexie v4／備份格式 v4 起是這個結構；之前的單一範圍預算在升級時清掉（使用者重新設定）。
  */
 export interface Budget {
   id: ID;
   name: string;
-  period: "monthly" | "yearly" | "custom";
-  limit: number;
-  categoryIds?: ID[];
-  projectId?: ID;
-  /** X05：用到幾 % 開始提示（1–100 的整數）；沒有用 80。不建索引，沒有升 Dexie 版本 */
+  /** 每月全部支出的上限；沒有＝不管總額。總額不結轉，每月重新計算 */
+  totalLimit?: number;
+  /** 各分類的上限；沒列的分類不納入管理。同一個分類只出現一次 */
+  categoryLimits: BudgetCategoryLimit[];
+  /** 用到幾 % 開始提示（1–100 的整數）；沒有用 80 */
   alertPercent?: number;
-  /**
-   * X06 結轉：從這個月份（YYYY-MM）開始，每月的剩餘或超支帶到下個月（dataTransfer/budgets.ts 的 budgetCarryOver）。
-   * 有值＝開啟結轉；沒有值（含 X06 之前的舊預算）＝不結轉。只用在每月預算。
-   * 開啟時記下當月，避免把開啟之前好幾個月的剩餘一次帶進來。不建索引，沒有升 Dexie 版本。
-   */
-  rolloverSince?: string;
 }
 
 export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";

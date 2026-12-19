@@ -85,11 +85,6 @@ export function TagManager() {
 
   return (
     <div className="space-y-4 p-4">
-      <p className="text-sm text-muted-foreground">
-        跨分類的標記，例如「報帳」「生日」。一筆交易可以貼好幾個，記帳時在表單的「標籤」欄選或新增；
-        搜尋頁可依標籤篩選，報表頁有標籤排行。
-      </p>
-
       {error && (
         <p role="alert" className="text-sm text-destructive">
           無法讀取標籤：{error}

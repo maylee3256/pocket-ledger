@@ -1,6 +1,5 @@
 "use client";
 
-import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import { useId, type ReactNode } from "react";
 import { Check, Hash } from "lucide-react";
 import {
@@ -8,8 +7,7 @@ import {
   BottomSheetBody,
   BottomSheetFooter,
 } from "@/components/BottomSheet/BottomSheet";
-import { CategoryBadge } from "@/components/Category/CategoryBadge";
-import { CategoryIcon } from "@/components/Category/CategoryIcon";
+import { CategoryMultiPicker } from "@/components/Category/CategoryPicker";
 import { Button } from "@/libs/design-system/components/button";
 import { Input } from "@/libs/design-system/components/input";
 import { Label } from "@/libs/design-system/components/label";
@@ -20,7 +18,6 @@ import { buildCategoryTree, isCategoryArchived } from "@/project-library/dataTra
 import {
   resolveSearchPeriod,
   SEARCH_PERIOD_OPTIONS,
-  toggleCategoryId,
   toggleId,
   type SearchFilters,
   type SearchPeriodPreset,
@@ -31,6 +28,7 @@ import type {
   CategoryKind,
   ID,
   ISODate,
+  Project,
   Tag,
 } from "@/project-library/interface/ledger";
 
@@ -40,6 +38,13 @@ type SelectionChange = (change: (current: readonly ID[]) => ID[]) => void;
 interface SheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+}
+
+/** 多選篩選表單的共用欄位；header 放在清單上方（報表的「納入／排除」切換用） */
+interface SelectionSheetProps extends SheetProps {
+  selected: readonly ID[];
+  onChange: SelectionChange;
+  header?: ReactNode;
 }
 
 /** 條件即點即生效（結果在表單背後就更新），「完成」只是關掉表單 */
@@ -199,10 +204,9 @@ export function AccountFilterSheet({
   accounts,
   selected,
   onChange,
-}: SheetProps & {
+  header,
+}: SelectionSheetProps & {
   accounts: readonly Account[];
-  selected: readonly ID[];
-  onChange: SelectionChange;
 }) {
   // 已封存的帳戶也列出（查舊帳），放在最後
   const { active, archived } = groupAccounts(accounts);
@@ -228,6 +232,7 @@ export function AccountFilterSheet({
   return (
     <BottomSheet open={open} onOpenChange={onOpenChange} title="帳戶" description="可複選">
       <BottomSheetBody className="space-y-3">
+        {header}
         <p className="text-xs text-muted-foreground">可複選；轉帳的轉出或轉入帳戶符合都會列出。</p>
         {accounts.length === 0 && <p className="text-sm text-muted-foreground">還沒有帳戶</p>}
         {active.length > 0 && renderList(active)}
@@ -257,18 +262,10 @@ export function CategoryFilterSheet({
   categories,
   selected,
   onChange,
-}: SheetProps & {
+  header,
+}: SelectionSheetProps & {
   categories: readonly Category[];
-  selected: readonly ID[];
-  onChange: SelectionChange;
 }) {
-  const childIdsOf = (rootId: ID) =>
-    categories.filter((c) => c.parentId === rootId).map((c) => c.id);
-  const archivedLabel = (category: Category) =>
-    isCategoryArchived(category, categories) ? (
-      <span className="shrink-0 text-xs text-muted-foreground">已封存</span>
-    ) : null;
-
   return (
     <BottomSheet
       open={open}
@@ -278,6 +275,7 @@ export function CategoryFilterSheet({
       size="full"
     >
       <BottomSheetBody className="space-y-4">
+        {header}
         <p className="text-xs text-muted-foreground">可複選；選主分類會包含它的所有子分類。</p>
         {CATEGORY_SECTIONS.map(({ kind, label }) => {
           const tree = buildCategoryTree(categories, kind);
@@ -285,56 +283,13 @@ export function CategoryFilterSheet({
           return (
             <section key={kind} className="space-y-1.5">
               <h3 className="px-1 text-xs font-medium text-muted-foreground">{label}</h3>
-              <div className="divide-y overflow-hidden rounded-xl border">
-                {tree.map(({ category, children }) => {
-                  const rootSelected = selected.includes(category.id);
-                  return (
-                    <div key={category.id}>
-                      <OptionRow
-                        pressed={rootSelected}
-                        onClick={() =>
-                          onChange((ids) => toggleCategoryId(ids, category.id, childIdsOf))
-                        }
-                      >
-                        <CategoryBadge color={categoryColor(category)} className="size-7">
-                          <CategoryIcon name={category.icon} className="size-4" />
-                        </CategoryBadge>
-                        <span className="min-w-0 truncate font-medium">{category.name}</span>
-                        {archivedLabel(category)}
-                      </OptionRow>
-                      {children.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 px-3 pb-2.5 pl-13">
-                          {children.map((child) => (
-                            <button
-                              key={child.id}
-                              type="button"
-                              // 主分類已選時子分類已包含在內，顯示為選取但不能單獨取消
-                              aria-pressed={rootSelected || selected.includes(child.id)}
-                              disabled={rootSelected}
-                              onClick={() => onChange((ids) => toggleId(ids, child.id))}
-                              className="flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                            >
-                              <CategoryBadge
-                                color={categoryColor(child, category)}
-                                className="size-5"
-                              >
-                                <CategoryIcon
-                                  name={child.icon ?? category.icon}
-                                  className="size-3"
-                                />
-                              </CategoryBadge>
-                              {child.name}
-                              {child.archived && (
-                                <span className="text-muted-foreground">（封存）</span>
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <CategoryMultiPicker
+                tree={tree}
+                selected={selected}
+                onChange={onChange}
+                label={label}
+                isArchived={(c) => isCategoryArchived(c, categories)}
+              />
             </section>
           );
         })}
@@ -355,14 +310,14 @@ export function TagFilterSheet({
   tags,
   selected,
   onChange,
-}: SheetProps & {
+  header,
+}: SelectionSheetProps & {
   tags: readonly Tag[];
-  selected: readonly ID[];
-  onChange: SelectionChange;
 }) {
   return (
     <BottomSheet open={open} onOpenChange={onOpenChange} title="標籤" description="可複選">
       <BottomSheetBody className="space-y-3">
+        {header}
         {tags.length === 0 ? (
           <p className="text-sm text-muted-foreground">還沒有標籤。</p>
         ) : (
@@ -375,6 +330,45 @@ export function TagFilterSheet({
               >
                 <Hash className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="min-w-0 truncate">{tag.name}</span>
+              </OptionRow>
+            ))}
+          </div>
+        )}
+      </BottomSheetBody>
+      <DoneFooter
+        onClear={selected.length ? () => onChange(() => []) : undefined}
+        onDone={() => onOpenChange(false)}
+      />
+    </BottomSheet>
+  );
+}
+
+/** 專案篩選：交易標的專案是所選其中之一 */
+export function ProjectFilterSheet({
+  open,
+  onOpenChange,
+  projects,
+  selected,
+  onChange,
+  header,
+}: SelectionSheetProps & {
+  projects: readonly Project[];
+}) {
+  return (
+    <BottomSheet open={open} onOpenChange={onOpenChange} title="專案" description="可複選">
+      <BottomSheetBody className="space-y-3">
+        {header}
+        {projects.length === 0 ? (
+          <p className="text-sm text-muted-foreground">還沒有專案。</p>
+        ) : (
+          <div className="divide-y overflow-hidden rounded-xl border">
+            {projects.map((project) => (
+              <OptionRow
+                key={project.id}
+                pressed={selected.includes(project.id)}
+                onClick={() => onChange((ids) => toggleId(ids, project.id))}
+              >
+                <span className="min-w-0 truncate">{project.name}</span>
               </OptionRow>
             ))}
           </div>

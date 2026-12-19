@@ -2,7 +2,8 @@
  * 自訂報表的規則。報表分兩種：
  * - 統計（stat）：一段期間（月、年或自訂起訖）的總覽、分類、排行。
  * - 比較（compare）：多個月份或年份並排，看各分類的總額與平均。
- * 兩種都可以用帳戶、分類、標籤、專案篩選。內建報表寫在這裡，自訂報表存 localStorage，匯出備份時一併寫進備份檔。
+ * 兩種都可以用帳戶、分類、標籤、專案篩選，每一欄可選「納入」或「排除」。報表都存 localStorage，匯出備份時一併寫進備份檔；
+ * 預設報表（defaultReports）只是第一次開報表頁時先放進清單的一般報表，可以修改、刪除、另存。
  */
 import dayjs from "dayjs";
 import { z } from "zod";
@@ -18,14 +19,19 @@ import type {
 import { buildCategoryBreakdown, type CategoryShare } from "./categoryReport";
 import { incomeExpenseEffect, isRefund } from "./currency";
 import { addMonths, monthOf, monthRange, type MonthKey } from "./dailyGroups";
-import { createTransactionMatcher } from "./transactionQuery";
+import { DEFAULT_ID_PREFIX } from "./defaultLedgerData";
+import { expandCategoryIds } from "./transactionQuery";
 
 const ids = z.array(z.string()).default([]);
+export const FILTER_FIELDS = ["accountIds", "categoryIds", "tagIds", "projectIds"] as const;
+export type FilterField = (typeof FILTER_FIELDS)[number];
 const filterSchema = z.object({
   accountIds: ids,
   categoryIds: ids,
   tagIds: ids,
   projectIds: ids,
+  /** 用「排除」的欄位：選到的不算；其他欄位是「納入」：只算選到的 */
+  excluded: z.array(z.enum(FILTER_FIELDS)).default([]),
 });
 export type ReportFilter = z.infer<typeof filterSchema>;
 
@@ -34,13 +40,14 @@ export const EMPTY_FILTER: ReportFilter = {
   categoryIds: [],
   tagIds: [],
   projectIds: [],
+  excluded: [],
 };
 
 const statSchema = z.object({
   id: z.string(),
   name: z.string(),
   type: z.literal("stat"),
-  unit: z.enum(["month", "year", "custom"]),
+  unit: z.enum(["month", "year", "all", "custom"]),
   /** 只有 custom 使用；留空代表不限 */
   from: z.string().optional(),
   to: z.string().optional(),
@@ -58,6 +65,8 @@ const compareSchema = z.object({
   /** 指定區間：month 是 YYYY-MM、year 是 YYYY */
   from: z.string().optional(),
   to: z.string().optional(),
+  /** 表格或趨勢圖 */
+  display: z.enum(["table", "chart"]).default("table"),
   filter: filterSchema,
 });
 
@@ -67,37 +76,70 @@ export type CompareReport = z.infer<typeof compareSchema>;
 export type CustomReport = z.infer<typeof reportSchema>;
 export type ReportType = CustomReport["type"];
 
-const stat = (id: string, name: string, unit: StatReport["unit"]): StatReport => ({
-  id,
-  name,
-  type: "stat",
-  unit,
-  filter: EMPTY_FILTER,
-});
+export const DEFAULT_REPORT_IDS = [
+  "default:monthly",
+  "default:yearly",
+  "default:investment",
+  "default:expense",
+  "default:income",
+  "default:expense-yearly",
+  "default:income-yearly",
+  "default:investment-income",
+] as const;
 
-const compare = (
-  id: string,
-  name: string,
-  unit: CompareReport["unit"],
-  kind: CategoryKind,
-): CompareReport => ({
-  id,
-  name,
-  type: "compare",
-  unit,
-  kind,
-  count: unit === "month" ? 6 : 3,
-  filter: EMPTY_FILTER,
-});
+/** 預設的「投資」收入主分類：新資料庫是 default-cat-investment，匯入的資料只能依名稱找 */
+export function investmentCategoryIds(categories: readonly Category[]): ID[] {
+  const parents = categories.filter((c) => c.kind === "income" && !c.parentId);
+  const found =
+    parents.find((c) => c.id === `${DEFAULT_ID_PREFIX}cat-investment`) ??
+    parents.find((c) => c.name.trim() === "投資");
+  return found ? [found.id] : [];
+}
 
-export const BUILTIN_REPORTS: readonly CustomReport[] = [
-  stat("builtin:monthly", "每月報表", "month"),
-  stat("builtin:yearly", "年度報表", "year"),
-  compare("builtin:expense-category", "支出類別", "month", "expense"),
-  compare("builtin:income-category", "收入類別", "month", "income"),
-  compare("builtin:expense-yearly", "年支出分析", "year", "expense"),
-  compare("builtin:income-yearly", "年收入分析", "year", "income"),
-];
+/** 預設報表；投資相關的篩選用當下的帳戶、分類帶入，之後就是一般報表 */
+export function defaultReports(
+  accounts: readonly Account[],
+  categories: readonly Category[],
+): CustomReport[] {
+  const stat = (
+    id: string,
+    name: string,
+    unit: StatReport["unit"],
+    filter: Partial<ReportFilter> = {},
+  ): StatReport => ({ id, name, type: "stat", unit, filter: { ...EMPTY_FILTER, ...filter } });
+  const compare = (
+    id: string,
+    name: string,
+    unit: CompareReport["unit"],
+    kind: CategoryKind,
+    filter: Partial<ReportFilter> = {},
+  ): CompareReport => ({
+    id,
+    name,
+    type: "compare",
+    unit,
+    kind,
+    count: unit === "month" ? 6 : 3,
+    display: "table",
+    filter: { ...EMPTY_FILTER, ...filter },
+  });
+  const investmentAccounts = accounts
+    .filter((a) => a.type === "investment" && !a.archived)
+    .map((a) => a.id);
+
+  return [
+    stat("default:monthly", "每月報表", "month"),
+    stat("default:yearly", "年度報表", "year"),
+    stat("default:investment", "投資報表", "year", { accountIds: investmentAccounts }),
+    compare("default:expense", "支出", "month", "expense"),
+    compare("default:income", "收入", "month", "income"),
+    compare("default:expense-yearly", "年支出", "year", "expense"),
+    compare("default:income-yearly", "年收入", "year", "income"),
+    compare("default:investment-income", "投資利息", "month", "income", {
+      categoryIds: investmentCategoryIds(categories),
+    }),
+  ];
+}
 
 /** 讀回自訂報表；壞掉的項目略過，不讓整頁打不開 */
 export function parseCustomReports(raw: string | null): CustomReport[] {
@@ -128,6 +170,8 @@ export function statRange(report: StatReport, month: MonthKey): OpenRange {
       const year = month.slice(0, 4);
       return { from: `${year}-01-01`, to: `${year}-12-31` };
     }
+    case "all":
+      return {};
     case "custom": {
       const { from, to } = report;
       return from && to && from > to ? { from: to, to: from } : { from, to };
@@ -135,25 +179,43 @@ export function statRange(report: StatReport, month: MonthKey): OpenRange {
   }
 }
 
+/**
+ * 套用報表篩選。每一欄沒選就不限；選了的話：
+ * - 納入：帳戶（轉出或轉入其一）、分類（含子分類）、標籤（任一）、專案符合才算
+ * - 排除：符合的不算；沒有分類、標籤、專案的交易不受該欄排除影響
+ * 不同欄之間要同時成立。
+ */
 export function filterReportTransactions(
   transactions: readonly Transaction[],
   filter: ReportFilter,
   categories: readonly Category[],
 ): Transaction[] {
-  const matches = createTransactionMatcher(
-    {
-      accountIds: filter.accountIds,
-      categoryIds: filter.categoryIds,
-      tagIds: filter.tagIds,
-    },
-    { categories },
+  const excluded = new Set(filter.excluded);
+  const set = (list: readonly ID[]) => (list.length > 0 ? new Set(list) : undefined);
+  const accountIds = set(filter.accountIds);
+  const categoryIds =
+    filter.categoryIds.length > 0 ? expandCategoryIds(filter.categoryIds, categories) : undefined;
+  const tagIds = set(filter.tagIds);
+  const projectIds = set(filter.projectIds);
+
+  const hits: Record<FilterField, (tx: Transaction) => boolean> = {
+    accountIds: (tx) =>
+      accountIds!.has(tx.accountId) ||
+      (tx.toAccountId !== undefined && accountIds!.has(tx.toAccountId)),
+    categoryIds: (tx) => tx.categoryId !== undefined && categoryIds!.has(tx.categoryId),
+    tagIds: (tx) => tx.tagIds?.some((id) => tagIds!.has(id)) ?? false,
+    projectIds: (tx) => tx.projectId !== undefined && projectIds!.has(tx.projectId),
+  };
+  const active = FILTER_FIELDS.filter((field) => filter[field].length > 0);
+
+  return transactions.filter((tx) =>
+    active.every((field) => hits[field](tx) !== excluded.has(field)),
   );
-  const projects = new Set(filter.projectIds);
-  return transactions.filter(
-    (tx) =>
-      matches(tx) &&
-      (projects.size === 0 || (tx.projectId !== undefined && projects.has(tx.projectId))),
-  );
+}
+
+/** 報表有沒有任何篩選條件 */
+export function hasReportFilter(filter: ReportFilter): boolean {
+  return FILTER_FIELDS.some((field) => filter[field].length > 0);
 }
 
 export type OverviewKey = "expense" | "income" | "transfer" | "debt";
@@ -399,5 +461,34 @@ export function buildPeriodStats(
     averagedPeriods,
     rows: merge(breakdowns.map((b) => b.slices)),
     missingRateCount: breakdowns.reduce((s, b) => s + b.missingRateCount, 0),
+  };
+}
+
+/**
+ * 暫時排除某些分類（主分類或子分類）後重算各期總額、合計與平均。
+ * 被排除的列保留原數字供畫面顯示成「未納入」；有子分類被排除的主分類，數字會扣掉那些子分類。
+ * 平均取各列平均相加，與表格上各列加起來一致。
+ */
+export function excludeCategories(stats: PeriodStats, excluded: ReadonlySet<string>): PeriodStats {
+  if (excluded.size === 0) return stats;
+  const rows = stats.rows.map((row) => {
+    const dropped = row.children.filter((c) => excluded.has(c.key));
+    if (excluded.has(row.key) || dropped.length === 0) return row;
+    const values = row.values.map((v, i) => v - dropped.reduce((s, c) => s + c.values[i], 0));
+    return {
+      ...row,
+      values,
+      total: values.reduce((s, v) => s + v, 0),
+      average: row.average - dropped.reduce((s, c) => s + c.average, 0),
+    };
+  });
+  const included = rows.filter((row) => !excluded.has(row.key));
+  const totals = stats.periods.map((_, i) => included.reduce((s, row) => s + row.values[i], 0));
+  return {
+    ...stats,
+    rows,
+    totals,
+    total: totals.reduce((s, v) => s + v, 0),
+    average: included.reduce((s, row) => s + row.average, 0),
   };
 }

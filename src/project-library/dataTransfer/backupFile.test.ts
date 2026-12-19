@@ -1,4 +1,4 @@
-import { BUILTIN_REPORTS } from "./customReport";
+import { defaultReports } from "./customReport";
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDexieSource, type LedgerDB } from "../fetcher/dexieSource";
@@ -17,7 +17,7 @@ import { BackupFormatError } from "./backupMigration";
 import v1Fixture from "./fixtures/ledgerBackup.v1.json";
 import { LedgerIntegrityError } from "./ledgerIntegrity";
 
-const fixture = v1Fixture as LedgerBackup;
+const fixture = v1Fixture as unknown as LedgerBackup;
 
 function emptyBackup(): LedgerBackup {
   return {
@@ -54,7 +54,8 @@ describe("parseBackupFile", () => {
         categories: fixture.categories.length,
         transactions: fixture.transactions.length,
         projects: fixture.projects.length,
-        budgets: fixture.budgets.length,
+        // v4 預算改成方案，舊預算升級時清掉
+        budgets: 0,
         recurring: fixture.recurring.length,
         // v1 沒有這兩個 table，升級後是空的
         tags: 0,
@@ -194,7 +195,7 @@ describe("分類顏色與自訂報表", () => {
   } satisfies LedgerBackup;
 
   it("匯出再讀回，顏色與自訂報表都在", () => {
-    const report = { ...BUILTIN_REPORTS[0], id: "mine" };
+    const report = { ...defaultReports([], [])[0], id: "mine" };
     const parsed = parseBackupFile(serializeBackup({ ...empty, customReports: [report] }));
     expect(parsed.customReports).toEqual([report]);
     expect((parsed.raw as LedgerBackup).categories[0].color).toBe("#ff0000");

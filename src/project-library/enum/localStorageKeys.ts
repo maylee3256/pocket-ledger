@@ -12,6 +12,8 @@ export const LOCAL_STORAGE_KEYS = {
   dismissedBudgetAlerts: "pocket-ledger:dismissed-budget-alerts",
   /** 自訂報表的定義（JSON，見 dataTransfer/customReport.ts） */
   customReports: "pocket-ledger:custom-reports",
+  /** 預設報表已放進自訂報表清單（"1"）；之後刪掉的預設報表不會自己跑回來 */
+  reportsSeeded: "pocket-ledger:reports-seeded",
   /** 報表頁上次看的報表 id */
   selectedReport: "pocket-ledger:selected-report",
 } as const;

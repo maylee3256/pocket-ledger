@@ -11,10 +11,11 @@ import {
 import backupV1 from "./fixtures/ledgerBackup.v1.json";
 import backupV2 from "./fixtures/ledgerBackup.v2.json";
 import backupV3 from "./fixtures/ledgerBackup.v3.json";
+import backupV4 from "./fixtures/ledgerBackup.v4.json";
 import { assertValidBackup, LedgerIntegrityError } from "./ledgerIntegrity";
 
 /** 每一版格式各留一份 fixture；新增版本時在這裡補一行 */
-const FIXTURES: Record<number, unknown> = { 1: backupV1, 2: backupV2, 3: backupV3 };
+const FIXTURES: Record<number, unknown> = { 1: backupV1, 2: backupV2, 3: backupV3, 4: backupV4 };
 
 const emptyV1 = (): RawBackup => ({
   formatVersion: 1,
@@ -47,7 +48,16 @@ describe("正式升級鏈", () => {
   });
 
   it("目前版本的備份原樣通過", () => {
-    expect(migrateBackup(backupV3)).toEqual(backupV3);
+    expect(migrateBackup(backupV4)).toEqual(backupV4);
+  });
+});
+
+describe("v3 → v4（預算改成預算方案）", () => {
+  it("舊的單一範圍預算清掉，其他資料原樣保留", () => {
+    expect(backupV3.budgets).toHaveLength(1);
+    const migrated = migrateBackup(backupV3);
+    expect(migrated.budgets).toEqual([]);
+    expect(migrated).toEqual({ ...backupV3, formatVersion: 4, budgets: [] });
   });
 });
 
@@ -91,7 +101,7 @@ describe("v1 → v2（T06 標籤、T09 記帳範本）", () => {
 
 describe("v2 → v3（移除記帳範本）", () => {
   it("丟掉 templates，其他資料原樣保留", () => {
-    const migrated = migrateBackup(backupV2);
+    const migrated = migrateBackup(backupV2, { currentVersion: 3 });
     expect(migrated).not.toHaveProperty("templates");
     expect(migrated).toEqual(backupV3);
   });

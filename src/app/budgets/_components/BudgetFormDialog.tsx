@@ -1,8 +1,11 @@
 "use client";
 
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent } from "react";
 import dayjs from "dayjs";
-import { Trash2 } from "lucide-react";
+import { ChevronDown, Trash2 } from "lucide-react";
+import { CategoryBadge } from "@/components/Category/CategoryBadge";
+import { CategoryIcon } from "@/components/Category/CategoryIcon";
+import { Money } from "@/components/Money/Money";
 import { Button } from "@/libs/design-system/components/button";
 import {
   Dialog,
@@ -18,24 +21,14 @@ import { useLedgerSource } from "@/project-library/contexts/LedgerSourceProvider
 import { amountFromInput, amountToInput } from "@/project-library/dataTransfer/amountInput";
 import {
   BUDGET_NAME_MAX_LENGTH,
-  budgetScope,
   DEFAULT_BUDGET_ALERT_PERCENT,
+  DEFAULT_BUDGET_NAME,
+  subcategoryOverflow,
   validateBudget,
-  type BudgetScope,
 } from "@/project-library/dataTransfer/budgets";
 import { buildCategoryTree, isCategoryArchived } from "@/project-library/dataTransfer/categories";
-import { formatMonthHeading } from "@/project-library/dataTransfer/dailyGroups";
-import { selectableProjects } from "@/project-library/dataTransfer/projects";
-import type { Budget, Category, ID, Project } from "@/project-library/interface/ledger";
-
-const fieldClass =
-  "h-10 w-full rounded-lg border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30";
-
-const SCOPE_OPTIONS: readonly { value: BudgetScope; label: string }[] = [
-  { value: "total", label: "總預算" },
-  { value: "category", label: "分類" },
-  { value: "project", label: "專案" },
-];
+import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
+import type { Budget, BudgetCategoryLimit, Category, ID } from "@/project-library/interface/ledger";
 
 /** 同 ProjectFormDialog：http 區網測試時沒有 crypto.randomUUID */
 function newId(): string {
@@ -45,66 +38,117 @@ function newId(): string {
   ).join("");
 }
 
+const cleanAmount = (input: string) => input.replace(/[,\s]/g, "");
+
 /**
- * 新增或編輯預算：範圍（總預算／分類／專案）、上限（主幣別）、提示門檻、刪除。
- * 名稱留空時用範圍自動命名（例如「每月總預算」「餐飲、交通」「東京旅行」）。
+ * 新增或編輯預算方案：名稱、總金額（選填）、各主分類／子分類金額（留空＝不納入管理）、
+ * 提示門檻、結轉、刪除。子分類加總超過主分類時提醒，但仍可儲存。
  */
 export function BudgetFormDialog({
   budget,
   categories,
-  projects,
   onClose,
 }: {
   /** 省略為新增 */
   budget?: Budget;
   categories: readonly Category[];
-  projects: readonly Project[];
   onClose: () => void;
 }) {
   const { source, notifyChanged } = useLedgerSource();
   const currency = appConfig.defaultCurrency;
   const [name, setName] = useState(budget?.name ?? "");
-  const [scope, setScope] = useState<BudgetScope>(budget ? budgetScope(budget) : "total");
-  const [categoryIds, setCategoryIds] = useState<ID[]>(budget?.categoryIds ?? []);
-  const [projectId, setProjectId] = useState<ID | "">(budget?.projectId ?? "");
-  const [wholeProject, setWholeProject] = useState(budget?.period === "custom");
-  const [limitInput, setLimitInput] = useState(budget ? amountToInput(budget.limit, currency) : "");
+  const [totalInput, setTotalInput] = useState(
+    budget?.totalLimit ? amountToInput(budget.totalLimit, currency) : "",
+  );
+  const [amounts, setAmounts] = useState<Record<ID, string>>(() =>
+    Object.fromEntries(
+      (budget?.categoryLimits ?? []).map((l) => [l.categoryId, amountToInput(l.limit, currency)]),
+    ),
+  );
   const [alertInput, setAlertInput] = useState(
     String(budget?.alertPercent ?? DEFAULT_BUDGET_ALERT_PERCENT),
   );
-  // X06：舊預算沒有 rolloverSince，預設不結轉
-  const [rollover, setRollover] = useState(!!budget?.rolloverSince);
+  /** 原本已在結轉的分類與起始月；儲存時沿用，不重設 */
+  const originalRollover = new Map<ID, string>(
+    (budget?.categoryLimits ?? []).flatMap((l) =>
+      l.rolloverSince ? ([[l.categoryId, l.rolloverSince]] as [ID, string][]) : [],
+    ),
+  );
+  const [rollover, setRollover] = useState<ReadonlySet<string>>(
+    () => new Set(originalRollover.keys()),
+  );
+  const toggleRollover = (key: string, on: boolean) =>
+    setRollover((s) => {
+      const next = new Set(s);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  // 已經在結轉的沿用原本的起始月；這次才開啟的從本月開始，不把之前的剩餘一次帶進來
+  const rolloverSinceFor = (key: string) =>
+    rollover.has(key) ? (originalRollover.get(key) ?? dayjs().format("YYYY-MM")) : undefined;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const alertId = useId();
+  const totalId = useId();
 
-  // 已封存的分類與專案只在原本就選了時列出，編輯舊預算才選得回原值
+  const hasAmount = (id: ID) => !!amounts[id]?.trim();
+  // 已封存的分類只在原本就有填金額時列出，編輯舊方案才看得到、清得掉
   const tree = buildCategoryTree(categories, "expense")
     .map((node) => ({
       ...node,
-      children: node.children.filter(
-        (c) => !isCategoryArchived(c, categories) || categoryIds.includes(c.id),
-      ),
+      children: node.children.filter((c) => !isCategoryArchived(c, categories) || hasAmount(c.id)),
     }))
     .filter(
-      (node) =>
-        !node.category.archived ||
-        categoryIds.includes(node.category.id) ||
-        node.children.length > 0,
+      (node) => !node.category.archived || hasAmount(node.category.id) || node.children.length > 0,
     );
-  const projectOptions = selectableProjects(projects, budget?.projectId);
-  const categoryName = (id: ID) => categories.find((c) => c.id === id)?.name ?? "";
-  const autoName =
-    scope === "total"
-      ? "每月總預算"
-      : scope === "category"
-        ? categoryIds.map(categoryName).filter(Boolean).join("、").slice(0, BUDGET_NAME_MAX_LENGTH)
-        : (projects.find((p) => p.id === projectId)?.name ?? "").slice(0, BUDGET_NAME_MAX_LENGTH);
 
-  function toggleCategory(id: ID) {
-    setCategoryIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  // 有填子分類金額的主分類一開始就展開
+  const [expanded, setExpanded] = useState<ReadonlySet<ID>>(
+    () =>
+      new Set(
+        buildCategoryTree(categories, "expense")
+          .filter((n) =>
+            n.children.some((c) => budget?.categoryLimits.some((l) => l.categoryId === c.id)),
+          )
+          .map((n) => n.category.id),
+      ),
+  );
+  const toggleExpanded = (id: ID) =>
+    setExpanded((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  /** 目前填的分類金額；不合法的輸入略過（儲存時再報錯） */
+  function draftLimits(): BudgetCategoryLimit[] {
+    const known = new Set(categories.map((c) => c.id));
+    return Object.entries(amounts).flatMap(([categoryId, input]) => {
+      if (!known.has(categoryId)) return [];
+      const limit = amountFromInput(cleanAmount(input), currency);
+      return limit === null ? [] : [{ categoryId, limit }];
+    });
   }
+  const overflow = new Map(
+    subcategoryOverflow({ categoryLimits: draftLimits() }, categories).map((o) => [
+      o.categoryId,
+      o,
+    ]),
+  );
+
+  // 分類加總：主分類有金額就以主分類為準（子分類包含在內），主分類沒填的子分類各自計入
+  const draft = draftLimits();
+  const draftLimitById = new Map(draft.map((l) => [l.categoryId, l.limit]));
+  const categoryTotal = categories.reduce((sum, c) => {
+    const limit = draftLimitById.get(c.id);
+    if (limit === undefined) return sum;
+    if (c.parentId && draftLimitById.has(c.parentId)) return sum;
+    return sum + limit;
+  }, 0);
+  const parsedTotal = totalInput.trim() ? amountFromInput(cleanAmount(totalInput), currency) : null;
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -123,34 +167,76 @@ export function BudgetFormDialog({
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     void run(async () => {
-      const limit = amountFromInput(limitInput.replace(/[,\s]/g, ""), currency);
-      if (limit === null) throw new Error("請輸入上限金額");
-      const alertPercent = Number(alertInput);
-      if (scope === "project" && !projectId) throw new Error("請選擇專案");
+      let totalLimit: number | undefined;
+      if (totalInput.trim()) {
+        const parsed = amountFromInput(cleanAmount(totalInput), currency);
+        if (parsed === null) throw new Error("總金額要是大於 0 的金額");
+        totalLimit = parsed;
+      }
+      const categoryById = new Map(categories.map((c) => [c.id, c]));
+      const categoryLimits: BudgetCategoryLimit[] = [];
+      for (const [categoryId, input] of Object.entries(amounts)) {
+        if (!input.trim()) continue;
+        const category = categoryById.get(categoryId);
+        if (!category) continue;
+        const limit = amountFromInput(cleanAmount(input), currency);
+        if (limit === null) throw new Error(`「${category.name}」的金額要是大於 0 的金額`);
+        const rolloverSince = rolloverSinceFor(categoryId);
+        categoryLimits.push(
+          rolloverSince ? { categoryId, limit, rolloverSince } : { categoryId, limit },
+        );
+      }
       const draft: Budget = {
         id: budget?.id ?? newId(),
-        name: name.trim() || autoName,
-        period: scope === "project" && wholeProject ? "custom" : "monthly",
-        limit,
+        name: name.trim() || DEFAULT_BUDGET_NAME,
+        categoryLimits,
       };
-      // 主分類已含子分類，同時勾了子分類就不必另外存
-      if (scope === "category") {
-        draft.categoryIds = categoryIds.filter((id) => {
-          const parentId = categories.find((c) => c.id === id)?.parentId;
-          return !parentId || !categoryIds.includes(parentId);
-        });
-      }
-      if (scope === "project") draft.projectId = projectId;
-      // 預設值不存欄位，跟沒設過的舊資料長得一樣
+      if (totalLimit !== undefined) draft.totalLimit = totalLimit;
+      const alertPercent = Number(alertInput);
+      // 預設值不存欄位
       if (alertPercent !== DEFAULT_BUDGET_ALERT_PERCENT) draft.alertPercent = alertPercent;
-      // 已經在結轉的沿用原本的起始月；這次才開啟的從本月開始，不把之前的剩餘一次帶進來
-      if (rollover && draft.period === "monthly") {
-        draft.rolloverSince = budget?.rolloverSince ?? dayjs().format("YYYY-MM");
-      }
       validateBudget(draft);
       await source.saveBudget(draft);
     });
   }
+
+  /** 結轉勾選：沒填金額時停用 */
+  const rolloverToggle = (key: string, label: string, enabled: boolean) => (
+    <label
+      className={cn(
+        "flex shrink-0 items-center gap-1 text-xs",
+        !enabled && "text-muted-foreground opacity-50",
+      )}
+    >
+      <input
+        type="checkbox"
+        checked={enabled && rollover.has(key)}
+        disabled={!enabled}
+        onChange={(e) => toggleRollover(key, e.target.checked)}
+        aria-label={`${label}結轉到下個月`}
+        className="size-4 accent-primary"
+      />
+      結轉
+    </label>
+  );
+
+  const amountInput = (category: Category, small?: boolean) => (
+    <>
+      <Input
+        value={amounts[category.id] ?? ""}
+        onChange={(e) => setAmounts((a) => ({ ...a, [category.id]: e.target.value }))}
+        inputMode="numeric"
+        placeholder="不管理"
+        aria-label={`${category.name}每月上限`}
+        className={cn(
+          "h-8 w-24 shrink-0 text-right text-sm tabular-nums placeholder:text-xs",
+          small && "w-20",
+        )}
+        autoComplete="off"
+      />
+      {rolloverToggle(category.id, category.name, hasAmount(category.id))}
+    </>
+  );
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -159,114 +245,138 @@ export function BudgetFormDialog({
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         <DialogHeader>
-          <DialogTitle>{budget ? "編輯預算" : "新增預算"}</DialogTitle>
+          <DialogTitle>{budget ? "編輯預算方案" : "新增預算方案"}</DialogTitle>
           <DialogDescription className="sr-only">
-            預算的範圍、上限、提示門檻與結轉
+            方案的總金額、各分類金額、提示門檻與結轉
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div
-            role="radiogroup"
-            aria-label="範圍"
-            className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1"
-          >
-            {SCOPE_OPTIONS.map((o) => (
-              <button
-                key={o.value}
-                type="button"
-                role="radio"
-                aria-checked={scope === o.value}
-                onClick={() => setScope(o.value)}
-                className="h-9 rounded-md text-sm font-medium text-muted-foreground transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm"
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-
-          {scope === "total" && <p className="text-xs text-muted-foreground">每個月的全部支出。</p>}
-
-          {scope === "category" && (
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">支出分類（可多選）</legend>
-              <p className="text-xs text-muted-foreground">選主分類會包含它底下的子分類。</p>
-              <div className="max-h-56 space-y-2 overflow-y-auto">
-                {tree.map((node) => (
-                  <div key={node.category.id} className="flex flex-wrap gap-1.5">
-                    <Chip
-                      pressed={categoryIds.includes(node.category.id)}
-                      onClick={() => toggleCategory(node.category.id)}
-                    >
-                      {node.category.name}
-                    </Chip>
-                    {node.children.map((c) => (
-                      <Chip
-                        key={c.id}
-                        small
-                        pressed={
-                          categoryIds.includes(c.id) || categoryIds.includes(node.category.id)
-                        }
-                        disabled={categoryIds.includes(node.category.id)}
-                        onClick={() => toggleCategory(c.id)}
-                      >
-                        {c.name}
-                      </Chip>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </fieldset>
-          )}
-
-          {scope === "project" && (
-            <div className="space-y-2">
-              <label className="block space-y-1.5">
-                <span className="text-sm font-medium">專案</span>
-                <select
-                  className={fieldClass}
-                  value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
-                >
-                  <option value="">請選擇</option>
-                  {projectOptions.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                      {p.archived ? "（已封存）" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {projectOptions.length === 0 && (
-                <p className="text-xs text-muted-foreground">
-                  還沒有專案，請先到「設定 → 專案」新增。
-                </p>
-              )}
-              <label className="block space-y-1.5">
-                <span className="text-sm font-medium">期間</span>
-                <select
-                  className={fieldClass}
-                  value={wholeProject ? "custom" : "monthly"}
-                  onChange={(e) => setWholeProject(e.target.value === "custom")}
-                >
-                  <option value="custom">整個專案（不分月份）</option>
-                  <option value="monthly">每月</option>
-                </select>
-              </label>
-            </div>
-          )}
-
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium">上限（{currency}）</span>
+            <span className="text-sm font-medium">名稱</span>
             <Input
-              value={limitInput}
-              onChange={(e) => setLimitInput(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={BUDGET_NAME_MAX_LENGTH}
+              placeholder={DEFAULT_BUDGET_NAME}
+              className="h-10 text-base"
+            />
+          </label>
+
+          <div className="space-y-1.5">
+            <label htmlFor={totalId} className="block text-sm font-medium">
+              每月總金額（{currency}，選填）
+            </label>
+            <Input
+              id={totalId}
+              value={totalInput}
+              onChange={(e) => setTotalInput(e.target.value)}
               inputMode="numeric"
-              placeholder="例如 20000"
+              placeholder="不限制總額"
               className="h-10 text-base tabular-nums"
               autoComplete="off"
             />
-          </label>
+            {parsedTotal !== null && (
+              <p
+                className={cn(
+                  "text-xs tabular-nums",
+                  categoryTotal > parsedTotal
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-muted-foreground",
+                )}
+              >
+                分類金額合計 <Money amount={categoryTotal} currency={currency} />，
+                {categoryTotal > parsedTotal ? (
+                  <>
+                    超過總金額 <Money amount={categoryTotal - parsedTotal} currency={currency} />
+                  </>
+                ) : (
+                  <>
+                    總金額還剩 <Money amount={parsedTotal - categoryTotal} currency={currency} />{" "}
+                    未分配
+                  </>
+                )}
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">
+              算每個月的全部支出，包含沒填金額的分類；不結轉，每個月重新計算。
+            </p>
+          </div>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">分類金額（每月）</legend>
+            <ul className="divide-y rounded-lg border">
+              {tree.map(({ category, children }) => {
+                const open = expanded.has(category.id);
+                const childCount = children.filter((c) => hasAmount(c.id)).length;
+                const over = overflow.get(category.id);
+                return (
+                  <li key={category.id} className="space-y-2 p-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => children.length > 0 && toggleExpanded(category.id)}
+                        disabled={children.length === 0}
+                        aria-expanded={children.length > 0 ? open : undefined}
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                      >
+                        <CategoryBadge color={categoryColor(category)} className="size-8">
+                          <CategoryIcon name={category.icon} className="size-4" />
+                        </CategoryBadge>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm">
+                            {category.name}
+                            {isCategoryArchived(category, categories) && (
+                              <span className="text-muted-foreground">（已封存）</span>
+                            )}
+                          </span>
+                          {children.length > 0 && (
+                            <span className="block text-xs text-muted-foreground">
+                              {childCount > 0 ? `子分類已設 ${childCount} 個` : "子分類"}
+                            </span>
+                          )}
+                        </span>
+                        {children.length > 0 && (
+                          <ChevronDown
+                            className={cn(
+                              "size-4 shrink-0 text-muted-foreground transition-transform",
+                              open && "rotate-180",
+                            )}
+                            aria-hidden
+                          />
+                        )}
+                      </button>
+                      {amountInput(category)}
+                    </div>
+                    {open && children.length > 0 && (
+                      <ul
+                        className="ml-4 space-y-1.5 border-l-2 pl-3"
+                        aria-label={`${category.name}的子分類`}
+                      >
+                        {children.map((c) => (
+                          <li key={c.id} className="flex items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate text-sm">
+                              {c.name}
+                              {isCategoryArchived(c, categories) && (
+                                <span className="text-muted-foreground">（已封存）</span>
+                              )}
+                            </span>
+                            {amountInput(c, true)}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {over && (
+                      <p className="text-xs text-amber-600 dark:text-amber-400">
+                        子分類加總 <Money amount={over.childrenTotal} currency={currency} /> 超過「
+                        {category.name}」的 <Money amount={over.limit} currency={currency} />
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </fieldset>
 
           <div className="space-y-1.5">
             <label htmlFor={alertId} className="block text-sm font-medium">
@@ -281,39 +391,8 @@ export function BudgetFormDialog({
                 maxLength={3}
                 className="h-10 w-20 text-base tabular-nums"
               />
-              <span className="text-sm text-muted-foreground">%，超過上限一定會提示</span>
             </div>
           </div>
-
-          {!(scope === "project" && wholeProject) && (
-            <label className="flex items-start gap-3 rounded-lg border p-3">
-              <input
-                type="checkbox"
-                checked={rollover}
-                onChange={(e) => setRollover(e.target.checked)}
-                className="mt-0.5 size-5 shrink-0 accent-primary"
-              />
-              <span className="space-y-0.5">
-                <span className="block text-sm font-medium">結轉到下個月</span>
-                <span className="block text-xs text-muted-foreground">
-                  {rollover
-                    ? `每月的剩餘加到下個月，超支從下個月扣；從${formatMonthHeading(budget?.rolloverSince ?? dayjs().format("YYYY-MM"))}開始累計。`
-                    : "關閉時每個月各自重新計算。"}
-                </span>
-              </span>
-            </label>
-          )}
-
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium">名稱</span>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={BUDGET_NAME_MAX_LENGTH}
-              placeholder={autoName || "選填"}
-              className="h-10 text-base"
-            />
-          </label>
 
           {error && (
             <p role="alert" className="text-sm text-destructive">
@@ -337,40 +416,11 @@ export function BudgetFormDialog({
                 confirmDelete ? run(() => source.deleteBudget(budget.id)) : setConfirmDelete(true)
               }
             >
-              <Trash2 /> {confirmDelete ? "確定刪除？再按一次" : "刪除預算"}
+              <Trash2 /> {confirmDelete ? "確定刪除？再按一次" : "刪除方案"}
             </Button>
           </div>
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Chip({
-  pressed,
-  disabled,
-  small,
-  onClick,
-  children,
-}: {
-  pressed: boolean;
-  disabled?: boolean;
-  small?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "flex shrink-0 items-center rounded-full border px-3 whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-medium",
-        small ? "h-8 text-xs" : "h-9 text-sm",
-      )}
-    >
-      {children}
-    </button>
   );
 }

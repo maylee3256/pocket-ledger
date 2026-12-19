@@ -1,11 +1,9 @@
 "use client";
 
-import { categoryColor } from "@/project-library/dataTransfer/categoryColors";
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { BottomSheetBody, BottomSheetFooter } from "@/components/BottomSheet/BottomSheet";
-import { CategoryBadge } from "@/components/Category/CategoryBadge";
-import { CategoryIcon } from "@/components/Category/CategoryIcon";
+import { CategoryPicker } from "@/components/Category/CategoryPicker";
 import { Button } from "@/libs/design-system/components/button";
 import { Input } from "@/libs/design-system/components/input";
 import { cn } from "@/libs/shared-library/utils";
@@ -514,9 +512,6 @@ export function TransactionForm({
     );
   }
 
-  const selectedCategory = categories.find((c) => c.id === draft.categoryId);
-  const selectedRootId = selectedCategory?.parentId ?? selectedCategory?.id;
-  const selectedNode = categoryTree.find((n) => n.category.id === selectedRootId);
   // X07：週期規則與分期不能記借還款（存成範本的是一般交易）
   const typeOptions: readonly { value: TransactionType | typeof DEBT_MODE; label: string }[] = [
     ...TRANSACTION_TYPE_OPTIONS.filter((o) => !(recurring?.hideTransfer && o.value === "transfer")),
@@ -543,16 +538,6 @@ export function TransactionForm({
         rate: debtErrors.rate,
       }
     : errors;
-  // 手續費分類：目前選中的排第一個，不必在一長串裡找
-  const feeCategoryChoices = feeCategoryTree
-    .flatMap((node) => [
-      { category: node.category, label: node.category.name },
-      ...node.children.map((c) => ({ category: c, label: `${node.category.name}・${c.name}` })),
-    ])
-    .sort(
-      (a, b) => Number(b.category.id === feeCategoryId) - Number(a.category.id === feeCategoryId),
-    );
-
   return (
     <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
       <BottomSheetBody className="space-y-4">
@@ -721,24 +706,12 @@ export function TransactionForm({
                   <p className="text-xs text-muted-foreground">
                     另記一筆{account?.name ?? "轉出帳戶"}的支出，分類：
                   </p>
-                  <div
-                    role="group"
-                    aria-label="手續費的分類"
-                    className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
-                  >
-                    {feeCategoryChoices.map(({ category, label }) => (
-                      <Chip
-                        key={category.id}
-                        pressed={feeCategoryId === category.id}
-                        onClick={() => update({ feeCategoryId: category.id })}
-                      >
-                        <CategoryBadge color={categoryColor(category)} className="size-5">
-                          <CategoryIcon name={category.icon} className="size-3" />
-                        </CategoryBadge>
-                        {label}
-                      </Chip>
-                    ))}
-                  </div>
+                  <CategoryPicker
+                    tree={feeCategoryTree}
+                    value={feeCategoryId}
+                    onChange={(id) => update({ feeCategoryId: id })}
+                    label="手續費的分類"
+                  />
                   {!feeCategoryId && (
                     <p className="text-xs text-muted-foreground">
                       在「設定 → 分類」新增名為「手續費」的支出分類，之後會自動選它。
@@ -789,57 +762,12 @@ export function TransactionForm({
                 沒有可用的{kind === "expense" ? "支出" : "收入"}分類，請先到「設定 → 分類」新增。
               </p>
             ) : (
-              <div className="grid grid-cols-5 gap-x-1 gap-y-2">
-                {categoryTree.map(({ category }) => (
-                  <button
-                    key={category.id}
-                    type="button"
-                    aria-pressed={selectedRootId === category.id}
-                    onClick={() => update({ categoryId: category.id })}
-                    className="group flex min-w-0 flex-col items-center gap-1 rounded-lg py-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                  >
-                    <CategoryBadge
-                      color={categoryColor(category)}
-                      className="size-10 ring-offset-2 ring-offset-background group-aria-pressed:ring-2 group-aria-pressed:ring-foreground"
-                    >
-                      <CategoryIcon name={category.icon} className="size-5" />
-                    </CategoryBadge>
-                    <span className="w-full truncate text-center text-xs group-aria-pressed:font-medium">
-                      {category.name}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {selectedNode && selectedNode.children.length > 0 && (
-              // 第二層：選了主分類後才出現；選「全部」等於記在主分類
-              <div
-                role="group"
-                aria-label={`${selectedNode.category.name}的子分類`}
-                className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
-              >
-                <Chip
-                  pressed={draft.categoryId === selectedNode.category.id}
-                  onClick={() => update({ categoryId: selectedNode.category.id })}
-                >
-                  {selectedNode.category.name}
-                </Chip>
-                {selectedNode.children.map((child) => (
-                  <Chip
-                    key={child.id}
-                    pressed={draft.categoryId === child.id}
-                    onClick={() => update({ categoryId: child.id })}
-                  >
-                    <CategoryBadge
-                      color={categoryColor(child, selectedNode.category)}
-                      className="size-5"
-                    >
-                      <CategoryIcon name={child.icon} className="size-3" />
-                    </CategoryBadge>
-                    {child.name}
-                  </Chip>
-                ))}
-              </div>
+              <CategoryPicker
+                tree={categoryTree}
+                value={draft.categoryId}
+                onChange={(categoryId) => update({ categoryId })}
+                label="分類"
+              />
             )}
             <FieldError message={errors.categoryId} />
           </section>
@@ -1080,30 +1008,6 @@ function AccountPicker({
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       <FieldError message={error} />
     </div>
-  );
-}
-
-function Chip({
-  pressed,
-  disabled,
-  onClick,
-  children,
-}: {
-  pressed: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={onClick}
-      className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-40 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-medium"
-    >
-      {children}
-    </button>
   );
 }
 
