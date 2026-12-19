@@ -113,8 +113,8 @@ export function StatReportView({
 const ROW_STYLE: Record<OverviewKey, { bar: string; tone?: "income" | "expense" }> = {
   expense: { bar: "bg-expense", tone: "expense" },
   income: { bar: "bg-income", tone: "income" },
-  transfer: { bar: "bg-muted-foreground" },
-  debt: { bar: "bg-muted-foreground" },
+  lend: { bar: "bg-muted-foreground" },
+  collect: { bar: "bg-muted-foreground" },
 };
 
 function OverviewSection({ data }: { data: ReportData | undefined }) {

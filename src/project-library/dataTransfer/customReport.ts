@@ -218,7 +218,7 @@ export function hasReportFilter(filter: ReportFilter): boolean {
   return FILTER_FIELDS.some((field) => filter[field].length > 0);
 }
 
-export type OverviewKey = "expense" | "income" | "transfer" | "debt";
+export type OverviewKey = "expense" | "income" | "lend" | "collect";
 
 export interface OverviewRow {
   key: OverviewKey;
@@ -231,7 +231,7 @@ export interface OverviewRow {
 export interface Overview {
   rows: OverviewRow[];
   count: number;
-  /** 收入 − 支出；轉帳與借還款只是錢換地方，不計入 */
+  /** 收入 − 支出；借還款只是錢換地方，不計入 */
   net: number;
   missingRateCount: number;
 }
@@ -239,16 +239,21 @@ export interface Overview {
 const OVERVIEW_LABELS: readonly [OverviewKey, string][] = [
   ["expense", "支出"],
   ["income", "收入"],
-  ["transfer", "轉帳"],
-  ["debt", "借還款"],
+  ["lend", "代墊"],
+  ["collect", "收款"],
 ];
 
-/** 借還款是「一般帳戶 ⇄ 往來對象」的轉帳（debts.ts）；代墊、借入、還款、收款合成一列 */
-function transferKey(tx: Transaction, byId: ReadonlyMap<ID, Account>): OverviewKey | undefined {
+/**
+ * 借還款是「一般帳戶 ⇄ 往來對象」的轉帳（debts.ts），依錢的方向分兩列：
+ * 錢給對方（代墊，舊紀錄的還款也是）算代墊；對方給我（收款，舊紀錄的借入也是）算收款。
+ * 自己帳戶之間的轉帳、餘額調整不列。
+ */
+function debtKey(tx: Transaction, byId: ReadonlyMap<ID, Account>): OverviewKey | undefined {
   const types = [tx.accountId, tx.toAccountId].map((id) => (id ? byId.get(id)?.type : undefined));
-  // 餘額調整只是對帳用的沖銷，不算轉帳
   if (types.includes("adjustment")) return undefined;
-  return types.includes("debt") ? "debt" : "transfer";
+  if (types[1] === "debt") return types[0] === "debt" ? undefined : "lend";
+  if (types[0] === "debt") return "collect";
+  return undefined;
 }
 
 export function buildOverview(
@@ -264,7 +269,7 @@ export function buildOverview(
 
   for (const tx of transactions) {
     if (tx.type === "transfer") {
-      const key = transferKey(tx, byId);
+      const key = debtKey(tx, byId);
       if (!key) continue;
       const amount =
         byId.get(tx.accountId)?.currency === mainCurrency

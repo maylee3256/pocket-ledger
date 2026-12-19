@@ -116,7 +116,7 @@ describe("篩選與總覽", () => {
     ]);
   });
 
-  it("借還款合成一列，不算進結餘", () => {
+  it("借還款依方向分代墊、收款兩列，自己帳戶互轉不列，都不算進結餘", () => {
     const transfer = (accountId: string, toAccountId: string, note?: string) =>
       tx({ type: "transfer", accountId, toAccountId, note });
     const overview = buildOverview(
@@ -135,9 +135,10 @@ describe("篩選與總覽", () => {
     expect(overview.rows.map((r) => [r.key, r.count])).toEqual([
       ["expense", 1],
       ["income", 1],
-      ["transfer", 1],
-      ["debt", 4],
+      ["lend", 2],
+      ["collect", 2],
     ]);
+    expect(overview.count).toBe(6);
     expect(overview.net).toBe(70);
   });
 
