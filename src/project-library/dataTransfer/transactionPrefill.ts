@@ -10,6 +10,7 @@
  * - 匯率不在初始值裡：外幣帳戶一律帶「同幣別上一次的匯率」（rateFor），跟新增一樣。
  * - 金額依帳戶幣別換回鍵盤字串；轉入金額只有跨幣別轉帳才帶。
  * - 轉帳手續費（T03）帶回手續費金額與分類，存檔時照樣另記一筆支出。
+ * - T16 外幣消費（原始幣別、原始金額、海外手續費）跟著帶，只用在主幣別帳戶的收支。
  */
 import type {
   Account,
@@ -24,8 +25,14 @@ import type {
 import { selectableAccounts } from "./accounts";
 import { amountToInput } from "./amountInput";
 import { isCategoryArchived } from "./categories";
+import { FOREIGN_SPEND_KEYS, foreignSpendDraftOf, isForeignSpend } from "./foreignSpend";
 import { normalizeTagIds } from "./tags";
-import { categoryKindOf, newTransactionDraft, type TransactionDraft } from "./transactions";
+import {
+  categoryKindOf,
+  DEFAULT_PRIMARY_CURRENCY,
+  newTransactionDraft,
+  type TransactionDraft,
+} from "./transactions";
 
 export interface DraftFromPrefillOptions {
   /** 測試可固定；日期、時間由它推算 */
@@ -57,6 +64,13 @@ export function draftFromPrefill(
     amount !== undefined && currency ? amountToInput(amount, currency) : "";
 
   draft.amountInput = toInput(prefill.amount, account?.currency);
+  // T16：外幣消費只帶進主幣別帳戶的收支；帳戶換成外幣帳戶時就當一般收支（金額照樣帶）
+  const primary = options.primaryCurrency ?? DEFAULT_PRIMARY_CURRENCY;
+  if (prefill.type !== "transfer" && account?.currency === primary && isForeignSpend(prefill)) {
+    const { amountInput, foreign } = foreignSpendDraftOf(prefill, primary);
+    draft.amountInput = amountInput;
+    draft.foreign = foreign;
+  }
   if (prefill.type === "transfer") {
     if (usable(prefill.toAccountId) && prefill.toAccountId !== draft.accountId) {
       draft.toAccountId = prefill.toAccountId!;
@@ -121,8 +135,13 @@ export function prefillFromTransaction(tx: Transaction, fee?: Transaction): Tran
     if (tx.toAccountId) prefill.toAccountId = tx.toAccountId;
     if (tx.toAmount !== undefined) prefill.toAmount = tx.toAmount;
     if (fee) prefill.fee = { amount: fee.amount, categoryId: fee.categoryId };
-  } else if (tx.categoryId) {
-    prefill.categoryId = tx.categoryId;
+  } else {
+    if (tx.categoryId) prefill.categoryId = tx.categoryId;
+    if (isForeignSpend(tx)) {
+      for (const key of FOREIGN_SPEND_KEYS) {
+        if (tx[key] !== undefined) Object.assign(prefill, { [key]: tx[key] });
+      }
+    }
   }
   if (tx.projectId) prefill.projectId = tx.projectId;
   if (tx.tagIds?.length) prefill.tagIds = [...tx.tagIds];

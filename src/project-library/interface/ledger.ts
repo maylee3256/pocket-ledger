@@ -153,6 +153,25 @@ export interface Transaction {
    */
   toAmount?: number;
   /**
+   * T16 主幣別帳戶的外幣消費（例如台幣信用卡刷日幣）：原始幣別。只有主幣別帳戶的收支有，
+   * 而且一定跟 originalAmount 一起出現。amount 仍是主幣別（使用者照帳單輸入，含 foreignFee），
+   * 所以餘額、報表、預算都不受影響；這幾欄只給顯示、還原表單與匯出用（dataTransfer/foreignSpend.ts）。
+   * 不查詢、不建索引，沒有升 Dexie 版本；舊資料與舊備份沒有這些欄位仍合法。
+   */
+  originalCurrency?: CurrencyCode;
+  /** T16：原始消費金額（originalCurrency 的整數最小單位），不含手續費 */
+  originalAmount?: number;
+  /**
+   * T16：海外手續費換成主幣別的整數金額，已經算在 amount 裡（amount ＝ 消費 ＋ foreignFee）。
+   * 手續費不論用哪種幣別輸入都存這欄；沒有手續費就不存。
+   */
+  foreignFee?: number;
+  /**
+   * T16：手續費用原始幣別輸入時的金額（originalCurrency 的整數最小單位），只給還原表單與顯示用；
+   * foreignFee 是它依消費的隱含匯率換算的結果（currency.ts 的 scaleByAmounts）。用主幣別輸入時不存。
+   */
+  originalFee?: number;
+  /**
    * D04：CSV 匯入時由來源列內容算出的指紋（例如 "moze:1a2b3c#0"）。再匯入同一份或更新的匯出檔時，
    * 指紋已存在的列就略過，避免重複匯入（dataTransfer/mozeImport.ts）。手動記的交易沒有這欄。
    * 匯入後修改交易不會改指紋，所以改過的那筆也不會被重新匯入。不查詢、不建索引（匯入時整批比對）。
@@ -245,6 +264,11 @@ export interface TransactionPrefill {
   note?: string;
   /** 轉帳手續費（T03）；帶入後存檔時照樣另記一筆支出 */
   fee?: { amount: number; categoryId?: ID };
+  /** T16 主幣別帳戶的外幣消費（欄位意義同 Transaction）；amount 是含手續費的主幣別總額 */
+  originalCurrency?: CurrencyCode;
+  originalAmount?: number;
+  foreignFee?: number;
+  originalFee?: number;
 }
 
 export interface Project {

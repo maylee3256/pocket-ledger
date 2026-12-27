@@ -114,6 +114,35 @@ export function impliedRate(
 }
 
 /**
+ * T16：依兩個金額的比例換算，value × to ÷ from，四捨五入（0.5 進位）到整數。
+ * 用在外幣手續費換成主幣別：原始手續費 × 主幣別消費 ÷ 原始消費，等於套用消費的隱含匯率，
+ * 而且三個數都是整數最小單位、value 與 from 同幣別，所以不用管小數位數，也只捨入一次。
+ * from ≤ 0 或 value、to 為負時回 null。
+ */
+export function scaleByAmounts(value: number, from: number, to: number): number | null {
+  if (from <= 0 || value < 0 || to < 0) return null;
+  return Number(roundHalfUp(BigInt(value) * BigInt(to), BigInt(from)));
+}
+
+/**
+ * T16：主幣別帳戶外幣消費的隱含匯率（1 單位原始幣別 = ? 主幣別），只給畫面顯示：
+ * 原始消費 originalAmount 對上主幣別消費（amount − foreignFee，不含手續費）。
+ * 不是外幣消費或金額不合理時回 null。
+ */
+export function foreignSpendRate(
+  tx: Pick<Transaction, "amount" | "originalCurrency" | "originalAmount" | "foreignFee">,
+  primaryCurrency: CurrencyCode,
+): string | null {
+  if (!tx.originalCurrency || tx.originalAmount === undefined) return null;
+  return impliedRate(
+    tx.originalAmount,
+    tx.originalCurrency,
+    tx.amount - (tx.foreignFee ?? 0),
+    primaryCurrency,
+  );
+}
+
+/**
  * 收支交易換算成主幣別的金額；不能換算回 null。
  * - 轉出帳戶是主幣別：就是 amount。
  * - 外幣帳戶：用存在交易上的 baseAmount（不重算）；舊資料沒有 baseAmount → null（缺匯率）。

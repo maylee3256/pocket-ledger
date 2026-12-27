@@ -31,6 +31,7 @@ import { amountEvaluationMessage, amountToInput, evaluateAmountInput } from "./a
 import { accountBalances } from "./balance";
 import { CONTAINER_CATEGORY_MESSAGE, isCategoryArchived, isContainerCategory } from "./categories";
 import { convertAmount, normalizeRateInput, RATE_INPUT_HINT } from "./currency";
+import { FOREIGN_SPEND_KEYS } from "./foreignSpend";
 import { LedgerIntegrityError, isValidTimeOfDay } from "./ledgerIntegrity";
 import { normalizeTagIds } from "./tags";
 import { compareTransactionsDesc } from "./transactionQuery";
@@ -603,6 +604,8 @@ export function debtEntryFromDraft(draft: DebtEntryDraft, ctx: DebtEntryContext)
     "settlementForTransferId",
     "refundOfId",
     "installment",
+    // T16 外幣消費只屬於收支
+    ...FOREIGN_SPEND_KEYS,
   ] as const) {
     delete transaction[key];
   }

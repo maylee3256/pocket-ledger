@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { CalendarClock, Check, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Money } from "@/components/Money/Money";
+import { ForeignSpendNote } from "@/components/TransactionList/ForeignSpendNote";
 import { useOpenNewTransaction } from "@/components/Transaction/TransactionFormProvider";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
 import { Button } from "@/libs/design-system/components/button";
@@ -205,6 +206,7 @@ export function CreditCardStatementSection({
         {entry && (
           <Money amount={entry.delta} currency={currency} className="text-sm font-medium" />
         )}
+        <ForeignSpendNote tx={tx} currency={currency} />
         {(deferred || reconciled) && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             {deferred && <span>延後入帳</span>}
@@ -223,6 +225,7 @@ export function CreditCardStatementSection({
         currency={currency}
         className="text-sm font-medium"
       />
+      <ForeignSpendNote tx={tx} currency={currency} />
       <span className="text-xs text-muted-foreground">入 {periodLabelOf(tx)} 期</span>
     </span>
   );

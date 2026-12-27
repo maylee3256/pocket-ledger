@@ -27,7 +27,8 @@ import {
   findTransferFee,
   transactionTypeLabel,
 } from "@/project-library/dataTransfer/transactions";
-import { isDebtAccount } from "@/project-library/dataTransfer/accounts";
+import { isDebtAccount, isRegularAccount } from "@/project-library/dataTransfer/accounts";
+import { foreignCurrencyOptions } from "@/project-library/dataTransfer/foreignSpend";
 import { accountBalances } from "@/project-library/dataTransfer/balance";
 import {
   debtActionOption,
@@ -148,6 +149,8 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
   const formKey = useRef(0);
   // 下一筆預設沿用上一次的帳戶；只存在記憶體，重開 App 回到第一個帳戶
   const [lastAccountId, setLastAccountId] = useState<ID>();
+  // T16：上一次外幣消費的幣別，排在幣別選單最前面；只存在記憶體（不為了它每次讀全部交易）
+  const [lastForeignCurrency, setLastForeignCurrency] = useState<CurrencyCode>();
   // 帳戶明細頁登記的帳戶，在那頁按「＋」時優先於 lastAccountId；離開頁面就清掉
   const [pageAccountId, setPageAccountId] = useState<ID>();
 
@@ -234,6 +237,7 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
       if (submission.counterparty) await source.saveAccount(submission.counterparty);
       await source.saveTransactions([tx, ...extra], { deleteIds });
       setLastAccountId(tx.accountId);
+      if (tx.originalCurrency) setLastForeignCurrency(tx.originalCurrency);
       notifyChanged();
       setOpen(false);
       const currency = lists?.accounts.find((a) => a.id === tx.accountId)?.currency;
@@ -320,6 +324,11 @@ export function TransactionFormProvider({ children }: { children: ReactNode }) {
             prefill={prefill}
             preferredAccountId={pageAccountId ?? lastAccountId}
             rateDefaults={lists.rateDefaults}
+            foreignCurrencies={foreignCurrencyOptions(
+              [editing?.originalCurrency ?? prefill?.originalCurrency, lastForeignCurrency],
+              lists.accounts.filter(isRegularAccount),
+              appConfig.defaultCurrency,
+            )}
             onSubmit={handleSubmit}
           />
         ) : (

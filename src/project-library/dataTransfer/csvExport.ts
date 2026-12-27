@@ -105,6 +105,24 @@ export const TRANSACTION_CSV_COLUMNS: readonly TransactionCsvColumn[] = [
         .filter(Boolean)
         .join(CSV_TAG_SEPARATOR),
   },
+  // T16：主幣別帳戶的外幣消費。加在標籤後面，之前匯出的欄位順序不變。
+  // 手續費一律匯出主幣別金額（已含在「金額」裡）
+  {
+    header: "原幣別",
+    value: (tx) => (tx.originalAmount !== undefined ? (tx.originalCurrency ?? "") : ""),
+  },
+  {
+    header: "原幣金額",
+    value: (tx) =>
+      tx.originalCurrency && tx.originalAmount !== undefined
+        ? formatMinorAmount(tx.originalAmount, tx.originalCurrency)
+        : "",
+  },
+  {
+    header: "海外手續費",
+    value: (tx, ctx) =>
+      tx.foreignFee !== undefined ? formatMinorAmount(tx.foreignFee, currencyOf(tx, ctx)) : "",
+  },
 ];
 
 /**

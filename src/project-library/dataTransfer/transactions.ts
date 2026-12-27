@@ -25,6 +25,13 @@ import {
   type CategoryNode,
 } from "./categories";
 import { DEFAULT_FEE_CATEGORY_ID } from "./defaultLedgerData";
+import {
+  clearForeignSpend,
+  evaluateForeignSpend,
+  foreignSpendDraftOf,
+  isForeignSpend,
+  type ForeignSpendDraft,
+} from "./foreignSpend";
 import { isValidTimeOfDay } from "./ledgerIntegrity";
 import { normalizeTagIds } from "./tags";
 import { compareBySortOrder } from "./transactionQuery";
@@ -80,6 +87,11 @@ export interface TransactionDraft {
    * 可選：沒給（undefined）時沿用 base 原本的 tagIds，規則同 projectId。
    */
   tagIds?: ID[];
+  /**
+   * T16 主幣別帳戶的外幣消費（dataTransfer/foreignSpend.ts）：有值時 amountInput 是主幣別消費金額（不含手續費），
+   * 原始金額與手續費在這裡。undefined 代表一般的主幣別收支；外幣帳戶與轉帳時忽略。
+   */
+  foreign?: ForeignSpendDraft;
 }
 
 export type TransactionDraftErrors = Partial<
@@ -94,7 +106,9 @@ export type TransactionDraftErrors = Partial<
     | "fee"
     | "feeCategoryId"
     | "rate"
-    | "toAmount",
+    | "toAmount"
+    | "originalAmount"
+    | "foreignFee",
     string
   >
 >;
@@ -211,9 +225,14 @@ export function draftFromTransaction(
   const currency = accounts.find((a) => a.id === tx.accountId)?.currency;
   const toInput = (amount: number) => (currency ? amountToInput(amount, currency) : String(amount));
   const toCurrency = accounts.find((a) => a.id === tx.toAccountId)?.currency;
+  // T16：外幣消費的 amountInput 是不含手續費的主幣別消費
+  const foreignSpend =
+    tx.type !== "transfer" && currency && isForeignSpend(tx)
+      ? foreignSpendDraftOf(tx, currency)
+      : undefined;
   return {
     type: tx.type,
-    amountInput: toInput(tx.amount),
+    amountInput: foreignSpend ? foreignSpend.amountInput : toInput(tx.amount),
     accountId: tx.accountId,
     toAccountId: tx.toAccountId ?? "",
     categoryId: tx.categoryId ?? "",
@@ -229,6 +248,7 @@ export function draftFromTransaction(
       tx.toAmount !== undefined && toCurrency ? amountToInput(tx.toAmount, toCurrency) : "",
     projectId: tx.projectId ?? "",
     tagIds: tx.tagIds ? [...tx.tagIds] : [],
+    ...(foreignSpend?.foreign ? { foreign: foreignSpend.foreign } : {}),
   };
 }
 
@@ -360,6 +380,9 @@ export type TransactionFromDraftResult =
  *   所以連按兩次確認也只會寫同一筆。分類用 resolveFeeCategoryId，必須是可選的支出分類。
  *   轉帳本身的 amount 不含手續費：轉出帳戶共減少 amount + fee，轉入帳戶增加 amount（跨幣別為 toAmount）。
  *   轉出帳戶是外幣時手續費也是外幣支出，一樣要匯率，存 rate／baseAmount。
+ * - T16 外幣消費（draft.foreign，只有主幣別帳戶的收支）：amountInput 是主幣別消費、必填；
+ *   原始金額必填、手續費選填，規則見 foreignSpend.ts。amount 存消費 ＋ 手續費（主幣別）。
+ *   沒有 draft.foreign、換成外幣帳戶或轉帳時，清掉原本的外幣消費欄位。
  */
 export function transactionFromDraft(
   draft: TransactionDraft,
@@ -401,13 +424,21 @@ export function transactionFromDraft(
     }
   }
 
+  // T16：主幣別帳戶的收支才能記外幣消費
+  const foreignSpendDraft =
+    !isTransfer && draft.foreign && account && account.currency === primaryCurrency
+      ? draft.foreign
+      : undefined;
+
   let amount: number | null = null;
   if (account) {
     const result = evaluateAmountInput(draft.amountInput, account.currency);
     if (result.error) {
       // 只輸入 0（"0"、"0.00"）跟沒輸入一樣，提示「請輸入金額」比「必須大於 0」直覺
       errors.amount = /^0*\.?0*$/.test(draft.amountInput)
-        ? "請輸入金額"
+        ? foreignSpendDraft
+          ? `請輸入${account.currency}金額`
+          : "請輸入金額"
         : amountEvaluationMessage(result.error, account.currency);
     } else {
       amount = result.amount;
@@ -479,6 +510,15 @@ export function transactionFromDraft(
     }
   }
 
+  let foreignSpend: ReturnType<typeof evaluateForeignSpend> | undefined;
+  if (foreignSpendDraft) {
+    foreignSpend = evaluateForeignSpend(foreignSpendDraft, amount, primaryCurrency);
+    if (foreignSpend.errors) Object.assign(errors, foreignSpend.errors);
+    else if (amount !== null && !Number.isSafeInteger(amount + foreignSpend.fee)) {
+      errors.foreignFee = "金額太大";
+    }
+  }
+
   if (Object.keys(errors).length > 0 || !account || amount === null) {
     return { errors };
   }
@@ -488,7 +528,7 @@ export function transactionFromDraft(
   const transaction: Transaction = {
     ...base,
     type: draft.type,
-    amount,
+    amount: amount + (foreignSpend?.fee ?? 0),
     accountId: account.id,
     date: draft.date,
     createdAt: base.createdAt,
@@ -502,6 +542,7 @@ export function transactionFromDraft(
   delete transaction.rate;
   delete transaction.baseAmount;
   delete transaction.toAmount;
+  clearForeignSpend(transaction);
   if (draft.projectId !== undefined) delete transaction.projectId;
   if (isTransfer && toAccount) transaction.toAccountId = toAccount.id;
   if (isTransfer && crossCurrency && toAmount !== null) transaction.toAmount = toAmount;
@@ -509,6 +550,7 @@ export function transactionFromDraft(
     transaction.rate = rate;
     transaction.baseAmount = toBase(amount);
   }
+  if (foreignSpend?.fields) Object.assign(transaction, foreignSpend.fields);
   if (kind) transaction.categoryId = draft.categoryId;
   if (draft.time) transaction.time = draft.time;
   if (note) transaction.note = note;

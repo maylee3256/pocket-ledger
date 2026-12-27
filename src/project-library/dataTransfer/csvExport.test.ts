@@ -103,7 +103,7 @@ describe("buildTransactionsCsv", () => {
     const { csv, header } = exportAndParse();
     expect(csv.startsWith(UTF8_BOM)).toBe(true);
     expect(csv.split("\r\n")[0]).toBe(
-      `${UTF8_BOM}日期,時間,類型,金額,幣別,帳戶,轉入帳戶,主分類,子分類,備註,轉入金額,匯率,主幣別金額,標籤`,
+      `${UTF8_BOM}日期,時間,類型,金額,幣別,帳戶,轉入帳戶,主分類,子分類,備註,轉入金額,匯率,主幣別金額,標籤,原幣別,原幣金額,海外手續費`,
     );
     expect(header).toEqual(TRANSACTION_CSV_COLUMNS.map((c) => c.header));
   });
@@ -163,6 +163,9 @@ describe("buildTransactionsCsv", () => {
         匯率: "",
         主幣別金額: "100",
         標籤: "",
+        原幣別: "",
+        原幣金額: "",
+        海外手續費: "",
       },
       {
         日期: "2026-12-02",
@@ -179,6 +182,9 @@ describe("buildTransactionsCsv", () => {
         匯率: "",
         主幣別金額: "100",
         標籤: "",
+        原幣別: "",
+        原幣金額: "",
+        海外手續費: "",
       },
       {
         日期: "2026-12-03",
@@ -195,6 +201,9 @@ describe("buildTransactionsCsv", () => {
         匯率: "",
         主幣別金額: "",
         標籤: "",
+        原幣別: "",
+        原幣金額: "",
+        海外手續費: "",
       },
     ]);
   });
@@ -291,7 +300,41 @@ describe("T06 標籤欄", () => {
     });
     const [header, ...rows] = parseCsv(csv);
     const at = header.indexOf("標籤");
-    expect(header.at(-1)).toBe("標籤");
+    // 標籤欄之前的欄位順序不變；之後加的欄位（T16 外幣消費）接在標籤後面
+    expect(at).toBe(header.indexOf("主幣別金額") + 1);
     expect(rows.map((r) => r[at])).toEqual(["旅行;報帳", ""]);
+  });
+});
+
+describe("T16 外幣消費欄", () => {
+  it("原幣別、原幣金額、海外手續費（主幣別）；一般交易留空", () => {
+    const { records } = exportAndParse([
+      tx({
+        id: "jp",
+        amount: 2619,
+        originalCurrency: "JPY",
+        originalAmount: 12000,
+        foreignFee: 39,
+      }),
+      tx({
+        id: "us",
+        date: "2026-12-02",
+        amount: 330,
+        originalCurrency: "USD",
+        originalAmount: 1050,
+      }),
+      tx({ id: "tw", date: "2026-12-03" }),
+    ]);
+    const pick = (r: Record<string, string>) => [
+      r["金額"],
+      r["原幣別"],
+      r["原幣金額"],
+      r["海外手續費"],
+    ];
+    expect(records.map(pick)).toEqual([
+      ["2619", "JPY", "12000", "39"],
+      ["330", "USD", "10.50", ""],
+      ["100", "", "", ""],
+    ]);
   });
 });

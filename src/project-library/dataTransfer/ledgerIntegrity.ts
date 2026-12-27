@@ -59,7 +59,18 @@ function assertValidTagIds(tagIds: unknown, label: string): void {
 
 export function assertValidTransaction(
   tx: Pick<Transaction, "id" | "amount" | "time"> &
-    Partial<Pick<Transaction, "rate" | "baseAmount" | "toAmount">> & { tagIds?: ID[] },
+    Partial<
+      Pick<
+        Transaction,
+        | "rate"
+        | "baseAmount"
+        | "toAmount"
+        | "originalCurrency"
+        | "originalAmount"
+        | "foreignFee"
+        | "originalFee"
+      >
+    > & { tagIds?: ID[] },
 ): void {
   assertSafeInteger(tx.amount, `交易 ${tx.id} 的金額`);
   if (tx.amount <= 0) throw new LedgerIntegrityError(`交易 ${tx.id} 的金額必須大於 0`);
@@ -76,6 +87,48 @@ export function assertValidTransaction(
   }
   assertValidRate(tx.rate, `交易 ${tx.id} 的匯率`);
   assertValidTagIds(tx.tagIds, `交易 ${tx.id}`);
+  assertValidForeignSpend(tx);
+}
+
+/**
+ * T16 外幣消費：原始幣別與原始金額（正整數）一起出現；手續費（主幣別，≥ 0）已含在 amount 裡，所以小於 amount；
+ * 原始幣別的手續費（originalFee，正整數）一定伴隨換算後的 foreignFee。
+ */
+function assertValidForeignSpend(
+  tx: Pick<Transaction, "id" | "amount"> &
+    Partial<
+      Pick<Transaction, "originalCurrency" | "originalAmount" | "foreignFee" | "originalFee">
+    >,
+): void {
+  const label = `交易 ${tx.id}`;
+  const hasCurrency = tx.originalCurrency !== undefined;
+  const hasAmount = tx.originalAmount !== undefined;
+  if (hasCurrency !== hasAmount) {
+    throw new LedgerIntegrityError(`${label} 的原始幣別與原始金額必須同時存在`);
+  }
+  if (hasCurrency && (typeof tx.originalCurrency !== "string" || tx.originalCurrency === "")) {
+    throw new LedgerIntegrityError(
+      `${label} 的原始幣別必須是幣別代碼，收到 ${String(tx.originalCurrency)}`,
+    );
+  }
+  if (hasAmount) {
+    assertSafeInteger(tx.originalAmount!, `${label} 的原始金額`);
+    if (tx.originalAmount! <= 0) throw new LedgerIntegrityError(`${label} 的原始金額必須大於 0`);
+  }
+  if (tx.foreignFee !== undefined) {
+    if (!hasAmount) throw new LedgerIntegrityError(`${label} 有海外手續費但沒有原始金額`);
+    assertSafeInteger(tx.foreignFee, `${label} 的海外手續費`);
+    if (tx.foreignFee < 0 || tx.foreignFee >= tx.amount) {
+      throw new LedgerIntegrityError(`${label} 的海外手續費必須 ≥ 0 且小於交易金額`);
+    }
+  }
+  if (tx.originalFee !== undefined) {
+    if (tx.foreignFee === undefined) {
+      throw new LedgerIntegrityError(`${label} 的原始幣別手續費必須同時有換算後的海外手續費`);
+    }
+    assertSafeInteger(tx.originalFee, `${label} 的原始幣別手續費`);
+    if (tx.originalFee <= 0) throw new LedgerIntegrityError(`${label} 的原始幣別手續費必須大於 0`);
+  }
 }
 
 /** YYYY-MM-DD 且是存在的日期；這裡不用 dayjs，避免資料入口跟 transactions.ts 互相 import */

@@ -5,6 +5,7 @@ import { ArrowLeftRight, Check } from "lucide-react";
 import { CategoryBadge } from "@/components/Category/CategoryBadge";
 import { CategoryIcon } from "@/components/Category/CategoryIcon";
 import { Money, type MoneyFlow } from "@/components/Money/Money";
+import { ForeignSpendNote } from "./ForeignSpendNote";
 import { RefundSheet } from "@/components/Transaction/RefundSheet";
 import { useDeleteTransaction } from "@/components/Transaction/TransactionDeletionProvider";
 import { useTransactionForm } from "@/components/Transaction/TransactionFormProvider";
@@ -353,6 +354,7 @@ function TransactionRow({
             </span>
           )}
           {d.missingRate && <span className="text-xs text-muted-foreground">缺匯率・未計入</span>}
+          <ForeignSpendNote tx={tx} currency={d.currency ?? appConfig.defaultCurrency} />
         </span>
       )}
     </>

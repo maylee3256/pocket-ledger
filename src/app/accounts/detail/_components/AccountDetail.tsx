@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Check, ChevronLeft, ChevronRight, Pencil, ReceiptText } from "lucide-react";
 import { PageHeader } from "@/components/Layout/PageHeader";
 import { Money } from "@/components/Money/Money";
+import { ForeignSpendNote } from "@/components/TransactionList/ForeignSpendNote";
 import { DailyTransactionList } from "@/components/TransactionList/DailyTransactionList";
 import { usePageAccountForNewTransaction } from "@/components/Transaction/TransactionFormProvider";
 import { Button } from "@/libs/design-system/components/button";
@@ -448,6 +449,7 @@ function EntryAmount({
   return (
     <span className="flex shrink-0 flex-col items-end">
       <Money amount={delta} currency={currency} className="text-sm font-medium" />
+      <ForeignSpendNote tx={entry.tx} currency={currency} />
       <span className="text-xs text-muted-foreground">
         {reconciled && <Check className="mr-0.5 inline size-3 text-primary" aria-label="已核對" />}
         餘額 <Money amount={balanceAfter} currency={currency} />

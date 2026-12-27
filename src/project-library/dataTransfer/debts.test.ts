@@ -153,6 +153,34 @@ describe("debtEntryFromDraft", () => {
   });
 });
 
+describe("T16 外幣消費改成借還款", () => {
+  it("清掉原始幣別、原始金額與海外手續費", () => {
+    const expense: Transaction = {
+      id: "jp",
+      type: "expense",
+      amount: 2639,
+      accountId: "bank",
+      categoryId: "food",
+      date: "2026-12-20",
+      createdAt: 1,
+      updatedAt: 1,
+      originalCurrency: "JPY",
+      originalAmount: 12000,
+      foreignFee: 39,
+      originalFee: 180,
+    };
+    const tx = debtEntryFromDraft(draft({}), {
+      accounts,
+      id: "ignored",
+      base: expense,
+    }).transaction!;
+    expect(tx).toMatchObject({ id: "jp", type: "transfer" });
+    for (const key of ["originalCurrency", "originalAmount", "foreignFee", "originalFee"]) {
+      expect(tx).not.toHaveProperty(key);
+    }
+  });
+});
+
 describe("未結金額（完成條件：部分還款後未結金額正確）", () => {
   const txs = [
     entry({ action: "lend", amountInput: "1000", date: "2026-11-01" }),
