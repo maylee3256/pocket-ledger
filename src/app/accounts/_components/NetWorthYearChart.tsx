@@ -7,11 +7,13 @@ import { monthOf } from "@/project-library/dataTransfer/dailyGroups";
 import { formatCompactAmountForDisplay } from "@/project-library/dataTransfer/money";
 import { netWorthTrend } from "@/project-library/dataTransfer/netWorthTrend";
 import { todayISO } from "@/project-library/dataTransfer/transactions";
-import { buildMonthlyTrend } from "@/project-library/dataTransfer/trendReport";
+import { buildMonthlyTrend, trendMonthLabel } from "@/project-library/dataTransfer/trendReport";
 import type { Account, Transaction } from "@/project-library/interface/ledger";
 
+const MONTH_COUNT = 12;
+
 /**
- * 帳戶頁的今年走勢：1 月到本月，每月支出、收入長條（左軸）加月底淨資產折線（右軸），下方列本月收支。
+ * 帳戶頁的近 12 個月走勢（含本月，可跨年）：每月支出、收入長條（左軸）加月底淨資產折線（右軸），下方列本月收支。
  * 數字跟報表頁同一套：收支用 buildMonthlyTrend（R03），淨資產用 netWorthTrend（R08）。
  */
 export function NetWorthYearChart({
@@ -24,7 +26,7 @@ export function NetWorthYearChart({
   const currency = appConfig.defaultCurrency;
   const month = monthOf(todayISO());
   const [year, monthNumber] = month.split("-").map(Number);
-  const { points } = buildMonthlyTrend(month, monthNumber, transactions, accounts, currency);
+  const { points } = buildMonthlyTrend(month, MONTH_COUNT, transactions, accounts, currency);
   const netWorth = netWorthTrend(
     accounts,
     transactions,
@@ -60,7 +62,7 @@ export function NetWorthYearChart({
           const p = points[i];
           if (!p) return "";
           return [
-            `${year}/${i + 1}`,
+            p.month.replace("-", "/"),
             `支出 ${amountLabel(p.expense, currency)}`,
             `收入 ${amountLabel(p.income, currency)}`,
             `淨資產 ${amountLabel(netWorth[i].netWorth, currency)}`,
@@ -69,7 +71,7 @@ export function NetWorthYearChart({
       },
       xAxis: {
         type: "category",
-        data: points.map((_, i) => `${i + 1}月`),
+        data: points.map((p, i) => trendMonthLabel(p.month, i)),
         axisTick: { show: false },
         axisLine: { lineStyle: { color: theme.border } },
         axisLabel: { color: theme.mutedText, fontSize: 10, hideOverlap: true },
@@ -110,7 +112,7 @@ export function NetWorthYearChart({
   return (
     <div className="space-y-2">
       <Chart
-        ariaLabel={`${year} 年每月收支長條圖與月底淨資產折線圖`}
+        ariaLabel={`近 ${MONTH_COUNT} 個月每月收支長條圖與月底淨資產折線圖`}
         className="h-52"
         currency={currency}
         buildOption={buildOption}
